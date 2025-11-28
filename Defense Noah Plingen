@@ -1,0 +1,30 @@
+Defense Noah Plingen
+
+Data/Feature Scope
+Hypotheses:
+- pooling homologous subunits improve VEP perf.
+- feature selection (what features?)
+
+
+Notes on quality of pres.
+- Slide before challenges (example models) > bad explanation, pulled the plug
+- Acronyms all around
+- no slide numbers
+- Too many details, lost track of time
+
+NOtes for me
+- Imbalance in dataset (AA positions) > stratified val
+- LightGBM not good for small datasets?
+
+>> ESM-2 (US PLM), Alpha Missense (Structure PLM)
+
+Questions
+
+- You increased data set size by adding samples from a different model (mouse), which are based on a different genetic/biochemical environment. Increasing might be good, different source might be bad, do you know anything about how these effects might cancel each other out or have negative effects on ML performance?
+- Stability : "increase when a linear model gets up to the same performance as a more complex model". 
+> Could it be that the data did not help to get more accurate models but to decomplexify the problem such that even a linear model can work? >> are the other models basically finding a linear model as well?
+
+- You mention that LightGBM does not work well for small data sets, now you show that it does for yours. Can you explain this counterintuivive result?
+- You started with saying that a lot of models are either too general or too specialized, as a big problem in VEP. You seem to have created a very specialized model. Talk about the generalization.
+- Significance tests for data scope experiments?
+
