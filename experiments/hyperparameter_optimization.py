@@ -588,13 +588,68 @@ def get_hp(key: str):
     return ENCODING_HYPERPARAMS[_current_encoding][key]
 
 
-def _evaluate_seed_cv(model_fn, X_arr, y, seed, n_splits=N_CV_FOLDS):
-    """Helper to evaluate a model with CV for a single seed (for parallel execution)."""
+def _evaluate_seed_cv(model_fn, X_arr, y, seed, n_splits=N_CV_FOLDS, return_predictions=False, needs_scaling=False):
+    """Helper to evaluate a model with CV for a single seed (for parallel execution).
+    
+    Parameters:
+    -----------
+    return_predictions : bool
+        If True, return detailed results including predictions
+    needs_scaling : bool
+        If True, apply StandardScaler inside CV (for KNN)
+    
+    Returns:
+    --------
+    float or dict
+        If return_predictions=False: mean F1 score
+        If return_predictions=True: dict with scores, predictions, and fold details
+    """
     model = model_fn(seed)
     cv = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=seed)
     scorer = make_scorer(f1_score, average='macro')
-    scores = cross_val_score(model, X_arr, y, cv=cv, scoring=scorer, n_jobs=N_PHYSICAL_CORES)
-    return scores.mean()
+    
+    if not return_predictions and not needs_scaling:
+        scores = cross_val_score(model, X_arr, y, cv=cv, scoring=scorer, n_jobs=N_PHYSICAL_CORES)
+        return scores.mean()
+    else:
+        # Detailed evaluation with predictions (and optional scaling)
+        fold_scores = []
+        all_predictions = []
+        all_true = []
+        fold_indices = []
+        
+        for fold_idx, (train_idx, val_idx) in enumerate(cv.split(X_arr, y)):
+            X_train, X_val = X_arr[train_idx], X_arr[val_idx]
+            y_train, y_val = y[train_idx], y[val_idx]
+            
+            # Apply scaling if needed
+            if needs_scaling:
+                scaler = StandardScaler()
+                X_train = scaler.fit_transform(X_train)
+                X_val = scaler.transform(X_val)
+            
+            # Clone model for this fold
+            fold_model = model_fn(seed)
+            fold_model.fit(X_train, y_train)
+            y_pred = fold_model.predict(X_val)
+            
+            score = f1_score(y_val, y_pred, average='macro')
+            fold_scores.append(score)
+            all_predictions.extend(y_pred)
+            all_true.extend(y_val)
+            fold_indices.extend([(fold_idx, idx) for idx in val_idx])
+        
+        if return_predictions:
+            return {
+                'mean_score': np.mean(fold_scores),
+                'fold_scores': np.array(fold_scores),
+                'predictions': np.array(all_predictions),
+                'true_labels': np.array(all_true),
+                'fold_indices': np.array(fold_indices),
+                'seed': seed
+            }
+        else:
+            return np.mean(fold_scores)
 
 
 def create_logistic_regression_objective(X, y):
@@ -1089,6 +1144,46 @@ def create_gp_classifier_objective(X, y):
 SEEDS = [42, 123, 456, 789, 1011]
 
 
+def save_detailed_cv_results(results_dict: Dict, output_dir: str, encoding: str, model_name: str):
+    """Save detailed CV results including all predictions and fold scores.
+    
+    Parameters:
+    -----------
+    results_dict : dict
+        Contains 'predictions', 'true_labels', 'fold_scores', 'seed', 'hyperparams'
+    output_dir : str
+        Directory to save results
+    encoding : str
+        Encoding name
+    model_name : str
+        Model name
+    """
+    # Create detailed results directory
+    detailed_dir = os.path.join(output_dir, 'detailed_results')
+    os.makedirs(detailed_dir, exist_ok=True)
+    
+    # Create encoding/model subdirectories
+    model_dir = os.path.join(detailed_dir, encoding.replace(' ', '_'), model_name.replace(' ', '_'))
+    os.makedirs(model_dir, exist_ok=True)
+    
+    # Save as compressed numpy archive
+    timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+    filename = f"cv_results_seed{results_dict['seed']}_{timestamp}.npz"
+    filepath = os.path.join(model_dir, filename)
+    
+    np.savez_compressed(
+        filepath,
+        predictions=results_dict['predictions'],
+        true_labels=results_dict['true_labels'],
+        fold_scores=results_dict['fold_scores'],
+        fold_indices=results_dict.get('fold_indices', []),
+        seed=results_dict['seed'],
+        hyperparams=json.dumps(results_dict['hyperparams'])
+    )
+    
+    return filepath
+
+
 def optimize_model(model_name: str, objective_fn, n_trials: int = 50, use_pruning: bool = False) -> Tuple[Dict, float, Any]:
     """Run Bayesian optimization for a model.
     
@@ -1111,8 +1206,327 @@ def optimize_model(model_name: str, objective_fn, n_trials: int = 50, use_prunin
     return best_params, best_score, study
 
 
+def _evaluate_nn_seed_detailed(X_arr: np.ndarray, y: np.ndarray, seed: int, 
+                                best_params: Dict, encoding_name: str, output_dir: str) -> Dict:
+    """Evaluate Neural Network for a single seed with detailed predictions.
+    
+    Returns dict with predictions, true_labels, fold_scores, etc.
+    """
+    cv = StratifiedKFold(n_splits=N_CV_FOLDS, shuffle=True, random_state=seed)
+    fold_scores = []
+    all_predictions = []
+    all_true = []
+    fold_indices = []
+    
+    for fold_idx, (train_idx, val_idx) in enumerate(cv.split(X_arr, y)):
+        X_train, X_val = X_arr[train_idx], X_arr[val_idx]
+        y_train, y_val = y[train_idx], y[val_idx]
+        
+        # Apply scaling for NN
+        scaler = StandardScaler()
+        X_train_scaled = scaler.fit_transform(X_train)
+        X_val_scaled = scaler.transform(X_val)
+        
+        # Train NN
+        input_size = X_train_scaled.shape[1]
+        model = train_configurable_nn(
+            X_train_scaled, y_train,
+            input_size=input_size,
+            hidden_layers=best_params['hidden_layers'],
+            learning_rate=best_params['learning_rate'],
+            epochs=best_params['epochs'],
+            batch_size=best_params['batch_size'],
+            dropout_rate=best_params.get('dropout_rate', 0.0),
+            activation=best_params.get('activation', 'relu'),
+            weight_decay=best_params.get('weight_decay', 0.0),
+            label_smoothing=best_params.get('label_smoothing', 0.0),
+            device=DEVICE
+        )
+        
+        # Predict
+        model.eval()
+        with torch.no_grad():
+            X_val_tensor = torch.tensor(X_val_scaled, dtype=torch.float32).to(DEVICE)
+            outputs = model(X_val_tensor)
+            y_pred = outputs.argmax(dim=1).cpu().numpy()
+        
+        score = f1_score(y_val, y_pred, average='macro')
+        fold_scores.append(score)
+        all_predictions.extend(y_pred)
+        all_true.extend(y_val)
+        fold_indices.extend([(fold_idx, idx) for idx in val_idx])
+    
+    result = {
+        'mean_score': np.mean(fold_scores),
+        'fold_scores': np.array(fold_scores),
+        'predictions': np.array(all_predictions),
+        'true_labels': np.array(all_true),
+        'fold_indices': np.array(fold_indices),
+        'seed': seed,
+        'hyperparams': best_params
+    }
+    
+    # Save individual seed results
+    save_detailed_cv_results(result, output_dir, encoding_name, 'Neural Network')
+    
+    return result
+
+
+def _evaluate_gp_seed_detailed(X_arr: np.ndarray, y: np.ndarray, seed: int,
+                                best_params: Dict, encoding_name: str, output_dir: str) -> Dict:
+    """Evaluate Gaussian Process for a single seed with detailed predictions.
+    
+    Returns dict with predictions, true_labels, fold_scores, etc.
+    """
+    cv = StratifiedKFold(n_splits=N_CV_FOLDS, shuffle=True, random_state=seed)
+    fold_scores = []
+    all_predictions = []
+    all_true = []
+    fold_indices = []
+    
+    for fold_idx, (train_idx, val_idx) in enumerate(cv.split(X_arr, y)):
+        X_train, X_val = X_arr[train_idx], X_arr[val_idx]
+        y_train, y_val = y[train_idx], y[val_idx]
+        
+        # Apply scaling for GP
+        scaler = StandardScaler()
+        X_train_scaled = scaler.fit_transform(X_train)
+        X_val_scaled = scaler.transform(X_val)
+        
+        try:
+            # Train GPyTorch model
+            model, likelihood = train_gpytorch_classifier(
+                X_train_scaled, y_train,
+                kernel_type=best_params['kernel_type'],
+                length_scale=best_params['length_scale'],
+                signal_variance=best_params['signal_variance'],
+                noise_variance=best_params['noise_variance'],
+                learning_rate=best_params['learning_rate'],
+                n_epochs=best_params['n_epochs'],
+                n_inducing=best_params.get('n_inducing', min(100, len(X_train))),
+                device=DEVICE
+            )
+            
+            # Predict
+            y_pred = predict_gpytorch_classifier(model, likelihood, X_val_scaled, device=DEVICE)
+            score = f1_score(y_val, y_pred, average='macro')
+        except Exception as e:
+            warnings.warn(f"GPyTorch training failed on fold {fold_idx}: {e}")
+            # Use majority class as fallback
+            y_pred = np.full(len(y_val), np.bincount(y_train).argmax())
+            score = 0.0
+        
+        fold_scores.append(score)
+        all_predictions.extend(y_pred)
+        all_true.extend(y_val)
+        fold_indices.extend([(fold_idx, idx) for idx in val_idx])
+    
+    result = {
+        'mean_score': np.mean(fold_scores),
+        'fold_scores': np.array(fold_scores),
+        'predictions': np.array(all_predictions),
+        'true_labels': np.array(all_true),
+        'fold_indices': np.array(fold_indices),
+        'seed': seed,
+        'hyperparams': best_params
+    }
+    
+    # Save individual seed results
+    save_detailed_cv_results(result, output_dir, encoding_name, 'Gaussian Process')
+    
+    return result
+
+
+def evaluate_best_model_detailed(model_name: str, best_params: Dict, X, y, encoding_name: str, output_dir: str) -> Dict:
+    """Evaluate best model in detail and save all predictions.
+    
+    Runs full CV evaluation with all seeds and saves:
+    - Predictions for each fold and seed
+    - Confusion matrices
+    - Per-class metrics
+    - Fold-level scores
+    
+    Parameters:
+    -----------
+    model_name : str
+        Name of the model
+    best_params : dict
+        Best hyperparameters found by optimization
+    X : array-like
+        Feature matrix
+    y : array-like
+        Target labels
+    encoding_name : str
+        Name of the encoding
+    output_dir : str
+        Directory to save detailed results
+    
+    Returns:
+    --------
+    Dict with detailed evaluation results
+    """
+    from sklearn.metrics import classification_report, confusion_matrix, precision_recall_fscore_support
+    
+    X_arr = X.values if isinstance(X, pd.DataFrame) else X
+    
+    # Create model factory based on model type
+    def create_model(seed):
+        if model_name == 'Logistic Regression':
+            return LogisticRegression(
+                C=best_params['C'],
+                penalty=best_params['penalty'],
+                solver=best_params.get('solver', 'saga' if best_params['penalty'] == 'l1' else 'lbfgs'),
+                max_iter=5000,
+                random_state=seed,
+                class_weight='balanced'
+            )
+        elif model_name == 'SVM (RBF)':
+            gamma_val = best_params.get('gamma_value', best_params.get('gamma_type', 'scale'))
+            return SVC(
+                C=best_params['C'],
+                gamma=gamma_val,
+                kernel='rbf',
+                random_state=seed,
+                class_weight='balanced'
+            )
+        elif model_name == 'SVM (Linear)':
+            return LinearSVC(
+                C=best_params['C'],
+                max_iter=5000,
+                random_state=seed,
+                class_weight='balanced'
+            )
+        elif model_name == 'Random Forest':
+            return RandomForestClassifier(
+                n_estimators=best_params['n_estimators'],
+                max_depth=best_params['max_depth'],
+                min_samples_split=best_params['min_samples_split'],
+                min_samples_leaf=best_params['min_samples_leaf'],
+                max_features=best_params['max_features'],
+                class_weight=best_params.get('class_weight', 'balanced'),
+                random_state=seed,
+                n_jobs=N_PHYSICAL_CORES
+            )
+        elif model_name == 'LightGBM':
+            return lgb.LGBMClassifier(
+                n_estimators=best_params['n_estimators'],
+                max_depth=best_params['max_depth'],
+                learning_rate=best_params['learning_rate'],
+                num_leaves=best_params['num_leaves'],
+                min_child_samples=best_params['min_child_samples'],
+                subsample=best_params['subsample'],
+                colsample_bytree=best_params['colsample_bytree'],
+                reg_alpha=best_params['reg_alpha'],
+                reg_lambda=best_params['reg_lambda'],
+                class_weight=best_params.get('class_weight'),
+                random_state=seed,
+                n_jobs=N_PHYSICAL_CORES,
+                verbose=-1
+            )
+        elif model_name == 'KNN':
+            return KNeighborsClassifier(
+                n_neighbors=best_params['n_neighbors'],
+                weights=best_params['weights'],
+                metric=best_params['metric'],
+                p=best_params.get('p', 2),
+                n_jobs=N_PHYSICAL_CORES
+            )
+        elif model_name == 'Neural Network':
+            # Neural Network uses a different evaluation approach
+            return None  # Will be handled specially below
+        elif model_name == 'Gaussian Process':
+            # Gaussian Process uses GPyTorch and different evaluation
+            return None  # Will be handled specially below
+        else:
+            raise ValueError(f"Detailed evaluation not implemented for {model_name}")
+    
+    # Collect detailed results across all seeds
+    all_seed_results = []
+    
+    # Handle Neural Network separately (uses custom training)
+    if model_name == 'Neural Network':
+        for seed in SEEDS:
+            seed_result = _evaluate_nn_seed_detailed(
+                X_arr, y, seed, best_params, encoding_name, output_dir
+            )
+            all_seed_results.append(seed_result)
+    
+    # Handle Gaussian Process separately (uses GPyTorch)
+    elif model_name == 'Gaussian Process':
+        for seed in SEEDS:
+            seed_result = _evaluate_gp_seed_detailed(
+                X_arr, y, seed, best_params, encoding_name, output_dir
+            )
+            all_seed_results.append(seed_result)
+    
+    # Handle standard sklearn models
+    else:
+        # Check if KNN (needs scaling)
+        needs_scaling = (model_name == 'KNN')
+        
+        for seed in SEEDS:
+            seed_result = _evaluate_seed_cv(create_model, X_arr, y, seed, return_predictions=True, needs_scaling=needs_scaling)
+            seed_result['hyperparams'] = best_params
+            all_seed_results.append(seed_result)
+            
+            # Save individual seed results
+            save_detailed_cv_results(seed_result, output_dir, encoding_name, model_name)
+    
+    # Aggregate results
+    all_predictions = np.concatenate([r['predictions'] for r in all_seed_results])
+    all_true = np.concatenate([r['true_labels'] for r in all_seed_results])
+    all_fold_scores = np.concatenate([r['fold_scores'] for r in all_seed_results])
+    
+    # Compute aggregate metrics
+    conf_matrix = confusion_matrix(all_true, all_predictions)
+    class_report = classification_report(all_true, all_predictions, output_dict=True)
+    precision, recall, f1, support = precision_recall_fscore_support(all_true, all_predictions, average=None)
+    
+    detailed_results = {
+        'model_name': model_name,
+        'encoding': encoding_name,
+        'hyperparameters': best_params,
+        'seeds': SEEDS,
+        'n_seeds': len(SEEDS),
+        'mean_f1_macro': np.mean([r['mean_score'] for r in all_seed_results]),
+        'std_f1_macro': np.std([r['mean_score'] for r in all_seed_results]),
+        'mean_fold_score': np.mean(all_fold_scores),
+        'std_fold_score': np.std(all_fold_scores),
+        'all_fold_scores': all_fold_scores.tolist(),
+        'confusion_matrix': conf_matrix.tolist(),
+        'classification_report': class_report,
+        'per_class_metrics': {
+            'precision': precision.tolist(),
+            'recall': recall.tolist(),
+            'f1_score': f1.tolist(),
+            'support': support.tolist()
+        },
+        'seed_results_summary': [
+            {
+                'seed': r['seed'],
+                'mean_score': r['mean_score'],
+                'fold_scores': r['fold_scores'].tolist()
+            }
+            for r in all_seed_results
+        ]
+    }
+    
+    # Save aggregated results
+    results_dir = os.path.join(output_dir, 'detailed_results', encoding_name.replace(' ', '_'), model_name.replace(' ', '_'))
+    os.makedirs(results_dir, exist_ok=True)
+    
+    results_file = os.path.join(results_dir, 'aggregated_results.json')
+    with open(results_file, 'w') as f:
+        json.dump(detailed_results, f, indent=2)
+    
+    print(f"    Detailed results saved to: {results_dir}")
+    
+    return detailed_results
+
+
 def run_optimization_for_encoding(encoding_name: str, X, y, n_trials: int = 50,
-                                   models_to_run: Optional[List[str]] = None) -> Dict:
+                                   models_to_run: Optional[List[str]] = None,
+                                   output_dir: str = None) -> Dict:
     """Run optimization for selected models on a given encoding.
     
     Each trial evaluates across all seeds internally for robust hyperparameter selection.
@@ -1186,6 +1600,27 @@ def run_optimization_for_encoding(encoding_name: str, X, y, n_trials: int = 50,
             'study': study
         }
         print(f"      F1 (mean across seeds): {best_score:.4f}")
+        
+        # Save Optuna study
+        if output_dir:
+            study_dir = os.path.join(output_dir, 'optuna_studies', encoding_name.replace(' ', '_'))
+            os.makedirs(study_dir, exist_ok=True)
+            study_file = os.path.join(study_dir, f"{model_name.replace(' ', '_')}_study.pkl")
+            import pickle
+            with open(study_file, 'wb') as f:
+                pickle.dump(study, f)
+            print(f"      Study saved to: {study_file}")
+        
+        # Run detailed evaluation with best hyperparameters (ALL MODELS NOW SUPPORTED!)
+        if output_dir:
+            print(f"      Running detailed evaluation...")
+            try:
+                detailed_results = evaluate_best_model_detailed(
+                    model_name, best_params, X, y, encoding_name, output_dir
+                )
+                results[model_name]['detailed_evaluation'] = detailed_results
+            except Exception as e:
+                print(f"      WARNING: Detailed evaluation failed: {e}")
         
         # Extra info for NN
         if model_name == 'Neural Network' and 'hidden_layers' in best_params:
@@ -1621,6 +2056,8 @@ def save_best_hyperparameters(all_results: Dict, output_dir: str,
     
     Only updates the models/encodings that were actually optimized.
     Existing results for other models/encodings are preserved.
+    
+    Also saves a comprehensive results summary including detailed evaluations.
     """
     
     # Load existing results
@@ -1642,19 +2079,57 @@ def save_best_hyperparameters(all_results: Dict, output_dir: str,
             existing_data['results'][encoding] = {}
         
         for model in all_results[encoding]:
-            # Only update if we have actual results (not just loaded from existing)
-            if 'study' in all_results[encoding][model]:
-                existing_data['results'][encoding][model] = {
-                    'best_params': all_results[encoding][model]['best_params'],
-                    'mean_f1': float(all_results[encoding][model]['mean_f1']),
-                    'updated': datetime.now().isoformat()
+            # Store only serializable data (exclude study object)
+            result_copy = {}
+            result_copy['best_params'] = all_results[encoding][model]['best_params']
+            result_copy['mean_f1'] = float(all_results[encoding][model]['mean_f1'])
+            result_copy['updated'] = datetime.now().isoformat()
+            
+            # Store study metadata if available
+            if 'study' in all_results[encoding][model] and all_results[encoding][model]['study'] is not None:
+                study = all_results[encoding][model]['study']
+                result_copy['study_metadata'] = {
+                    'n_trials': len(study.trials),
+                    'best_trial_number': study.best_trial.number,
+                    'best_value': float(study.best_value)
                 }
+            
+            existing_data['results'][encoding][model] = result_copy
     
+    # Save main hyperparameters file
     json_path = os.path.join(output_dir, 'best_hyperparameters.json')
     with open(json_path, 'w') as f:
         json.dump(existing_data, f, indent=2)
     
     print(f"Best hyperparameters saved to: {json_path}")
+    
+    # Save comprehensive summary with all detailed results
+    summary_path = os.path.join(output_dir, 'optimization_summary_detailed.json')
+    summary_data = {
+        'metadata': existing_data['metadata'],
+        'encodings': list(all_results.keys()),
+        'models': list(set([m for enc in all_results.values() for m in enc.keys()])),
+        'results_by_encoding': {}
+    }
+    
+    for encoding in all_results:
+        summary_data['results_by_encoding'][encoding] = {}
+        for model in all_results[encoding]:
+            model_summary = {
+                'hyperparameters': all_results[encoding][model]['best_params'],
+                'mean_f1': float(all_results[encoding][model]['mean_f1'])
+            }
+            
+            # Include detailed evaluation if available
+            if 'detailed_evaluation' in all_results[encoding][model]:
+                model_summary['detailed_evaluation'] = all_results[encoding][model]['detailed_evaluation']
+            
+            summary_data['results_by_encoding'][encoding][model] = model_summary
+    
+    with open(summary_path, 'w') as f:
+        json.dump(summary_data, f, indent=2)
+    
+    print(f"Detailed summary saved to: {summary_path}")
 
 
 def convert_saved_to_runtime_format(saved_data: Dict) -> Dict:
@@ -1793,7 +2268,7 @@ def run_experiment(n_trials: int = 50,
         
         # Run optimization for selected models on this encoding
         new_results = run_optimization_for_encoding(
-            encoding, X, y, n_trials, models_to_run
+            encoding, X, y, n_trials, models_to_run, experiments_dir
         )
         
         # Merge with existing results

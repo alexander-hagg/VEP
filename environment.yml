@@ -19,3 +19,5 @@ dependencies:
   - pytorch
   - gpytorch
   - cpuonly
+  - optuna
+  - lightgbm

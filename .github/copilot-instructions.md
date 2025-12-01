@@ -41,7 +41,7 @@ This project analyzes the effects of mutations on ENaC (Epithelial Sodium Channe
     *   `numpy` and `scipy` for numerical operations.
 
 ## Critical Workflows
-*   **Environment**: The project uses a Conda environment named `vep`. Ensure this environment is active.
+*   **Environment**: The project uses a Mamba environment named `vep`. Ensure this environment is active using mamba activate vep.
 *   **Data Loading**: When reading `mutant_data.csv`, always specify `sep=';'`.
     ```python
     df = pd.read_csv('data/mutant_data.csv', sep=';')
