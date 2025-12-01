@@ -3,6 +3,7 @@ channels:
   - conda-forge
   - nvidia
   - pytorch
+  - gpytorch
   - defaults
 dependencies:
   - python=3.12
@@ -16,4 +17,5 @@ dependencies:
   - jupyter
   - ipykernel
   - pytorch
+  - gpytorch
   - cpuonly

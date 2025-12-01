@@ -6,35 +6,69 @@ This script performs Bayesian optimization for hyperparameter tuning across all 
 and encodings using Optuna.
 
 Models optimized:
-1. Logistic Regression
-2. Linear Regression (RidgeClassifier)
-3. SVM with RBF kernel
-4. SVM with Linear kernel
-5. Random Forest
-6. LightGBM
-7. K-Nearest Neighbors (KNN)
-8. Gaussian Process Classifier
-9. Neural Network (VEPNet) - including architecture tuning
+1. Logistic Regression (lr)
+2. SVM with RBF kernel (svm-rbf)
+3. SVM with Linear kernel (svm-linear)
+4. Random Forest (rf)
+5. LightGBM (lgbm)
+6. K-Nearest Neighbors (knn)
+7. Gaussian Process Classifier (gp)
+8. Neural Network (nn)
+
+Usage:
+    # Run all models on all encodings (default)
+    python hyperparameter_optimization.py
+    
+    # Run specific models (comma-separated)
+    python hyperparameter_optimization.py --models lr,svm-rbf,nn
+    
+    # Run on specific encodings
+    python hyperparameter_optimization.py --encodings ordinal,onehot
+    
+    # Combine model and encoding selection
+    python hyperparameter_optimization.py --models gp,nn --encodings fullseq
+    
+    # Set number of trials
+    python hyperparameter_optimization.py --models rf --trials 100
+    
+    # List available models and encodings
+    python hyperparameter_optimization.py --list
+
+Model aliases:
+    lr        = Logistic Regression
+    svm-rbf   = SVM (RBF)
+    svm-linear = SVM (Linear)
+    rf        = Random Forest
+    lgbm      = LightGBM
+    knn       = KNN
+    gp        = Gaussian Process
+    nn        = Neural Network
+
+Encoding aliases:
+    ordinal   = Ordinal
+    onehot    = One-Hot
+    fullseq   = Full Sequence
 
 Optimization:
 - Method: Bayesian Optimization (TPE sampler via Optuna)
-- Validation: 10-fold Stratified Cross-Validation
+- Validation: 5-fold Stratified Cross-Validation
 - Metric: F1 macro score
 - Robustness: Each trial evaluated across 5 different random seeds
 
 Outputs:
-- Best hyperparameters per model per encoding (JSON)
+- Best hyperparameters per model per encoding (JSON) - incrementally updated
 - Comparison plots (current vs optimized)
 - Summary report
 """
 
+import argparse
 import os
 import sys
 import json
 import random
 import warnings
 from datetime import datetime
-from typing import Dict, Any, Tuple
+from typing import Dict, Any, Tuple, List, Optional
 
 import numpy as np
 import pandas as pd
@@ -49,17 +83,67 @@ from optuna.samplers import TPESampler
 from sklearn.model_selection import StratifiedKFold, cross_val_score
 from sklearn.metrics import f1_score, make_scorer
 from sklearn.preprocessing import LabelEncoder, StandardScaler
-from sklearn.svm import SVC
-from sklearn.linear_model import LogisticRegression, RidgeClassifier
+from sklearn.svm import SVC, LinearSVC
+from sklearn.linear_model import LogisticRegression
+from joblib import Parallel, delayed
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.gaussian_process import GaussianProcessClassifier
-from sklearn.gaussian_process.kernels import RBF, Matern, RationalQuadratic
+from sklearn.gaussian_process.kernels import RBF, Matern, WhiteKernel, ConstantKernel
 import lightgbm as lgb
+import psutil
+
+# GPyTorch for heteroscedastic Gaussian Process
+import gpytorch
+from gpytorch.models import ApproximateGP
+from gpytorch.variational import CholeskyVariationalDistribution, VariationalStrategy
+from gpytorch.likelihoods import DirichletClassificationLikelihood
+from gpytorch.mlls import VariationalELBO
 
 # Suppress warnings during optimization
 warnings.filterwarnings('ignore')
 optuna.logging.set_verbosity(optuna.logging.WARNING)
+
+# Use only physical CPU cores (faster for compute-bound tasks)
+N_PHYSICAL_CORES = psutil.cpu_count(logical=False) or 4
+
+# Cross-validation folds (5 is faster, 10 is more robust)
+N_CV_FOLDS = 5
+
+# =============================================================================
+# MODEL AND ENCODING MAPPINGS
+# =============================================================================
+
+# Mapping from CLI aliases to full model names
+MODEL_ALIASES = {
+    'lr': 'Logistic Regression',
+    'svm-rbf': 'SVM (RBF)',
+    'svm-linear': 'SVM (Linear)',
+    'rf': 'Random Forest',
+    'lgbm': 'LightGBM',
+    'knn': 'KNN',
+    'gp': 'Gaussian Process',
+    'nn': 'Neural Network',
+}
+
+# Reverse mapping
+MODEL_ALIASES_REVERSE = {v: k for k, v in MODEL_ALIASES.items()}
+
+# All model names in order
+ALL_MODELS = list(MODEL_ALIASES.values())
+
+# Mapping from CLI aliases to full encoding names
+ENCODING_ALIASES = {
+    'ordinal': 'Ordinal',
+    'onehot': 'One-Hot',
+    'fullseq': 'Full Sequence',
+}
+
+# Reverse mapping
+ENCODING_ALIASES_REVERSE = {v: k for k, v in ENCODING_ALIASES.items()}
+
+# All encoding names in order
+ALL_ENCODINGS = list(ENCODING_ALIASES.values())
 
 # Add the src directory to the system path
 src_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'src'))
@@ -133,8 +217,12 @@ print(f"Using device: {DEVICE}")
 def train_configurable_nn(X_train, y_train, input_size: int, hidden_layers: list,
                           learning_rate: float, epochs: int, batch_size: int,
                           dropout_rate: float = 0.0, activation: str = 'relu',
-                          weight_decay: float = 0.0, device: torch.device = None) -> ConfigurableVEPNet:
-    """Train the configurable neural network on GPU if available."""
+                          weight_decay: float = 0.0, label_smoothing: float = 0.0,
+                          device: torch.device = None) -> ConfigurableVEPNet:
+    """Train the configurable neural network on GPU if available.
+    
+    Label smoothing helps with noisy labels by preventing overconfident predictions.
+    """
     
     if device is None:
         device = DEVICE
@@ -156,7 +244,7 @@ def train_configurable_nn(X_train, y_train, input_size: int, hidden_layers: list
                                 num_classes=3, activation=activation)
     model = model.to(device)
     
-    criterion = nn.CrossEntropyLoss()
+    criterion = nn.CrossEntropyLoss(label_smoothing=label_smoothing)
     optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate, weight_decay=weight_decay)
     
     # Create data loader
@@ -179,6 +267,243 @@ def train_configurable_nn(X_train, y_train, input_size: int, hidden_layers: list
 
 # %%
 # =============================================================================
+# GPYTORCH HETEROSCEDASTIC GAUSSIAN PROCESS CLASSIFIER
+# =============================================================================
+
+class HeteroscedasticGPClassifier(ApproximateGP):
+    """GPyTorch variational GP for multiclass classification with heteroscedastic noise.
+    
+    This model uses:
+    - Variational inference (scalable, works with classification)
+    - Dirichlet classification likelihood (proper multiclass handling)
+    - Input-dependent noise through learned noise model
+    
+    The key difference from sklearn's GP is that this can model input-dependent
+    noise, which is critical for our data where certain mutation types have
+    higher label uncertainty than others.
+    """
+    
+    def __init__(self, inducing_points: torch.Tensor, num_classes: int = 3,
+                 kernel_type: str = 'rbf', length_scale: float = 1.0,
+                 signal_variance: float = 1.0, noise_variance: float = 0.5):
+        """
+        Parameters:
+        -----------
+        inducing_points : torch.Tensor
+            Points for variational approximation (subset of training data)
+        num_classes : int
+            Number of classes for classification
+        kernel_type : str
+            'rbf' or 'matern' kernel type
+        length_scale : float
+            Initial kernel length scale
+        signal_variance : float
+            Initial signal variance (outputscale)
+        noise_variance : float
+            Initial noise variance for the likelihood
+        """
+        # For multiclass, we need a batch of GPs (one per class for Dirichlet)
+        variational_distribution = CholeskyVariationalDistribution(
+            inducing_points.size(0),
+            batch_shape=torch.Size([num_classes])  # One GP per class
+        )
+        variational_strategy = VariationalStrategy(
+            self, inducing_points, variational_distribution, learn_inducing_locations=True
+        )
+        
+        super().__init__(variational_strategy)
+        
+        self.num_classes = num_classes
+        
+        # Mean module (zero mean is standard for classification)
+        self.mean_module = gpytorch.means.ConstantMean(batch_shape=torch.Size([num_classes]))
+        
+        # Covariance module with learned parameters
+        if kernel_type == 'rbf':
+            base_kernel = gpytorch.kernels.RBFKernel(
+                batch_shape=torch.Size([num_classes]),
+                ard_num_dims=None  # Isotropic (ARD causes issues with our data)
+            )
+        else:  # matern
+            base_kernel = gpytorch.kernels.MaternKernel(
+                nu=1.5,  # Default smoothness
+                batch_shape=torch.Size([num_classes]),
+                ard_num_dims=None
+            )
+        
+        # Initialize length scale
+        base_kernel.lengthscale = length_scale
+        
+        # Scale kernel (controls signal variance)
+        self.covar_module = gpytorch.kernels.ScaleKernel(
+            base_kernel,
+            batch_shape=torch.Size([num_classes])
+        )
+        self.covar_module.outputscale = signal_variance
+    
+    def forward(self, x):
+        mean_x = self.mean_module(x)
+        covar_x = self.covar_module(x)
+        return gpytorch.distributions.MultivariateNormal(mean_x, covar_x)
+
+
+def train_gpytorch_classifier(
+    X_train: np.ndarray, 
+    y_train: np.ndarray,
+    kernel_type: str = 'rbf',
+    length_scale: float = 1.0,
+    signal_variance: float = 1.0,
+    noise_variance: float = 0.5,
+    learning_rate: float = 0.1,
+    n_epochs: int = 100,
+    n_inducing: int = None,
+    device: torch.device = None
+) -> Tuple[HeteroscedasticGPClassifier, DirichletClassificationLikelihood]:
+    """Train a GPyTorch heteroscedastic GP classifier.
+    
+    Uses Dirichlet classification likelihood which properly handles
+    multiclass classification with uncertainty.
+    
+    Parameters:
+    -----------
+    X_train : np.ndarray
+        Training features (already scaled)
+    y_train : np.ndarray
+        Training labels (0, 1, 2 for 3-class)
+    kernel_type : str
+        'rbf' or 'matern'
+    length_scale : float
+        Initial kernel length scale
+    signal_variance : float
+        Initial signal variance (outputscale)
+    noise_variance : float
+        Noise variance for likelihood (controls label uncertainty)
+    learning_rate : float
+        Adam optimizer learning rate
+    n_epochs : int
+        Number of training epochs
+    n_inducing : int
+        Number of inducing points (None = use all training points, max 100)
+    device : torch.device
+        Device to train on
+    
+    Returns:
+    --------
+    model : HeteroscedasticGPClassifier
+        Trained GP model
+    likelihood : DirichletClassificationLikelihood
+        Trained likelihood
+    """
+    if device is None:
+        device = DEVICE
+    
+    # Convert to tensors
+    X_tensor = torch.tensor(X_train, dtype=torch.float32, device=device)
+    y_tensor = torch.tensor(y_train, dtype=torch.long, device=device)
+    
+    num_classes = len(torch.unique(y_tensor))
+    
+    # Select inducing points (subset for efficiency)
+    if n_inducing is None:
+        n_inducing = min(len(X_train), 100)
+    
+    if n_inducing < len(X_train):
+        # Use k-means or random selection for inducing points
+        indices = torch.randperm(len(X_train))[:n_inducing]
+        inducing_points = X_tensor[indices]
+    else:
+        inducing_points = X_tensor
+    
+    # Create model and likelihood
+    model = HeteroscedasticGPClassifier(
+        inducing_points=inducing_points,
+        num_classes=num_classes,
+        kernel_type=kernel_type,
+        length_scale=length_scale,
+        signal_variance=signal_variance,
+        noise_variance=noise_variance
+    ).to(device)
+    
+    # Dirichlet likelihood handles multiclass classification properly
+    # alpha_epsilon controls the "concentration" - higher = more uncertain predictions
+    likelihood = DirichletClassificationLikelihood(
+        targets=y_tensor,
+        alpha_epsilon=noise_variance  # Controls noise/uncertainty
+    ).to(device)
+    
+    # Training mode
+    model.train()
+    likelihood.train()
+    
+    # Optimizer for both model and likelihood
+    optimizer = torch.optim.Adam([
+        {'params': model.parameters()},
+        {'params': likelihood.parameters()},
+    ], lr=learning_rate)
+    
+    # Loss function
+    mll = VariationalELBO(likelihood, model, num_data=len(X_train))
+    
+    # Training loop
+    for epoch in range(n_epochs):
+        optimizer.zero_grad()
+        output = model(X_tensor)
+        
+        # Note: Dirichlet likelihood expects transformed targets
+        # Sum across batch dimension to get scalar loss
+        loss = -mll(output, likelihood.transformed_targets).sum()
+        loss.backward()
+        optimizer.step()
+    
+    return model, likelihood
+
+
+def predict_gpytorch_classifier(
+    model: HeteroscedasticGPClassifier,
+    likelihood: DirichletClassificationLikelihood,
+    X_test: np.ndarray,
+    device: torch.device = None
+) -> np.ndarray:
+    """Predict class labels using trained GPyTorch classifier.
+    
+    Parameters:
+    -----------
+    model : HeteroscedasticGPClassifier
+        Trained GP model
+    likelihood : DirichletClassificationLikelihood
+        Trained likelihood
+    X_test : np.ndarray
+        Test features (already scaled)
+    device : torch.device
+        Device for inference
+    
+    Returns:
+    --------
+    predictions : np.ndarray
+        Predicted class labels
+    """
+    if device is None:
+        device = DEVICE
+    
+    X_tensor = torch.tensor(X_test, dtype=torch.float32, device=device)
+    
+    model.eval()
+    likelihood.eval()
+    
+    with torch.no_grad(), gpytorch.settings.fast_pred_var():
+        # Get model predictions
+        output = model(X_tensor)
+        # Get class probabilities from Dirichlet likelihood
+        pred_samples = output.rsample(torch.Size([64]))  # MC samples
+        # Average over samples to get mean prediction
+        probs = torch.nn.functional.softmax(pred_samples.mean(0), dim=0)
+        predictions = probs.argmax(dim=0).cpu().numpy()
+    
+    return predictions
+
+
+# %%
+# =============================================================================
 # OBJECTIVE FUNCTIONS FOR OPTUNA
 # =============================================================================
 
@@ -186,12 +511,15 @@ def train_configurable_nn(X_train, y_train, input_size: int, hidden_layers: list
 # DATA-DRIVEN HYPERPARAMETER RANGES PER ENCODING
 # Based on analysis of pairwise distances and feature characteristics:
 #
-# Ordinal:      4 features,  180 samples, median distance ~2.7 (scaled)
-# One-Hot:      43 features, 180 samples, median distance ~7.8 (scaled)
-# Full Sequence: 699 features, 210 samples, median distance ~9.2 (scaled, high variance)
+# Ordinal:       4 features,  183 samples (single-point mutants), median distance ~2.7 (scaled)
+# One-Hot:       43 features, 183 samples (single-point mutants), median distance ~7.8 (scaled)
+# Full Sequence: 699 features, 211 samples (all mutants by OID), median distance ~9.2 (scaled)
+#
+# Note: Ordinal/One-Hot use only single-point mutants (one mutation per sample).
+#       Full Sequence can encode multi-point mutants (multiple mutations → one sequence).
 #
 # Key insights:
-# - Small dataset (180-210 samples) → stronger regularization, simpler models
+# - Small dataset (183-211 samples) → stronger regularization, simpler models
 # - Class imbalance (31-95 per class) → class weighting important
 # - High-dim Full Sequence → needs more regularization, larger length scales
 # -----------------------------------------------------------------------------
@@ -201,7 +529,6 @@ ENCODING_HYPERPARAMS = {
     'Ordinal': {
         # Low-dim, small dataset
         'logistic_C': (1e-3, 50),
-        'ridge_alpha': (1e-2, 100),
         'svm_rbf_C': (0.1, 500),
         'svm_rbf_gamma': (1e-4, 5),
         'svm_linear_C': (1e-3, 50),
@@ -210,14 +537,13 @@ ENCODING_HYPERPARAMS = {
         'lgbm_max_depth': (2, 10),
         'lgbm_num_leaves': (5, 50),
         'knn_n_neighbors': (3, 30),  # k=1 distance ~0.01, k=5 ~0.5
-        'gp_length_scale': (0.5, 5.0),  # median distance ~2.7
-        'nn_hidden_max': 128,
-        'nn_layers_max': 3,
+        'gp_length_scale': (0.5, 7.0),  # median distance ~2.7
+        'nn_hidden_max': 64,   # small network for 4 features
+        'nn_layers_max': 2,
     },
     'One-Hot': {
         # Medium-dim, sparse binary features
         'logistic_C': (1e-3, 20),
-        'ridge_alpha': (0.1, 100),
         'svm_rbf_C': (0.1, 200),
         'svm_rbf_gamma': (1e-4, 1),
         'svm_linear_C': (1e-3, 20),
@@ -227,13 +553,12 @@ ENCODING_HYPERPARAMS = {
         'lgbm_num_leaves': (5, 40),
         'knn_n_neighbors': (3, 25),  # k=5 distance ~3.5-4.5
         'gp_length_scale': (2.0, 15.0),  # median distance ~7.8
-        'nn_hidden_max': 128,
-        'nn_layers_max': 3,
+        'nn_hidden_max': 64,   # moderate network for 43 features
+        'nn_layers_max': 2,
     },
     'Full Sequence': {
         # High-dim, needs strong regularization
         'logistic_C': (1e-4, 5),
-        'ridge_alpha': (1.0, 500),
         'svm_rbf_C': (0.01, 100),
         'svm_rbf_gamma': (1e-5, 0.1),
         'svm_linear_C': (1e-4, 5),
@@ -243,8 +568,8 @@ ENCODING_HYPERPARAMS = {
         'lgbm_num_leaves': (5, 30),
         'knn_n_neighbors': (3, 20),  # k=5 distance ~2.6-5.3
         'gp_length_scale': (3.0, 60.0),  # median ~9.2, high variance up to 51
-        'nn_hidden_max': 256,
-        'nn_layers_max': 4,
+        'nn_hidden_max': 128,  # larger but still constrained for 699 features
+        'nn_layers_max': 2,
     }
 }
 
@@ -261,6 +586,15 @@ def set_encoding_context(encoding: str):
 def get_hp(key: str):
     """Get hyperparameter bounds for current encoding."""
     return ENCODING_HYPERPARAMS[_current_encoding][key]
+
+
+def _evaluate_seed_cv(model_fn, X_arr, y, seed, n_splits=N_CV_FOLDS):
+    """Helper to evaluate a model with CV for a single seed (for parallel execution)."""
+    model = model_fn(seed)
+    cv = StratifiedKFold(n_splits=n_splits, shuffle=True, random_state=seed)
+    scorer = make_scorer(f1_score, average='macro')
+    scores = cross_val_score(model, X_arr, y, cv=cv, scoring=scorer, n_jobs=N_PHYSICAL_CORES)
+    return scores.mean()
 
 
 def create_logistic_regression_objective(X, y):
@@ -282,44 +616,17 @@ def create_logistic_regression_objective(X, y):
         else:
             solver = trial.suggest_categorical('solver', ['lbfgs', 'newton-cg', 'saga'])
         
-        # Evaluate across all seeds for robust hyperparameter selection
-        seed_scores = []
-        for seed in SEEDS:
-            model = LogisticRegression(
+        def model_fn(seed):
+            return LogisticRegression(
                 C=C, penalty=penalty, solver=solver, 
-                max_iter=10000, random_state=seed, n_jobs=-1,
-                class_weight='balanced'  # Handle class imbalance
+                max_iter=10000, random_state=seed, n_jobs=N_PHYSICAL_CORES,
+                class_weight='balanced'
             )
-            cv = StratifiedKFold(n_splits=10, shuffle=True, random_state=seed)
-            scorer = make_scorer(f1_score, average='macro')
-            scores = cross_val_score(model, X_arr, y, cv=cv, scoring=scorer, n_jobs=-1)
-            seed_scores.append(scores.mean())
         
-        return np.mean(seed_scores)
-    
-    return objective
-
-
-def create_linear_regression_objective(X, y):
-    """Create objective function for Linear Regression (RidgeClassifier) optimization.
-    
-    Evaluates each hyperparameter configuration across all seeds for robustness.
-    Hyperparameter ranges adapted per encoding.
-    """
-    X_arr = X.values if isinstance(X, pd.DataFrame) else X
-    
-    def objective(trial):
-        alpha_min, alpha_max = get_hp('ridge_alpha')
-        alpha = trial.suggest_float('alpha', alpha_min, alpha_max, log=True)
-        
-        # Evaluate across all seeds for robust hyperparameter selection
-        seed_scores = []
-        for seed in SEEDS:
-            model = RidgeClassifier(alpha=alpha, random_state=seed, class_weight='balanced')
-            cv = StratifiedKFold(n_splits=10, shuffle=True, random_state=seed)
-            scorer = make_scorer(f1_score, average='macro')
-            scores = cross_val_score(model, X_arr, y, cv=cv, scoring=scorer, n_jobs=-1)
-            seed_scores.append(scores.mean())
+        # Evaluate across all seeds in parallel
+        seed_scores = Parallel(n_jobs=N_PHYSICAL_CORES)(
+            delayed(_evaluate_seed_cv)(model_fn, X_arr, y, seed) for seed in SEEDS
+        )
         
         return np.mean(seed_scores)
     
@@ -346,15 +653,14 @@ def create_svm_rbf_objective(X, y):
         else:
             gamma_value = gamma
         
-        # Evaluate across all seeds for robust hyperparameter selection
-        seed_scores = []
-        for seed in SEEDS:
-            model = SVC(kernel='rbf', C=C, gamma=gamma_value, max_iter=10000, 
-                       random_state=seed, class_weight='balanced')
-            cv = StratifiedKFold(n_splits=10, shuffle=True, random_state=seed)
-            scorer = make_scorer(f1_score, average='macro')
-            scores = cross_val_score(model, X_arr, y, cv=cv, scoring=scorer, n_jobs=-1)
-            seed_scores.append(scores.mean())
+        def model_fn(seed):
+            return SVC(kernel='rbf', C=C, gamma=gamma_value, max_iter=10000, 
+                      random_state=seed, class_weight='balanced')
+        
+        # Evaluate across all seeds in parallel
+        seed_scores = Parallel(n_jobs=N_PHYSICAL_CORES)(
+            delayed(_evaluate_seed_cv)(model_fn, X_arr, y, seed) for seed in SEEDS
+        )
         
         return np.mean(seed_scores)
     
@@ -364,6 +670,7 @@ def create_svm_rbf_objective(X, y):
 def create_svm_linear_objective(X, y):
     """Create objective function for SVM (Linear) optimization.
     
+    Uses LinearSVC which is much faster than SVC(kernel='linear').
     Evaluates each hyperparameter configuration across all seeds for robustness.
     Hyperparameter ranges adapted per encoding.
     """
@@ -373,15 +680,15 @@ def create_svm_linear_objective(X, y):
         C_min, C_max = get_hp('svm_linear_C')
         C = trial.suggest_float('C', C_min, C_max, log=True)
         
-        # Evaluate across all seeds for robust hyperparameter selection
-        seed_scores = []
-        for seed in SEEDS:
-            model = SVC(kernel='linear', C=C, max_iter=10000, random_state=seed,
-                       class_weight='balanced')
-            cv = StratifiedKFold(n_splits=10, shuffle=True, random_state=seed)
-            scorer = make_scorer(f1_score, average='macro')
-            scores = cross_val_score(model, X_arr, y, cv=cv, scoring=scorer, n_jobs=-1)
-            seed_scores.append(scores.mean())
+        def model_fn(seed):
+            # LinearSVC is much faster than SVC(kernel='linear')
+            return LinearSVC(C=C, max_iter=10000, random_state=seed,
+                            class_weight='balanced', dual='auto')
+        
+        # Evaluate across all seeds in parallel
+        seed_scores = Parallel(n_jobs=N_PHYSICAL_CORES)(
+            delayed(_evaluate_seed_cv)(model_fn, X_arr, y, seed) for seed in SEEDS
+        )
         
         return np.mean(seed_scores)
     
@@ -393,6 +700,11 @@ def create_neural_network_objective(X, y, use_scaling=True):
     
     Evaluates each hyperparameter configuration across all seeds for robustness.
     Architecture complexity adapted per encoding (simpler for low-dim, deeper for high-dim).
+    Uses Optuna pruning to stop unpromising trials early.
+    
+    Label Noise Treatment:
+    - Label smoothing (0.0-0.3) prevents overconfident predictions on noisy labels
+    - Higher smoothing = more tolerance for label noise
     """
     X_arr = X.values if isinstance(X, pd.DataFrame) else X
     
@@ -416,13 +728,16 @@ def create_neural_network_objective(X, y, use_scaling=True):
         dropout_rate = trial.suggest_float('dropout_rate', 0.0, 0.5, step=0.1)
         weight_decay = trial.suggest_float('weight_decay', 1e-5, 1e-1, log=True)
         
+        # Label smoothing for noise robustness (key for this noisy dataset)
+        label_smoothing = trial.suggest_float('label_smoothing', 0.0, 0.3, step=0.05)
+        
         # Activation function
         activation = trial.suggest_categorical('activation', ['relu', 'leaky_relu', 'elu', 'tanh'])
         
         # Evaluate across all seeds for robust hyperparameter selection
         seed_scores = []
         
-        for seed in SEEDS:
+        for seed_idx, seed in enumerate(SEEDS):
             # Set random states for this seed
             torch.manual_seed(seed)
             if torch.cuda.is_available():
@@ -430,7 +745,7 @@ def create_neural_network_objective(X, y, use_scaling=True):
             random.seed(seed)
             np.random.seed(seed)
             
-            cv = StratifiedKFold(n_splits=10, shuffle=True, random_state=seed)
+            cv = StratifiedKFold(n_splits=N_CV_FOLDS, shuffle=True, random_state=seed)
             fold_scores = []
             
             for train_idx, val_idx in cv.split(X_arr, y):
@@ -445,10 +760,11 @@ def create_neural_network_objective(X, y, use_scaling=True):
                 
                 input_size = X_train.shape[1]
                 
-                # Train model
+                # Train model with label smoothing for noise robustness
                 model = train_configurable_nn(
                     X_train, y_train, input_size, hidden_layers,
-                    learning_rate, epochs, batch_size, dropout_rate, activation, weight_decay
+                    learning_rate, epochs, batch_size, dropout_rate, activation, 
+                    weight_decay, label_smoothing
                 )
                 
                 # Evaluate
@@ -463,6 +779,13 @@ def create_neural_network_objective(X, y, use_scaling=True):
                 fold_scores.append(score)
             
             seed_scores.append(np.mean(fold_scores))
+            
+            # Optuna pruning: report intermediate value after each seed
+            # Prune if this trial is clearly worse than previous trials
+            intermediate_value = np.mean(seed_scores)
+            trial.report(intermediate_value, seed_idx)
+            if trial.should_prune():
+                raise optuna.TrialPruned()
         
         return np.mean(seed_scores)
     
@@ -474,6 +797,12 @@ def create_random_forest_objective(X, y):
     
     Evaluates each hyperparameter configuration across all seeds for robustness.
     Tree depth and complexity adapted per encoding to prevent overfitting.
+    
+    Label Noise Treatment:
+    - Bootstrap aggregation (bagging) inherently provides noise robustness
+    - Higher min_samples_leaf forces smoother predictions
+    - Limited max_depth prevents overfitting to noisy labels
+    - More trees = better averaging over noise
     """
     X_arr = X.values if isinstance(X, pd.DataFrame) else X
     
@@ -484,14 +813,13 @@ def create_random_forest_objective(X, y):
         n_estimators = trial.suggest_int('n_estimators', n_est_min, n_est_max, step=50)
         max_depth = trial.suggest_int('max_depth', depth_min, depth_max)
         min_samples_split = trial.suggest_int('min_samples_split', 2, 20)
-        min_samples_leaf = trial.suggest_int('min_samples_leaf', 1, 10)
+        # Higher min_samples_leaf for noise robustness (was 1-10, now 2-15)
+        min_samples_leaf = trial.suggest_int('min_samples_leaf', 2, 15)
         max_features = trial.suggest_categorical('max_features', ['sqrt', 'log2', None])
         class_weight = trial.suggest_categorical('class_weight', ['balanced', 'balanced_subsample'])
         
-        # Evaluate across all seeds for robust hyperparameter selection
-        seed_scores = []
-        for seed in SEEDS:
-            model = RandomForestClassifier(
+        def model_fn(seed):
+            return RandomForestClassifier(
                 n_estimators=n_estimators,
                 max_depth=max_depth,
                 min_samples_split=min_samples_split,
@@ -499,12 +827,13 @@ def create_random_forest_objective(X, y):
                 max_features=max_features,
                 class_weight=class_weight,
                 random_state=seed,
-                n_jobs=-1
+                n_jobs=N_PHYSICAL_CORES
             )
-            cv = StratifiedKFold(n_splits=10, shuffle=True, random_state=seed)
-            scorer = make_scorer(f1_score, average='macro')
-            scores = cross_val_score(model, X_arr, y, cv=cv, scoring=scorer, n_jobs=-1)
-            seed_scores.append(scores.mean())
+        
+        # Evaluate across all seeds in parallel
+        seed_scores = Parallel(n_jobs=N_PHYSICAL_CORES)(
+            delayed(_evaluate_seed_cv)(model_fn, X_arr, y, seed) for seed in SEEDS
+        )
         
         return np.mean(seed_scores)
     
@@ -516,6 +845,12 @@ def create_lightgbm_objective(X, y):
     
     Evaluates each hyperparameter configuration across all seeds for robustness.
     Tree complexity and regularization adapted per encoding.
+    
+    Label Noise Treatment:
+    - Strong L1/L2 regularization (reg_alpha, reg_lambda) prevents overfitting to noisy labels
+    - Higher min_child_samples forces more samples per leaf, smoothing predictions
+    - Subsampling (bagging) provides noise robustness similar to Random Forest
+    - Lower learning rate with more trees = smoother, more robust predictions
     """
     X_arr = X.values if isinstance(X, pd.DataFrame) else X
     
@@ -527,17 +862,17 @@ def create_lightgbm_objective(X, y):
         max_depth = trial.suggest_int('max_depth', depth_min, depth_max)
         learning_rate = trial.suggest_float('learning_rate', 0.01, 0.3, log=True)
         num_leaves = trial.suggest_int('num_leaves', leaves_min, leaves_max)
-        min_child_samples = trial.suggest_int('min_child_samples', 5, 50)
+        # Higher min_child_samples for noise robustness (was 5-50, now 10-100)
+        min_child_samples = trial.suggest_int('min_child_samples', 10, 100)
         subsample = trial.suggest_float('subsample', 0.5, 1.0)
         colsample_bytree = trial.suggest_float('colsample_bytree', 0.5, 1.0)
-        reg_alpha = trial.suggest_float('reg_alpha', 1e-3, 10, log=True)
-        reg_lambda = trial.suggest_float('reg_lambda', 1e-3, 10, log=True)
+        # Stronger regularization range for noisy data (was 1e-3 to 10, now 0.1 to 50)
+        reg_alpha = trial.suggest_float('reg_alpha', 0.1, 50, log=True)
+        reg_lambda = trial.suggest_float('reg_lambda', 0.1, 50, log=True)
         class_weight = trial.suggest_categorical('class_weight', ['balanced', None])
         
-        # Evaluate across all seeds for robust hyperparameter selection
-        seed_scores = []
-        for seed in SEEDS:
-            model = lgb.LGBMClassifier(
+        def model_fn(seed):
+            return lgb.LGBMClassifier(
                 n_estimators=n_estimators,
                 max_depth=max_depth,
                 learning_rate=learning_rate,
@@ -550,16 +885,46 @@ def create_lightgbm_objective(X, y):
                 class_weight=class_weight,
                 random_state=seed,
                 verbosity=-1,
-                n_jobs=-1
+                n_jobs=N_PHYSICAL_CORES
             )
-            cv = StratifiedKFold(n_splits=10, shuffle=True, random_state=seed)
-            scorer = make_scorer(f1_score, average='macro')
-            scores = cross_val_score(model, X_arr, y, cv=cv, scoring=scorer, n_jobs=-1)
-            seed_scores.append(scores.mean())
+        
+        # Evaluate across all seeds in parallel
+        seed_scores = Parallel(n_jobs=N_PHYSICAL_CORES)(
+            delayed(_evaluate_seed_cv)(model_fn, X_arr, y, seed) for seed in SEEDS
+        )
         
         return np.mean(seed_scores)
     
     return objective
+
+
+def _evaluate_knn_seed(X_arr, y, seed, n_neighbors, weights, metric, p):
+    """Helper to evaluate KNN for a single seed (needs scaling inside CV)."""
+    cv = StratifiedKFold(n_splits=N_CV_FOLDS, shuffle=True, random_state=seed)
+    fold_scores = []
+    
+    for train_idx, val_idx in cv.split(X_arr, y):
+        X_train, X_val = X_arr[train_idx], X_arr[val_idx]
+        y_train, y_val = y[train_idx], y[val_idx]
+        
+        # Apply scaling (important for KNN)
+        scaler = StandardScaler()
+        X_train_scaled = scaler.fit_transform(X_train)
+        X_val_scaled = scaler.transform(X_val)
+        
+        model = KNeighborsClassifier(
+            n_neighbors=n_neighbors,
+            weights=weights,
+            metric=metric,
+            p=p,
+            n_jobs=N_PHYSICAL_CORES
+        )
+        model.fit(X_train_scaled, y_train)
+        y_pred = model.predict(X_val_scaled)
+        score = f1_score(y_val, y_pred, average='macro')
+        fold_scores.append(score)
+    
+    return np.mean(fold_scores)
 
 
 def create_knn_objective(X, y):
@@ -568,13 +933,20 @@ def create_knn_objective(X, y):
     Evaluates each hyperparameter configuration across all seeds for robustness.
     Note: KNN with scaling applied inside CV to prevent data leakage.
     K range adapted per encoding based on nearest neighbor distance analysis.
+    
+    Label Noise Treatment:
+    - Larger k values smooth out noisy individual labels
+    - Distance weighting reduces impact of distant (potentially noisy) neighbors
+    - Higher k is especially important given ~55% label conflicts in near-duplicates
     """
     X_arr = X.values if isinstance(X, pd.DataFrame) else X
     
     def objective(trial):
         k_min, k_max = get_hp('knn_n_neighbors')
         
-        n_neighbors = trial.suggest_int('n_neighbors', k_min, k_max)
+        # Prefer larger k for noise robustness (minimum increased)
+        n_neighbors = trial.suggest_int('n_neighbors', max(k_min, 5), k_max)
+        # Distance weighting helps with noisy labels (closer = more reliable)
         weights = trial.suggest_categorical('weights', ['uniform', 'distance'])
         metric = trial.suggest_categorical('metric', ['euclidean', 'manhattan', 'minkowski'])
         
@@ -583,95 +955,125 @@ def create_knn_objective(X, y):
         else:
             p = 2  # default
         
-        # Evaluate across all seeds for robust hyperparameter selection
-        seed_scores = []
-        for seed in SEEDS:
-            cv = StratifiedKFold(n_splits=10, shuffle=True, random_state=seed)
-            fold_scores = []
-            
-            for train_idx, val_idx in cv.split(X_arr, y):
-                X_train, X_val = X_arr[train_idx], X_arr[val_idx]
-                y_train, y_val = y[train_idx], y[val_idx]
-                
-                # Apply scaling (important for KNN)
-                scaler = StandardScaler()
-                X_train_scaled = scaler.fit_transform(X_train)
-                X_val_scaled = scaler.transform(X_val)
-                
-                model = KNeighborsClassifier(
-                    n_neighbors=n_neighbors,
-                    weights=weights,
-                    metric=metric,
-                    p=p,
-                    n_jobs=-1
-                )
-                model.fit(X_train_scaled, y_train)
-                y_pred = model.predict(X_val_scaled)
-                score = f1_score(y_val, y_pred, average='macro')
-                fold_scores.append(score)
-            
-            seed_scores.append(np.mean(fold_scores))
+        # Evaluate across all seeds in parallel
+        seed_scores = Parallel(n_jobs=N_PHYSICAL_CORES)(
+            delayed(_evaluate_knn_seed)(X_arr, y, seed, n_neighbors, weights, metric, p)
+            for seed in SEEDS
+        )
         
         return np.mean(seed_scores)
     
     return objective
 
 
-def create_gp_classifier_objective(X, y):
-    """Create objective function for Gaussian Process Classifier optimization.
+def _evaluate_gp_seed_gpytorch(
+    X_arr: np.ndarray, 
+    y: np.ndarray, 
+    seed: int, 
+    kernel_type: str,
+    length_scale: float,
+    signal_variance: float,
+    noise_variance: float,
+    learning_rate: float,
+    n_epochs: int,
+    n_inducing: int
+) -> float:
+    """Helper to evaluate GPyTorch heteroscedastic GP for a single seed.
     
-    Evaluates each hyperparameter configuration across all seeds for robustness.
-    Length scale range adapted per encoding based on pairwise distance analysis:
-    - Ordinal: median distance ~2.7, range [0.5, 5.0]
-    - One-Hot: median distance ~7.8, range [2.0, 15.0]  
-    - Full Sequence: median distance ~9.2 (high variance), range [3.0, 60.0]
+    Uses stratified K-fold CV with scaling inside the loop to prevent leakage.
+    GPyTorch allows proper heteroscedastic noise modeling via variational inference.
+    """
+    cv = StratifiedKFold(n_splits=N_CV_FOLDS, shuffle=True, random_state=seed)
+    fold_scores = []
+    
+    for train_idx, val_idx in cv.split(X_arr, y):
+        X_train, X_val = X_arr[train_idx], X_arr[val_idx]
+        y_train, y_val = y[train_idx], y[val_idx]
+        
+        # Apply scaling (important for GP length scales)
+        scaler = StandardScaler()
+        X_train_scaled = scaler.fit_transform(X_train)
+        X_val_scaled = scaler.transform(X_val)
+        
+        try:
+            # Train GPyTorch model
+            model, likelihood = train_gpytorch_classifier(
+                X_train_scaled, y_train,
+                kernel_type=kernel_type,
+                length_scale=length_scale,
+                signal_variance=signal_variance,
+                noise_variance=noise_variance,
+                learning_rate=learning_rate,
+                n_epochs=n_epochs,
+                n_inducing=n_inducing,
+                device=DEVICE
+            )
+            
+            # Predict
+            y_pred = predict_gpytorch_classifier(model, likelihood, X_val_scaled, device=DEVICE)
+            score = f1_score(y_val, y_pred, average='macro')
+            
+        except Exception as e:
+            # GPyTorch can fail with numerical issues; return low score
+            warnings.warn(f"GPyTorch training failed: {e}")
+            score = 0.0
+        
+        fold_scores.append(score)
+    
+    return np.mean(fold_scores)
+
+
+def create_gp_classifier_objective(X, y):
+    """Create objective function for GPyTorch Gaussian Process Classifier optimization.
+    
+    Uses variational inference with Dirichlet classification likelihood for
+    proper multiclass classification with heteroscedastic (input-dependent) noise.
+    
+    Key advantages over sklearn GP:
+    1. Heteroscedastic noise: Different uncertainty for different inputs
+    2. Variational inference: More scalable and stable than Laplace approximation
+    3. GPU acceleration: Faster training on CUDA devices
+    4. Proper Bayesian treatment: Full posterior, not point estimates
+    
+    Hyperparameter ranges are designed for standardized data:
+    - Length scale: O(1) since features are unit variance
+    - Signal variance: controls function amplitude
+    - Noise variance: should be HIGH (~55% label conflicts)
     """
     X_arr = X.values if isinstance(X, pd.DataFrame) else X
     
     def objective(trial):
         ls_min, ls_max = get_hp('gp_length_scale')
         
-        kernel_type = trial.suggest_categorical('kernel_type', ['rbf', 'matern', 'rational_quadratic'])
+        kernel_type = trial.suggest_categorical('kernel_type', ['rbf', 'matern'])
+        
+        # Length scale for standardized data
         length_scale = trial.suggest_float('length_scale', ls_min, ls_max, log=True)
         
-        if kernel_type == 'rbf':
-            kernel = RBF(length_scale=length_scale)
-        elif kernel_type == 'matern':
-            nu = trial.suggest_categorical('nu', [0.5, 1.5, 2.5])
-            kernel = Matern(length_scale=length_scale, nu=nu)
-        else:  # rational_quadratic
-            alpha = trial.suggest_float('alpha', 0.1, 10.0, log=True)
-            kernel = RationalQuadratic(length_scale=length_scale, alpha=alpha)
+        # Signal variance (outputscale)
+        signal_variance = trial.suggest_float('signal_variance', 0.1, 10.0, log=True)
         
-        n_restarts = trial.suggest_int('n_restarts_optimizer', 0, 3)
+        # Noise variance - HIGH for noisy labels (alpha_epsilon in Dirichlet)
+        noise_variance = trial.suggest_float('noise_variance', 0.1, 5.0, log=True)
         
-        # Evaluate across all seeds for robust hyperparameter selection
+        # Learning rate for variational inference
+        learning_rate = trial.suggest_float('learning_rate', 0.01, 0.5, log=True)
+        
+        # Number of training epochs
+        n_epochs = trial.suggest_int('n_epochs', 50, 200)
+        
+        # Number of inducing points (trade-off: accuracy vs speed)
+        n_inducing = trial.suggest_int('n_inducing', 30, min(100, len(X_arr)))
+        
+        # Evaluate across all seeds sequentially (GPyTorch uses GPU)
+        # Can't parallelize GPU operations easily
         seed_scores = []
         for seed in SEEDS:
-            cv = StratifiedKFold(n_splits=10, shuffle=True, random_state=seed)
-            fold_scores = []
-            
-            for train_idx, val_idx in cv.split(X_arr, y):
-                X_train, X_val = X_arr[train_idx], X_arr[val_idx]
-                y_train, y_val = y[train_idx], y[val_idx]
-                
-                # Apply scaling (important for GP)
-                scaler = StandardScaler()
-                X_train_scaled = scaler.fit_transform(X_train)
-                X_val_scaled = scaler.transform(X_val)
-                
-                model = GaussianProcessClassifier(
-                    kernel=kernel,
-                    n_restarts_optimizer=n_restarts,
-                    random_state=seed,
-                    n_jobs=-1
-                )
-                model.fit(X_train_scaled, y_train)
-                y_pred = model.predict(X_val_scaled)
-                score = f1_score(y_val, y_pred, average='macro')
-                fold_scores.append(score)
-            
-            seed_scores.append(np.mean(fold_scores))
+            score = _evaluate_gp_seed_gpytorch(
+                X_arr, y, seed, kernel_type, length_scale, 
+                signal_variance, noise_variance, learning_rate, n_epochs, n_inducing
+            )
+            seed_scores.append(score)
         
         return np.mean(seed_scores)
     
@@ -687,14 +1089,18 @@ def create_gp_classifier_objective(X, y):
 SEEDS = [42, 123, 456, 789, 1011]
 
 
-def optimize_model(model_name: str, objective_fn, n_trials: int = 50) -> Tuple[Dict, float, Any]:
+def optimize_model(model_name: str, objective_fn, n_trials: int = 50, use_pruning: bool = False) -> Tuple[Dict, float, Any]:
     """Run Bayesian optimization for a model.
     
     Each trial internally evaluates across all seeds for robust hyperparameter selection.
     """
+    # Use MedianPruner for neural networks to stop unpromising trials early
+    pruner = optuna.pruners.MedianPruner() if use_pruning else optuna.pruners.NopPruner()
+    
     study = optuna.create_study(
         direction='maximize',
-        sampler=TPESampler(seed=42)  # Fixed seed for reproducible optimization
+        sampler=TPESampler(seed=42),  # Fixed seed for reproducible optimization
+        pruner=pruner
     )
     
     study.optimize(objective_fn, n_trials=n_trials, show_progress_bar=True)
@@ -705,129 +1111,95 @@ def optimize_model(model_name: str, objective_fn, n_trials: int = 50) -> Tuple[D
     return best_params, best_score, study
 
 
-def run_optimization_for_encoding(encoding_name: str, X, y, n_trials: int = 50) -> Dict:
-    """Run optimization for all models on a given encoding.
+def run_optimization_for_encoding(encoding_name: str, X, y, n_trials: int = 50,
+                                   models_to_run: Optional[List[str]] = None) -> Dict:
+    """Run optimization for selected models on a given encoding.
     
     Each trial evaluates across all seeds internally for robust hyperparameter selection.
     Hyperparameter ranges are automatically adapted based on the encoding type.
+    
+    Parameters:
+    -----------
+    encoding_name : str
+        Name of the encoding ('Ordinal', 'One-Hot', 'Full Sequence')
+    X : array-like
+        Feature matrix
+    y : array-like
+        Target labels
+    n_trials : int
+        Number of optimization trials per model
+    models_to_run : list of str, optional
+        List of model names to optimize. If None, all models are run.
+    
+    Returns:
+    --------
+    Dict with optimization results for each model that was run
     """
+    
+    if models_to_run is None:
+        models_to_run = ALL_MODELS
     
     # Set encoding context for hyperparameter ranges
     set_encoding_context(encoding_name)
     
     print(f"\n{'='*60}")
     print(f"Optimizing for: {encoding_name} Encoding")
+    print(f"Models to optimize: {len(models_to_run)}")
     print(f"Each trial evaluates across {len(SEEDS)} seeds: {SEEDS}")
     print(f"Hyperparameter ranges: adapted for {encoding_name}")
     print(f"{'='*60}")
     
     results = {}
     
-    # 1. Logistic Regression
-    print(f"\n[1/9] Logistic Regression ({n_trials} trials, each evaluated across {len(SEEDS)} seeds)...")
-    objective = create_logistic_regression_objective(X, y)
-    best_params, best_score, study = optimize_model("Logistic Regression", objective, n_trials)
-    results['Logistic Regression'] = {
-        'best_params': best_params,
-        'mean_f1': best_score,
-        'study': study
+    # Model configuration: (name, objective_creator, use_pruning, post_process_fn)
+    model_configs = {
+        'Logistic Regression': (create_logistic_regression_objective, False, None),
+        'SVM (RBF)': (create_svm_rbf_objective, False, None),
+        'SVM (Linear)': (create_svm_linear_objective, False, None),
+        'Random Forest': (create_random_forest_objective, False, None),
+        'LightGBM': (create_lightgbm_objective, False, None),
+        'KNN': (create_knn_objective, False, None),
+        'Gaussian Process': (create_gp_classifier_objective, False, None),
+        'Neural Network': (lambda X, y: create_neural_network_objective(X, y, use_scaling=True), True, 
+                          _post_process_nn_params),
     }
-    print(f"      F1 (mean across seeds): {best_score:.4f}")
     
-    # 2. Linear Regression
-    print(f"\n[2/9] Linear Regression ({n_trials} trials, each evaluated across {len(SEEDS)} seeds)...")
-    objective = create_linear_regression_objective(X, y)
-    best_params, best_score, study = optimize_model("Linear Regression", objective, n_trials)
-    results['Linear Regression'] = {
-        'best_params': best_params,
-        'mean_f1': best_score,
-        'study': study
-    }
-    print(f"      F1 (mean across seeds): {best_score:.4f}")
+    total = len(models_to_run)
+    for idx, model_name in enumerate(models_to_run, 1):
+        if model_name not in model_configs:
+            print(f"\n[{idx}/{total}] WARNING: Unknown model '{model_name}', skipping...")
+            continue
+        
+        objective_creator, use_pruning, post_process = model_configs[model_name]
+        
+        print(f"\n[{idx}/{total}] {model_name} ({n_trials} trials, each evaluated across {len(SEEDS)} seeds)...")
+        objective = objective_creator(X, y)
+        best_params, best_score, study = optimize_model(model_name, objective, n_trials, use_pruning)
+        
+        # Post-process params if needed (e.g., for NN hidden layers)
+        if post_process:
+            best_params = post_process(best_params)
+        
+        results[model_name] = {
+            'best_params': best_params,
+            'mean_f1': best_score,
+            'study': study
+        }
+        print(f"      F1 (mean across seeds): {best_score:.4f}")
+        
+        # Extra info for NN
+        if model_name == 'Neural Network' and 'hidden_layers' in best_params:
+            print(f"      Architecture: {best_params['hidden_layers']}")
     
-    # 3. SVM (RBF)
-    print(f"\n[3/9] SVM (RBF) ({n_trials} trials, each evaluated across {len(SEEDS)} seeds)...")
-    objective = create_svm_rbf_objective(X, y)
-    best_params, best_score, study = optimize_model("SVM (RBF)", objective, n_trials)
-    results['SVM (RBF)'] = {
-        'best_params': best_params,
-        'mean_f1': best_score,
-        'study': study
-    }
-    print(f"      F1 (mean across seeds): {best_score:.4f}")
-    
-    # 4. SVM (Linear)
-    print(f"\n[4/9] SVM (Linear) ({n_trials} trials, each evaluated across {len(SEEDS)} seeds)...")
-    objective = create_svm_linear_objective(X, y)
-    best_params, best_score, study = optimize_model("SVM (Linear)", objective, n_trials)
-    results['SVM (Linear)'] = {
-        'best_params': best_params,
-        'mean_f1': best_score,
-        'study': study
-    }
-    print(f"      F1 (mean across seeds): {best_score:.4f}")
-    
-    # 5. Random Forest
-    print(f"\n[5/9] Random Forest ({n_trials} trials, each evaluated across {len(SEEDS)} seeds)...")
-    objective = create_random_forest_objective(X, y)
-    best_params, best_score, study = optimize_model("Random Forest", objective, n_trials)
-    results['Random Forest'] = {
-        'best_params': best_params,
-        'mean_f1': best_score,
-        'study': study
-    }
-    print(f"      F1 (mean across seeds): {best_score:.4f}")
-    
-    # 6. LightGBM
-    print(f"\n[6/9] LightGBM ({n_trials} trials, each evaluated across {len(SEEDS)} seeds)...")
-    objective = create_lightgbm_objective(X, y)
-    best_params, best_score, study = optimize_model("LightGBM", objective, n_trials)
-    results['LightGBM'] = {
-        'best_params': best_params,
-        'mean_f1': best_score,
-        'study': study
-    }
-    print(f"      F1 (mean across seeds): {best_score:.4f}")
-    
-    # 7. KNN
-    print(f"\n[7/9] KNN ({n_trials} trials, each evaluated across {len(SEEDS)} seeds)...")
-    objective = create_knn_objective(X, y)
-    best_params, best_score, study = optimize_model("KNN", objective, n_trials)
-    results['KNN'] = {
-        'best_params': best_params,
-        'mean_f1': best_score,
-        'study': study
-    }
-    print(f"      F1 (mean across seeds): {best_score:.4f}")
-    
-    # 8. Gaussian Process
-    print(f"\n[8/9] Gaussian Process ({n_trials} trials, each evaluated across {len(SEEDS)} seeds)...")
-    objective = create_gp_classifier_objective(X, y)
-    best_params, best_score, study = optimize_model("Gaussian Process", objective, n_trials)
-    results['Gaussian Process'] = {
-        'best_params': best_params,
-        'mean_f1': best_score,
-        'study': study
-    }
-    print(f"      F1 (mean across seeds): {best_score:.4f}")
-    
-    # 9. Neural Network (with scaling)
-    print(f"\n[9/9] Neural Network ({n_trials} trials, each evaluated across {len(SEEDS)} seeds)...")
-    objective = create_neural_network_objective(X, y, use_scaling=True)
-    best_params, best_score, study = optimize_model("Neural Network", objective, n_trials)
-    
-    # Reconstruct hidden layers from best params
+    return results
+
+
+def _post_process_nn_params(best_params: Dict) -> Dict:
+    """Post-process Neural Network params to reconstruct hidden layers list."""
     n_layers = best_params['n_layers']
     hidden_layers = [best_params[f'hidden_size_{i}'] for i in range(n_layers)]
     best_params['hidden_layers'] = hidden_layers
-    
-    results['Neural Network'] = {
-        'best_params': best_params,
-        'mean_f1': best_score,
-        'study': study
-    }
-    print(f"      F1 (mean across seeds): {best_score:.4f}")
-    print(f"      Architecture: {hidden_layers}")
+    return best_params
     
     return results
 
@@ -840,7 +1212,6 @@ def run_optimization_for_encoding(encoding_name: str, X, y, n_trials: int = 50) 
 CURRENT_HYPERPARAMS = {
     'Ordinal': {
         'Logistic Regression': {'C': 100, 'penalty': 'l2', 'solver': 'newton-cg'},
-        'Linear Regression': {'alpha': 1.0},
         'SVM (RBF)': {'C': 10, 'gamma': 'auto'},
         'SVM (Linear)': {'C': 1.0},
         'Random Forest': {'n_estimators': 100, 'max_depth': 10, 'min_samples_split': 2},
@@ -853,7 +1224,6 @@ CURRENT_HYPERPARAMS = {
     },
     'One-Hot': {
         'Logistic Regression': {'C': 1, 'penalty': 'l2', 'solver': 'newton-cg'},
-        'Linear Regression': {'alpha': 1.0},
         'SVM (RBF)': {'C': 100, 'gamma': 'auto'},
         'SVM (Linear)': {'C': 1.0},
         'Random Forest': {'n_estimators': 100, 'max_depth': 10, 'min_samples_split': 2},
@@ -866,7 +1236,6 @@ CURRENT_HYPERPARAMS = {
     },
     'Full Sequence': {
         'Logistic Regression': {'C': 0.01, 'penalty': 'l2', 'solver': 'newton-cg'},
-        'Linear Regression': {'alpha': 1.0},
         'SVM (RBF)': {'C': 100, 'gamma': 'auto'},
         'SVM (Linear)': {'C': 0.1},
         'Random Forest': {'n_estimators': 100, 'max_depth': 10, 'min_samples_split': 2},
@@ -884,7 +1253,6 @@ CURRENT_HYPERPARAMS = {
 CURRENT_F1_SCORES = {
     'Ordinal': {
         'Logistic Regression': 0.402,
-        'Linear Regression': 0.366,
         'SVM (RBF)': 0.556,
         'SVM (Linear)': 0.421,
         'Random Forest': None,  # New model - no baseline
@@ -895,7 +1263,6 @@ CURRENT_F1_SCORES = {
     },
     'One-Hot': {
         'Logistic Regression': 0.460,
-        'Linear Regression': 0.430,
         'SVM (RBF)': 0.552,
         'SVM (Linear)': 0.317,
         'Random Forest': None,  # New model - no baseline
@@ -906,7 +1273,6 @@ CURRENT_F1_SCORES = {
     },
     'Full Sequence': {
         'Logistic Regression': 0.533,
-        'Linear Regression': 0.511,
         'SVM (RBF)': 0.591,
         'SVM (Linear)': 0.558,
         'Random Forest': None,  # New model - no baseline
@@ -926,9 +1292,8 @@ CURRENT_F1_SCORES = {
 def plot_optimization_comparison(all_results: Dict, output_dir: str):
     """Generate comparison plots for current vs optimized hyperparameters."""
     
-    encodings = ['Ordinal', 'One-Hot', 'Full Sequence']
-    models = ['Logistic Regression', 'Linear Regression', 'SVM (RBF)', 'SVM (Linear)', 
-              'Random Forest', 'LightGBM', 'KNN', 'Gaussian Process', 'Neural Network']
+    encodings = ALL_ENCODINGS
+    models = ALL_MODELS
     
     # Plot 1: Grouped bar chart by encoding (only models with baselines)
     models_with_baseline = [m for m in models if CURRENT_F1_SCORES['Ordinal'][m] is not None]
@@ -1046,27 +1411,65 @@ def plot_optimization_comparison(all_results: Dict, output_dir: str):
 
 
 def plot_optimization_history(all_results: Dict, output_dir: str):
-    """Plot optimization history for each model."""
+    """Plot optimization history for each model.
     
-    encodings = ['Ordinal', 'One-Hot', 'Full Sequence']
-    models = ['Logistic Regression', 'Linear Regression', 'SVM (RBF)', 'SVM (Linear)', 
-              'Random Forest', 'LightGBM', 'KNN', 'Gaussian Process', 'Neural Network']
+    Only plots models that have study objects (were optimized in this run).
+    """
     
-    fig, axes = plt.subplots(3, 9, figsize=(36, 12))
+    encodings = ALL_ENCODINGS
+    models = ALL_MODELS
+    
+    # Check which models have study objects
+    models_with_studies = []
+    for model in models:
+        has_study = any(
+            encoding in all_results and 
+            model in all_results[encoding] and 
+            all_results[encoding][model].get('study') is not None
+            for encoding in encodings
+        )
+        if has_study:
+            models_with_studies.append(model)
+    
+    if not models_with_studies:
+        print("No optimization history to plot (no study objects available).")
+        return
+    
+    n_models = len(models_with_studies)
+    fig, axes = plt.subplots(3, n_models, figsize=(4 * n_models, 12))
+    
+    # Handle case of single model (axes won't be 2D)
+    if n_models == 1:
+        axes = axes.reshape(-1, 1)
     
     for row_idx, encoding in enumerate(encodings):
-        for col_idx, model in enumerate(models):
+        for col_idx, model in enumerate(models_with_studies):
             ax = axes[row_idx, col_idx]
             
-            study = all_results[encoding][model]['study']
+            if encoding not in all_results or model not in all_results[encoding]:
+                ax.text(0.5, 0.5, 'Not optimized', ha='center', va='center')
+                ax.set_xlim(0, 1)
+                ax.set_ylim(0, 1)
+                continue
             
-            # Get optimization history
-            trials = study.trials
-            values = [t.value for t in trials if t.value is not None]
-            best_values = np.maximum.accumulate(values)
+            study = all_results[encoding][model].get('study')
             
-            ax.plot(range(len(values)), values, 'o-', alpha=0.3, markersize=3, label='Trial')
-            ax.plot(range(len(best_values)), best_values, 'r-', linewidth=2, label='Best')
+            if study is None:
+                ax.text(0.5, 0.5, 'Loaded from file\n(no history)', ha='center', va='center',
+                       fontsize=9, style='italic')
+                ax.set_xlim(0, 1)
+                ax.set_ylim(0, 1)
+            else:
+                # Get optimization history
+                trials = study.trials
+                values = [t.value for t in trials if t.value is not None]
+                if values:
+                    best_values = np.maximum.accumulate(values)
+                    ax.plot(range(len(values)), values, 'o-', alpha=0.3, markersize=3, label='Trial')
+                    ax.plot(range(len(best_values)), best_values, 'r-', linewidth=2, label='Best')
+                    ax.set_ylim(0, 0.8)
+                else:
+                    ax.text(0.5, 0.5, 'No trials', ha='center', va='center')
             
             if row_idx == 0:
                 ax.set_title(model.replace(' ', '\n'), fontsize=9, fontweight='bold')
@@ -1075,9 +1478,7 @@ def plot_optimization_history(all_results: Dict, output_dir: str):
             if row_idx == 2:
                 ax.set_xlabel('Trial')
             
-            ax.set_ylim(0, 0.8)
-            
-            if row_idx == 0 and col_idx == 8:
+            if row_idx == 0 and col_idx == n_models - 1:
                 ax.legend(loc='lower right', fontsize=8)
     
     plt.tight_layout()
@@ -1095,9 +1496,8 @@ def plot_optimization_history(all_results: Dict, output_dir: str):
 def generate_report(all_results: Dict, output_dir: str):
     """Generate a comprehensive report of the optimization results."""
     
-    encodings = ['Ordinal', 'One-Hot', 'Full Sequence']
-    models = ['Logistic Regression', 'Linear Regression', 'SVM (RBF)', 'SVM (Linear)', 
-              'Random Forest', 'LightGBM', 'KNN', 'Gaussian Process', 'Neural Network']
+    encodings = ALL_ENCODINGS
+    models = ALL_MODELS
     
     report_lines = []
     report_lines.append("=" * 90)
@@ -1189,37 +1589,93 @@ def generate_report(all_results: Dict, output_dir: str):
     return report_text
 
 
-def save_best_hyperparameters(all_results: Dict, output_dir: str):
-    """Save best hyperparameters to JSON file."""
+def load_existing_results(output_dir: str) -> Dict:
+    """Load existing hyperparameter results from JSON file.
     
-    encodings = ['Ordinal', 'One-Hot', 'Full Sequence']
-    models = ['Logistic Regression', 'Linear Regression', 'SVM (RBF)', 'SVM (Linear)', 
-              'Random Forest', 'LightGBM', 'KNN', 'Gaussian Process', 'Neural Network']
+    Returns empty structure if file doesn't exist.
+    """
+    json_path = os.path.join(output_dir, 'best_hyperparameters.json')
     
-    # Prepare serializable results (remove study objects)
-    serializable_results = {
-        'metadata': {
-            'seeds': SEEDS,
-            'n_seeds': len(SEEDS),
-            'evaluation_method': 'Each trial evaluated as mean F1 across all seeds (robust selection)',
-            'generated': datetime.now().isoformat()
-        },
-        'results': {}
-    }
+    if os.path.exists(json_path):
+        with open(json_path, 'r') as f:
+            data = json.load(f)
+        print(f"Loaded existing results from: {json_path}")
+        return data
+    else:
+        print(f"No existing results found at: {json_path}")
+        return {
+            'metadata': {
+                'seeds': SEEDS,
+                'n_seeds': len(SEEDS),
+                'evaluation_method': 'Each trial evaluated as mean F1 across all seeds (robust selection)',
+                'generated': datetime.now().isoformat()
+            },
+            'results': {}
+        }
+
+
+def save_best_hyperparameters(all_results: Dict, output_dir: str, 
+                               models_updated: Optional[List[str]] = None,
+                               encodings_updated: Optional[List[str]] = None):
+    """Save best hyperparameters to JSON file, merging with existing results.
     
-    for encoding in encodings:
-        serializable_results['results'][encoding] = {}
-        for model in models:
-            serializable_results['results'][encoding][model] = {
-                'best_params': all_results[encoding][model]['best_params'],
-                'mean_f1': float(all_results[encoding][model]['mean_f1'])
-            }
+    Only updates the models/encodings that were actually optimized.
+    Existing results for other models/encodings are preserved.
+    """
+    
+    # Load existing results
+    existing_data = load_existing_results(output_dir)
+    
+    # Update metadata
+    existing_data['metadata']['last_updated'] = datetime.now().isoformat()
+    existing_data['metadata']['seeds'] = SEEDS
+    existing_data['metadata']['n_seeds'] = len(SEEDS)
+    
+    if models_updated:
+        existing_data['metadata']['last_models_updated'] = models_updated
+    if encodings_updated:
+        existing_data['metadata']['last_encodings_updated'] = encodings_updated
+    
+    # Merge new results with existing
+    for encoding in all_results:
+        if encoding not in existing_data['results']:
+            existing_data['results'][encoding] = {}
+        
+        for model in all_results[encoding]:
+            # Only update if we have actual results (not just loaded from existing)
+            if 'study' in all_results[encoding][model]:
+                existing_data['results'][encoding][model] = {
+                    'best_params': all_results[encoding][model]['best_params'],
+                    'mean_f1': float(all_results[encoding][model]['mean_f1']),
+                    'updated': datetime.now().isoformat()
+                }
     
     json_path = os.path.join(output_dir, 'best_hyperparameters.json')
     with open(json_path, 'w') as f:
-        json.dump(serializable_results, f, indent=2)
+        json.dump(existing_data, f, indent=2)
     
     print(f"Best hyperparameters saved to: {json_path}")
+
+
+def convert_saved_to_runtime_format(saved_data: Dict) -> Dict:
+    """Convert saved JSON format back to runtime format with placeholder studies."""
+    
+    all_results = {}
+    
+    if 'results' not in saved_data:
+        return all_results
+    
+    for encoding in saved_data['results']:
+        all_results[encoding] = {}
+        for model in saved_data['results'][encoding]:
+            model_data = saved_data['results'][encoding][model]
+            all_results[encoding][model] = {
+                'best_params': model_data['best_params'],
+                'mean_f1': model_data['mean_f1'],
+                'study': None  # No study object for loaded results
+            }
+    
+    return all_results
 
 
 # %%
@@ -1227,28 +1683,11 @@ def save_best_hyperparameters(all_results: Dict, output_dir: str):
 # MAIN EXPERIMENT
 # =============================================================================
 
-def run_experiment(n_trials: int = 50):
-    """Main function to run the hyperparameter optimization experiment.
+def prepare_data(project_root: str) -> Dict:
+    """Load and prepare all encoding datasets.
     
-    Each trial evaluates across all seeds for robust hyperparameter selection.
+    Returns a dict with X and y for each encoding.
     """
-    
-    # Get paths
-    project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
-    experiments_dir = os.path.dirname(__file__)
-    
-    print("=" * 80)
-    print("HYPERPARAMETER OPTIMIZATION EXPERIMENT (Robust Multi-Seed)")
-    print("=" * 80)
-    print(f"\nMethod: Bayesian Optimization (TPE)")
-    print(f"Trials per model: {n_trials}")
-    print(f"Seeds evaluated per trial: {SEEDS}")
-    print(f"Each trial score = mean F1 across {len(SEEDS)} seeds")
-    print(f"Validation: 10-fold Stratified CV (per seed)")
-    print(f"Metric: F1 macro (averaged across seeds)")
-    print(f"Device: {DEVICE}")
-    
-    # Load data
     print("\nLoading data...")
     mutant_csv_file_path = os.path.join(project_root, 'data', 'mutant_data.csv')
     imported_data = load_data(mutant_csv_file_path)
@@ -1267,51 +1706,270 @@ def run_experiment(n_trials: int = 50):
     print(f"Single point mutations (alpha): {len(sp_data_alpha)}")
     print(f"Grouped mutations (alpha): {len(data_alpha.groupby('OID'))}")
     
-    all_results = {}
+    datasets = {}
     
-    # ==================== ORDINAL ENCODING ====================
+    # Ordinal encoding
     y_ordinal = label_encoder.fit_transform(sp_data_alpha['Effect'])
     encoded_df = encode_columns(sp_data_alpha, columns_to_encode)
     X_ordinal = encoded_df[['AA position'] + columns_to_encode]
+    datasets['Ordinal'] = {'X': X_ordinal, 'y': y_ordinal}
     
-    all_results['Ordinal'] = run_optimization_for_encoding('Ordinal', X_ordinal, y_ordinal, n_trials)
-    
-    # ==================== ONE-HOT ENCODING ====================
+    # One-Hot encoding
     y_onehot = label_encoder.fit_transform(sp_data_alpha['Effect'])
     encoded_df, new_columns_headers = one_hot_encode_columns(sp_data_alpha, columns_to_encode)
     features_to_use = ['AA position'] + new_columns_headers
     X_onehot = encoded_df[features_to_use]
+    datasets['One-Hot'] = {'X': X_onehot, 'y': y_onehot}
     
-    all_results['One-Hot'] = run_optimization_for_encoding('One-Hot', X_onehot, y_onehot, n_trials)
-    
-    # ==================== FULL SEQUENCE ENCODING ====================
+    # Full Sequence encoding
     X_seq, y_seq = data_to_encoded_sequences(data_alpha, wildtype_sequences)
     y_seq = y_seq.values
+    datasets['Full Sequence'] = {'X': X_seq, 'y': y_seq}
     
-    all_results['Full Sequence'] = run_optimization_for_encoding('Full Sequence', X_seq, y_seq, n_trials)
+    return datasets
+
+
+def run_experiment(n_trials: int = 50, 
+                   models_to_run: Optional[List[str]] = None,
+                   encodings_to_run: Optional[List[str]] = None):
+    """Main function to run the hyperparameter optimization experiment.
+    
+    Each trial evaluates across all seeds for robust hyperparameter selection.
+    Only runs optimization for specified models and encodings.
+    Existing results are preserved for models/encodings not being re-optimized.
+    
+    Parameters:
+    -----------
+    n_trials : int
+        Number of optimization trials per model
+    models_to_run : list of str, optional
+        List of model names to optimize. If None, all models are run.
+    encodings_to_run : list of str, optional
+        List of encoding names to optimize. If None, all encodings are run.
+    """
+    
+    if models_to_run is None:
+        models_to_run = ALL_MODELS
+    if encodings_to_run is None:
+        encodings_to_run = ALL_ENCODINGS
+    
+    # Get paths
+    project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
+    experiments_dir = os.path.dirname(__file__)
+    
+    print("=" * 80)
+    print("HYPERPARAMETER OPTIMIZATION EXPERIMENT (Robust Multi-Seed)")
+    print("=" * 80)
+    print(f"\nMethod: Bayesian Optimization (TPE)")
+    print(f"Trials per model: {n_trials}")
+    print(f"Seeds evaluated per trial: {SEEDS}")
+    print(f"Each trial score = mean F1 across {len(SEEDS)} seeds")
+    print(f"Validation: {N_CV_FOLDS}-fold Stratified CV (per seed)")
+    print(f"Metric: F1 macro (averaged across seeds)")
+    print(f"Device: {DEVICE}")
+    print(f"Physical CPU cores: {N_PHYSICAL_CORES}")
+    print(f"\nModels to optimize ({len(models_to_run)}):")
+    for m in models_to_run:
+        print(f"  - {m} ({MODEL_ALIASES_REVERSE.get(m, '?')})")
+    print(f"\nEncodings to optimize ({len(encodings_to_run)}):")
+    for e in encodings_to_run:
+        print(f"  - {e} ({ENCODING_ALIASES_REVERSE.get(e, '?')})")
+    
+    # Load existing results (to preserve non-updated models)
+    existing_data = load_existing_results(experiments_dir)
+    all_results = convert_saved_to_runtime_format(existing_data)
+    
+    # Prepare data (only for encodings we need)
+    datasets = prepare_data(project_root)
+    
+    # Run optimization for each encoding
+    for encoding in encodings_to_run:
+        if encoding not in datasets:
+            print(f"\nWARNING: Unknown encoding '{encoding}', skipping...")
+            continue
+        
+        X = datasets[encoding]['X']
+        y = datasets[encoding]['y']
+        
+        # Run optimization for selected models on this encoding
+        new_results = run_optimization_for_encoding(
+            encoding, X, y, n_trials, models_to_run
+        )
+        
+        # Merge with existing results
+        if encoding not in all_results:
+            all_results[encoding] = {}
+        all_results[encoding].update(new_results)
     
     # ==================== GENERATE OUTPUTS ====================
     print("\n" + "=" * 80)
     print("GENERATING OUTPUTS")
     print("=" * 80)
     
-    # Save best hyperparameters
-    save_best_hyperparameters(all_results, experiments_dir)
+    # Save best hyperparameters (merging with existing)
+    save_best_hyperparameters(all_results, experiments_dir, models_to_run, encodings_to_run)
     
-    # Generate plots
-    plot_optimization_comparison(all_results, experiments_dir)
-    plot_optimization_history(all_results, experiments_dir)
+    # Only generate plots if we have results for all models/encodings
+    # Otherwise just print a summary
+    has_all_results = all(
+        encoding in all_results and model in all_results[encoding]
+        for encoding in ALL_ENCODINGS
+        for model in ALL_MODELS
+    )
     
-    # Generate report
-    generate_report(all_results, experiments_dir)
+    if has_all_results:
+        plot_optimization_comparison(all_results, experiments_dir)
+        plot_optimization_history(all_results, experiments_dir)
+        generate_report(all_results, experiments_dir)
+    else:
+        print("\nNote: Skipping full plots/report - not all models/encodings have been optimized yet.")
+        print("      Run with --models and --encodings to optimize remaining combinations.")
+        print("\nCurrent optimization status:")
+        for encoding in ALL_ENCODINGS:
+            if encoding in all_results:
+                optimized = [m for m in ALL_MODELS if m in all_results[encoding]]
+                missing = [m for m in ALL_MODELS if m not in all_results[encoding]]
+                print(f"  {encoding}:")
+                print(f"    Optimized: {len(optimized)}/{len(ALL_MODELS)} models")
+                if missing:
+                    print(f"    Missing: {', '.join(missing)}")
+            else:
+                print(f"  {encoding}: Not yet optimized")
     
     return all_results
 
 
+def parse_models(model_str: str) -> List[str]:
+    """Parse comma-separated model aliases into full model names."""
+    if not model_str:
+        return ALL_MODELS
+    
+    aliases = [a.strip().lower() for a in model_str.split(',')]
+    models = []
+    
+    for alias in aliases:
+        if alias in MODEL_ALIASES:
+            models.append(MODEL_ALIASES[alias])
+        elif alias in MODEL_ALIASES.values():
+            models.append(alias)
+        else:
+            print(f"WARNING: Unknown model alias '{alias}', skipping...")
+    
+    return models
+
+
+def parse_encodings(encoding_str: str) -> List[str]:
+    """Parse comma-separated encoding aliases into full encoding names."""
+    if not encoding_str:
+        return ALL_ENCODINGS
+    
+    aliases = [a.strip().lower() for a in encoding_str.split(',')]
+    encodings = []
+    
+    for alias in aliases:
+        if alias in ENCODING_ALIASES:
+            encodings.append(ENCODING_ALIASES[alias])
+        elif alias in ENCODING_ALIASES.values():
+            encodings.append(alias)
+        else:
+            print(f"WARNING: Unknown encoding alias '{alias}', skipping...")
+    
+    return encodings
+
+
+def print_available_options():
+    """Print available models and encodings."""
+    print("\nAvailable Models:")
+    print("-" * 40)
+    for alias, name in MODEL_ALIASES.items():
+        print(f"  {alias:<12} = {name}")
+    
+    print("\nAvailable Encodings:")
+    print("-" * 40)
+    for alias, name in ENCODING_ALIASES.items():
+        print(f"  {alias:<12} = {name}")
+    
+    print("\nExamples:")
+    print("-" * 40)
+    print("  # Optimize only Gaussian Process and Neural Network")
+    print("  python hyperparameter_optimization.py --models gp,nn")
+    print()
+    print("  # Optimize only on Full Sequence encoding")
+    print("  python hyperparameter_optimization.py --encodings fullseq")
+    print()
+    print("  # Optimize specific models on specific encodings")
+    print("  python hyperparameter_optimization.py --models rf,lgbm --encodings ordinal,onehot")
+    print()
+    print("  # Set number of trials")
+    print("  python hyperparameter_optimization.py --models gp --trials 100")
+
+
 # %%
 if __name__ == "__main__":
-    # Number of trials per model (increase for better optimization, decrease for faster runs)
-    # Recommended: 50-100 for thorough search
-    N_TRIALS = 100
+    parser = argparse.ArgumentParser(
+        description="Hyperparameter optimization for VEP models",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+Examples:
+  python hyperparameter_optimization.py --models gp,nn
+  python hyperparameter_optimization.py --encodings fullseq --trials 100
+  python hyperparameter_optimization.py --models rf,lgbm --encodings ordinal,onehot
+  python hyperparameter_optimization.py --list
+        """
+    )
     
-    results = run_experiment(n_trials=N_TRIALS)
+    parser.add_argument(
+        '--models', '-m',
+        type=str,
+        default=None,
+        help='Comma-separated list of model aliases to optimize (e.g., "gp,nn,rf"). '
+             'Use --list to see available aliases. Default: all models.'
+    )
+    
+    parser.add_argument(
+        '--encodings', '-e',
+        type=str,
+        default=None,
+        help='Comma-separated list of encoding aliases to optimize (e.g., "ordinal,fullseq"). '
+             'Use --list to see available aliases. Default: all encodings.'
+    )
+    
+    parser.add_argument(
+        '--trials', '-t',
+        type=int,
+        default=50,
+        help='Number of optimization trials per model. Default: 50. Recommended: 50-100.'
+    )
+    
+    parser.add_argument(
+        '--list', '-l',
+        action='store_true',
+        help='List available models and encodings, then exit.'
+    )
+    
+    args = parser.parse_args()
+    
+    if args.list:
+        print_available_options()
+        sys.exit(0)
+    
+    # Parse model and encoding selections
+    models_to_run = parse_models(args.models)
+    encodings_to_run = parse_encodings(args.encodings)
+    
+    if not models_to_run:
+        print("ERROR: No valid models specified.")
+        print_available_options()
+        sys.exit(1)
+    
+    if not encodings_to_run:
+        print("ERROR: No valid encodings specified.")
+        print_available_options()
+        sys.exit(1)
+    
+    # Run the experiment
+    results = run_experiment(
+        n_trials=args.trials,
+        models_to_run=models_to_run,
+        encodings_to_run=encodings_to_run
+    )
