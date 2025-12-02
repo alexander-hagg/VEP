@@ -1381,7 +1381,11 @@ def evaluate_best_model_detailed(model_name: str, best_params: Dict, X, y, encod
                 class_weight='balanced'
             )
         elif model_name == 'SVM (RBF)':
-            gamma_val = best_params.get('gamma_value', best_params.get('gamma_type', 'scale'))
+            # Handle gamma parameter: if gamma_type is 'float', use the 'gamma' key value
+            if best_params.get('gamma_type') == 'float':
+                gamma_val = best_params['gamma']
+            else:
+                gamma_val = best_params.get('gamma_type', 'scale')
             return SVC(
                 C=best_params['C'],
                 gamma=gamma_val,
