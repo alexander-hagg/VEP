@@ -1,0 +1,189 @@
+#!/usr/bin/env python
+"""
+Main experiment script for VEP comparison study.
+
+This script runs the full comparison between:
+- Domain-driven approach (engineered features from Noah's thesis)
+- Data-driven approach (sequence encodings from postdoc's work)
+
+Usage:
+    # Run all experiments locally
+    python scripts/run_comparison.py
+    
+    # Run specific models/encodings
+    python scripts/run_comparison.py --models logistic_regression svm_rbf --encodings ordinal fullseq
+    
+    # Quick test run
+    python scripts/run_comparison.py --quick
+"""
+
+import argparse
+import sys
+from pathlib import Path
+
+# Add parent directory to path for vep import
+sys.path.insert(0, str(Path(__file__).parent.parent))
+
+from vep.config import DEFAULT_SEEDS, RESULTS_DIR
+from vep.training.runner import run_comparison, run_experiment
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description='Run VEP comparison experiments',
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    
+    parser.add_argument(
+        '--models',
+        nargs='+',
+        default=['logistic_regression', 'svm_rbf', 'random_forest', 'lightgbm'],
+        help='Models to evaluate',
+    )
+    parser.add_argument(
+        '--encodings',
+        nargs='+',
+        default=['ordinal', 'onehot', 'fullseq', 'engineered'],
+        help='Encoding strategies to compare',
+    )
+    parser.add_argument(
+        '--data-source',
+        default='cleaned',
+        choices=['original', 'cleaned', 'noah'],
+        help='Data source to use (default: cleaned)',
+    )
+    parser.add_argument(
+        '--outer-folds',
+        type=int,
+        default=5,
+        help='Number of outer CV folds',
+    )
+    parser.add_argument(
+        '--inner-folds',
+        type=int,
+        default=5,
+        help='Number of inner CV folds for hyperparameter optimization',
+    )
+    parser.add_argument(
+        '--n-trials',
+        type=int,
+        default=50,
+        help='Number of Optuna trials per inner fold',
+    )
+    parser.add_argument(
+        '--seeds',
+        nargs='+',
+        type=int,
+        default=None,
+        help='Random seeds (default: 5 seeds from config)',
+    )
+    parser.add_argument(
+        '--output-dir',
+        type=str,
+        default=None,
+        help='Output directory for results',
+    )
+    parser.add_argument(
+        '--n-jobs',
+        type=int,
+        default=-1,
+        help='Number of parallel jobs (-1 for all cores)',
+    )
+    parser.add_argument(
+        '--quick',
+        action='store_true',
+        help='Quick test run (1 seed, 10 trials, 3 folds)',
+    )
+    parser.add_argument(
+        '--verbose',
+        type=int,
+        default=1,
+        help='Verbosity level (0-2)',
+    )
+    
+    args = parser.parse_args()
+    
+    # Apply quick settings
+    if args.quick:
+        args.seeds = [42]
+        args.n_trials = 10
+        args.outer_folds = 3
+        args.inner_folds = 3
+        print("Quick mode: 1 seed, 10 trials, 3 folds")
+    
+    print("\n" + "="*70)
+    print("VEP COMPARISON STUDY")
+    print("="*70)
+    print(f"Models:     {args.models}")
+    print(f"Encodings:  {args.encodings}")
+    print(f"Data:       {args.data_source}")
+    print(f"CV:         {args.outer_folds} outer x {args.inner_folds} inner folds")
+    print(f"HP trials:  {args.n_trials}")
+    print(f"Seeds:      {args.seeds or DEFAULT_SEEDS}")
+    print("="*70 + "\n")
+    
+    # Run comparison
+    summary = run_comparison(
+        models=args.models,
+        encodings=args.encodings,
+        data_source=args.data_source,
+        n_outer_folds=args.outer_folds,
+        n_inner_folds=args.inner_folds,
+        n_trials=args.n_trials,
+        seeds=args.seeds,
+        output_dir=args.output_dir,
+        n_jobs=args.n_jobs,
+        verbose=args.verbose,
+    )
+    
+    # Print final summary
+    print("\n" + "="*70)
+    print("FINAL RESULTS")
+    print("="*70)
+    
+    # Sort by mean F1
+    summary_sorted = summary.sort_values('mean_f1', ascending=False)
+    print(summary_sorted.to_string(index=False))
+    
+    # Check if we have valid results
+    valid_results = summary.dropna(subset=['mean_f1'])
+    if len(valid_results) == 0:
+        print("\n⚠ No valid results - all experiments failed. Check errors above.")
+        return
+    
+    # Best model per encoding
+    print("\n" + "-"*70)
+    print("Best model per encoding:")
+    print("-"*70)
+    for encoding in args.encodings:
+        enc_results = valid_results[valid_results['encoding'] == encoding]
+        if len(enc_results) > 0:
+            best = enc_results.loc[enc_results['mean_f1'].idxmax()]
+            print(f"  {encoding:12s}: {best['model']:20s} F1={best['mean_f1']:.4f} ± {best['std_f1']:.4f}")
+        else:
+            print(f"  {encoding:12s}: No valid results")
+    
+    # Domain vs Data-driven comparison
+    print("\n" + "-"*70)
+    print("Domain-driven vs Data-driven:")
+    print("-"*70)
+    
+    domain_results = valid_results[valid_results['encoding'] == 'engineered']
+    data_results = valid_results[valid_results['encoding'].isin(['ordinal', 'onehot', 'fullseq'])]
+    
+    if len(domain_results) > 0 and len(data_results) > 0:
+        best_domain = domain_results.loc[domain_results['mean_f1'].idxmax()]
+        best_data = data_results.loc[data_results['mean_f1'].idxmax()]
+        
+        print(f"  Best domain-driven:  {best_domain['model']:20s} F1={best_domain['mean_f1']:.4f}")
+        print(f"  Best data-driven:    {best_data['model']:20s} ({best_data['encoding']}) F1={best_data['mean_f1']:.4f}")
+        
+        diff = best_data['mean_f1'] - best_domain['mean_f1']
+        winner = "Data-driven" if diff > 0 else "Domain-driven"
+        print(f"\n  Winner: {winner} (difference: {abs(diff):.4f})")
+    else:
+        print("  Insufficient results for comparison")
+
+
+if __name__ == '__main__':
+    main()

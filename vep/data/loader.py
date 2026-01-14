@@ -1,0 +1,393 @@
+"""
+Unified data loading for VEP experiments.
+
+This module provides functions to load mutation data and wildtype sequences
+in a standardized format, supporting both Noah's thesis data format and
+the original mutation data.
+"""
+
+import json
+import warnings
+from pathlib import Path
+from typing import Optional, Literal
+
+import numpy as np
+import pandas as pd
+
+from vep.config import (
+    RAW_DATA_DIR, 
+    PROCESSED_DATA_DIR, 
+    LABEL_MAPPING,
+    PROJECT_ROOT,
+)
+
+
+# =============================================================================
+# DATA FILE PATHS
+# =============================================================================
+
+# Raw data files (original format)
+ORIGINAL_MUTATION_FILE = RAW_DATA_DIR / "mutant_data.csv"
+ORIGINAL_WILDTYPE_FILE = RAW_DATA_DIR / "wildtype_sequences.json"
+
+# Alternative locations (backward compatibility)
+ALT_MUTATION_FILE = PROJECT_ROOT / "data" / "mutant_data.csv"
+ALT_WILDTYPE_FILE = PROJECT_ROOT / "data" / "wildtype_sequences.json"
+
+# Noah's cleaned data
+NOAH_CLEANED_FILE = PROJECT_ROOT / "noah_thesis_code" / "data" / "processed" / "mutant_data_cleaned.csv"
+
+# Processed/cached data
+CLEANED_MUTATION_FILE = PROCESSED_DATA_DIR / "cleaned_mutations.csv"
+
+
+# =============================================================================
+# COLUMN MAPPINGS
+# =============================================================================
+
+# Mapping from original column names to standardized names
+ORIGINAL_TO_STANDARD = {
+    'OID': 'oid',
+    'Species': 'species',
+    'ENaC subunit': 'protein_subunit',
+    'Modification type': 'modification_type',
+    'AA position': 'mutation_position',
+    'Initial AA': 'wildtype_aa',
+    'New AA': 'variant_aa',
+    'Effect': 'effect',
+    'Measuring Technique': 'measuring_technique',
+    'Pathology': 'pathology',
+    'Reference (PMID)': 'pmid',
+    'Entry by': 'entry_by',
+    'Correct?': 'is_correct',
+}
+
+# Standardized column names
+REQUIRED_COLUMNS = [
+    'species', 'protein_subunit', 'mutation_position', 
+    'wildtype_aa', 'variant_aa', 'effect'
+]
+
+
+# =============================================================================
+# DATA LOADING FUNCTIONS
+# =============================================================================
+
+def load_mutation_data(
+    source: Literal['original', 'cleaned', 'noah'] = 'cleaned',
+    species: Optional[list[str]] = None,
+    subunits: Optional[list[str]] = None,
+    effects: Optional[list[str]] = None,
+    include_modification_types: Optional[list[str]] = None,
+    exclude_modification_types: Optional[list[str]] = None,
+) -> pd.DataFrame:
+    """
+    Load mutation data from various sources with optional filtering.
+    
+    Parameters
+    ----------
+    source : str
+        Data source to load:
+        - 'original': Raw mutation data (data/mutant_data.csv)
+        - 'cleaned': Processed and cleaned data
+        - 'noah': Noah's pre-cleaned dataset
+    species : list[str], optional
+        Filter by species (e.g., ['human', 'mouse'])
+    subunits : list[str], optional
+        Filter by protein subunit (e.g., ['alpha', 'beta', 'gamma'])
+    effects : list[str], optional
+        Filter by effect type (e.g., ['gain-of-function', 'loss-of-function'])
+    include_modification_types : list[str], optional
+        Only include these modification types (e.g., ['substitution'])
+    exclude_modification_types : list[str], optional
+        Exclude these modification types (e.g., ['frameshift'])
+    
+    Returns
+    -------
+    pd.DataFrame
+        Mutation data with standardized column names
+    
+    Examples
+    --------
+    >>> df = load_mutation_data(source='cleaned', subunits=['alpha'])
+    >>> df = load_mutation_data(species=['human'], effects=['gain-of-function'])
+    """
+    # Select file based on source
+    if source == 'original':
+        file_path = _find_file(ORIGINAL_MUTATION_FILE, ALT_MUTATION_FILE)
+        df = _load_original_format(file_path)
+    elif source == 'cleaned':
+        if CLEANED_MUTATION_FILE.exists():
+            df = pd.read_csv(CLEANED_MUTATION_FILE, sep=';')
+        else:
+            # Fall back to cleaning on the fly
+            df = load_mutation_data(source='original')
+            df = clean_mutation_data(df)
+    elif source == 'noah':
+        if not NOAH_CLEANED_FILE.exists():
+            raise FileNotFoundError(
+                f"Noah's cleaned data not found at {NOAH_CLEANED_FILE}. "
+                "Please ensure noah_thesis_code is present."
+            )
+        df = pd.read_csv(NOAH_CLEANED_FILE, sep=';')
+    else:
+        raise ValueError(f"Unknown source: {source}. Use 'original', 'cleaned', or 'noah'.")
+    
+    # Apply filters
+    if species is not None:
+        species_lower = [s.lower() for s in species]
+        df = df[df['species'].str.lower().isin(species_lower)]
+    
+    if subunits is not None:
+        subunits_lower = [s.lower() for s in subunits]
+        df = df[df['protein_subunit'].str.lower().isin(subunits_lower)]
+    
+    if effects is not None:
+        df = df[df['effect'].isin(effects)]
+    
+    if include_modification_types is not None and 'modification_type' in df.columns:
+        df = df[df['modification_type'].isin(include_modification_types)]
+    
+    if exclude_modification_types is not None and 'modification_type' in df.columns:
+        df = df[~df['modification_type'].isin(exclude_modification_types)]
+    
+    return df.reset_index(drop=True)
+
+
+def _find_file(*paths: Path) -> Path:
+    """Find first existing file from list of paths."""
+    for path in paths:
+        if path.exists():
+            return path
+    raise FileNotFoundError(f"No file found. Searched: {[str(p) for p in paths]}")
+
+
+def _load_original_format(file_path: Path) -> pd.DataFrame:
+    """Load and standardize original mutation data format."""
+    df = pd.read_csv(file_path, sep=';')
+    
+    # Rename columns to standard names
+    df = df.rename(columns=ORIGINAL_TO_STANDARD)
+    
+    # Lowercase species and subunit
+    if 'species' in df.columns:
+        df['species'] = df['species'].str.lower()
+    if 'protein_subunit' in df.columns:
+        df['protein_subunit'] = df['protein_subunit'].str.lower()
+    
+    # Standardize effect labels
+    if 'effect' in df.columns:
+        df['effect'] = df['effect'].str.lower().str.strip()
+    
+    return df
+
+
+def clean_mutation_data(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Clean and validate mutation data.
+    
+    Operations:
+    - Drop rows with missing required columns
+    - Filter to single-position substitutions only
+    - Standardize column values
+    - Remove duplicates
+    - Validate amino acid codes
+    
+    Parameters
+    ----------
+    df : pd.DataFrame
+        Raw mutation data
+    
+    Returns
+    -------
+    pd.DataFrame
+        Cleaned mutation data
+    """
+    df = df.copy()
+    
+    # Ensure required columns exist
+    missing_cols = [col for col in REQUIRED_COLUMNS if col not in df.columns]
+    if missing_cols:
+        raise ValueError(f"Missing required columns: {missing_cols}")
+    
+    # Drop rows with missing essential values
+    essential = ['species', 'protein_subunit', 'mutation_position', 'wildtype_aa', 'effect']
+    initial_len = len(df)
+    df = df.dropna(subset=essential)
+    if len(df) < initial_len:
+        warnings.warn(f"Dropped {initial_len - len(df)} rows with missing essential values")
+    
+    # Filter to valid single-position mutations (not ranges like '526 - 548')
+    def is_valid_position(pos):
+        """Check if position is a valid single integer."""
+        try:
+            int(str(pos).strip())
+            return True
+        except ValueError:
+            return False
+    
+    before_pos = len(df)
+    df = df[df['mutation_position'].apply(is_valid_position)]
+    if len(df) < before_pos:
+        warnings.warn(f"Dropped {before_pos - len(df)} rows with non-numeric positions")
+    
+    # Convert mutation_position to integer
+    df['mutation_position'] = df['mutation_position'].astype(int)
+    
+    # Filter to substitutions only (single AA changes, not deletions/insertions/frameshifts)
+    if 'modification_type' in df.columns:
+        before_mod = len(df)
+        df = df[df['modification_type'].isin(['substitution', 'Substitution'])]
+        if len(df) < before_mod:
+            warnings.warn(f"Filtered to substitutions only: {before_mod - len(df)} rows removed")
+    
+    # Standardize amino acid codes (uppercase, single letter)
+    for col in ['wildtype_aa', 'variant_aa']:
+        if col in df.columns:
+            df[col] = df[col].str.upper().str.strip()
+    
+    # Filter to valid single-letter amino acids
+    valid_aa = set('ACDEFGHIKLMNPQRSTVWY')
+    
+    def is_valid_aa(aa):
+        """Check if amino acid is valid single letter."""
+        if pd.isna(aa):
+            return False
+        aa = str(aa).strip().upper()
+        return len(aa) == 1 and aa in valid_aa
+    
+    before_aa = len(df)
+    df = df[df['wildtype_aa'].apply(is_valid_aa) & df['variant_aa'].apply(is_valid_aa)]
+    if len(df) < before_aa:
+        warnings.warn(f"Dropped {before_aa - len(df)} rows with invalid amino acids")
+    
+    return df.reset_index(drop=True)
+
+
+def load_wildtype_sequences(
+    source: Literal['json', 'fasta'] = 'json'
+) -> dict[str, dict[str, str]]:
+    """
+    Load wildtype ENaC sequences.
+    
+    Parameters
+    ----------
+    source : str
+        Source format: 'json' or 'fasta'
+    
+    Returns
+    -------
+    dict[str, dict[str, str]]
+        Nested dictionary: {species: {subunit: sequence}}
+    
+    Examples
+    --------
+    >>> seqs = load_wildtype_sequences()
+    >>> human_alpha = seqs['human']['alpha']
+    """
+    if source == 'json':
+        file_path = _find_file(ORIGINAL_WILDTYPE_FILE, ALT_WILDTYPE_FILE)
+        with open(file_path, 'r') as f:
+            return json.load(f)
+    elif source == 'fasta':
+        # TODO: Implement FASTA loading
+        raise NotImplementedError("FASTA loading not yet implemented")
+    else:
+        raise ValueError(f"Unknown source: {source}")
+
+
+def get_dataset(
+    name: str,
+    encoding: str = 'ordinal',
+    source: str = 'cleaned',
+) -> tuple[np.ndarray, np.ndarray, pd.DataFrame]:
+    """
+    Get a ready-to-use dataset with specified encoding.
+    
+    Predefined dataset configurations:
+    - 'cross_species_alpha': Human + Mouse, Alpha subunit only
+    - 'mouse_alpha': Mouse only, Alpha subunit
+    - 'human_alpha': Human only, Alpha subunit
+    - 'mouse_all_subunits': Mouse only, all subunits
+    - 'human_all_subunits': Human only, all subunits
+    - 'full_dataset': All species, all subunits
+    
+    Parameters
+    ----------
+    name : str
+        Dataset configuration name
+    encoding : str
+        Encoding strategy: 'ordinal', 'onehot', 'fullseq', 'engineered'
+    source : str
+        Data source: 'original', 'cleaned', 'noah'
+    
+    Returns
+    -------
+    X : np.ndarray
+        Feature matrix
+    y : np.ndarray
+        Labels
+    metadata : pd.DataFrame
+        Original data for reference
+    """
+    from vep.data.encoders import get_encoder
+    
+    # Define dataset configurations
+    configs = {
+        'cross_species_alpha': {'species': ['human', 'mouse'], 'subunits': ['alpha']},
+        'mouse_alpha': {'species': ['mouse'], 'subunits': ['alpha']},
+        'human_alpha': {'species': ['human'], 'subunits': ['alpha']},
+        'mouse_all_subunits': {'species': ['mouse'], 'subunits': ['alpha', 'beta', 'gamma']},
+        'human_all_subunits': {'species': ['human'], 'subunits': ['alpha', 'beta', 'gamma']},
+        'full_dataset': {'species': ['human', 'mouse'], 'subunits': ['alpha', 'beta', 'gamma']},
+    }
+    
+    if name not in configs:
+        raise ValueError(f"Unknown dataset: {name}. Available: {list(configs.keys())}")
+    
+    config = configs[name]
+    
+    # Load filtered data
+    df = load_mutation_data(
+        source=source,
+        species=config['species'],
+        subunits=config['subunits'],
+        exclude_modification_types=['frameshift'],  # Always exclude frameshift
+    )
+    
+    # Encode data
+    encoder = get_encoder(encoding)
+    
+    if encoding == 'engineered':
+        # Use Noah's feature extractor
+        from vep.features import FeatureExtractor
+        extractor = FeatureExtractor()
+        X = extractor.fit_transform(df)
+    else:
+        # Use sequence-based encoding
+        wt_sequences = load_wildtype_sequences()
+        X = encoder.fit_transform(df, wt_sequences)
+    
+    # Extract labels
+    if 'effect' in df.columns:
+        if df['effect'].dtype == 'object':
+            y = df['effect'].map(LABEL_MAPPING).values
+        else:
+            y = df['effect'].values
+    else:
+        raise ValueError("No 'effect' column found in data")
+    
+    return X, y, df
+
+
+def encode_labels(effects: pd.Series) -> np.ndarray:
+    """Convert effect strings to numeric labels."""
+    if effects.dtype == 'object':
+        return effects.map(LABEL_MAPPING).values
+    return effects.values
+
+
+def decode_labels(labels: np.ndarray) -> list[str]:
+    """Convert numeric labels back to effect strings."""
+    from vep.config import LABEL_NAMES
+    return [LABEL_NAMES[int(l)] for l in labels]

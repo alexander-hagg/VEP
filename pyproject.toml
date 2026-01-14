@@ -1,0 +1,104 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vep-enac"
+version = "1.0.0"
+description = "Variant Effect Prediction for ENaC (Epithelial Sodium Channel) mutations"
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.10"
+authors = [
+    {name = "Noah Plingen", email = "noah.plingen@example.com"},
+    {name = "Alexander Schelle", email = "alex@example.com"},
+]
+keywords = ["bioinformatics", "machine-learning", "variant-effect-prediction", "ENaC", "ion-channel"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Bio-Informatics",
+]
+
+dependencies = [
+    "numpy>=1.24.0",
+    "pandas>=2.0.0",
+    "scikit-learn>=1.3.0",
+    "scipy>=1.11.0",
+    "biopython>=1.81",
+    "optuna>=3.3.0",
+    "lightgbm>=4.0.0",
+    "torch>=2.0.0",
+    "pyyaml>=6.0",
+    "tqdm>=4.65.0",
+    "joblib>=1.3.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.4.0",
+    "pytest-cov>=4.1.0",
+    "black>=23.0.0",
+    "ruff>=0.1.0",
+    "mypy>=1.5.0",
+    "pre-commit>=3.4.0",
+]
+notebook = [
+    "jupyter>=1.0.0",
+    "matplotlib>=3.7.0",
+    "seaborn>=0.12.0",
+    "plotly>=5.15.0",
+]
+hpc = [
+    "dask>=2023.9.0",
+    "dask-jobqueue>=0.8.0",
+]
+structural = [
+    "aaindex>=1.1.0",
+]
+all = [
+    "vep-enac[dev,notebook,hpc,structural]",
+]
+
+[project.scripts]
+vep-train = "vep.cli:train_main"
+vep-evaluate = "vep.cli:evaluate_main"
+vep-compare = "vep.cli:compare_main"
+
+[project.urls]
+Homepage = "https://github.com/your-org/VEP"
+Documentation = "https://github.com/your-org/VEP#readme"
+Repository = "https://github.com/your-org/VEP"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["vep*"]
+
+[tool.setuptools.package-data]
+vep = ["py.typed"]
+
+[tool.black]
+line-length = 100
+target-version = ["py310", "py311", "py312"]
+include = '\.pyi?$'
+
+[tool.ruff]
+line-length = 100
+select = ["E", "F", "W", "I", "UP", "B", "C4"]
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.10"
+warn_return_any = true
+warn_unused_configs = true
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+addopts = "-v --cov=vep --cov-report=term-missing"
