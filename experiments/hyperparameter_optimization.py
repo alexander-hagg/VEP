@@ -1012,7 +1012,7 @@ def create_knn_objective(X, y):
         
         # Evaluate across all seeds in parallel
         seed_scores = Parallel(n_jobs=N_PHYSICAL_CORES)(
-            delayed(_evaluate_knn_seed)(X_arr, y, seed, n_neighbors, weights, metric, p)
+            delayed()(X_arr, y, seed, n_neighbors, weights, metric, p)
             for seed in SEEDS
         )
         
