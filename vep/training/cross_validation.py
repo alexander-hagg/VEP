@@ -33,6 +33,10 @@ try:
 except ImportError:
     OPTUNA_AVAILABLE = False
 
+# Suppress sklearn deprecation warnings
+warnings.filterwarnings('ignore', message=".*'penalty' was deprecated.*", category=FutureWarning)
+warnings.filterwarnings('ignore', message=".*'n_jobs' has no effect.*", category=FutureWarning)
+
 
 # =============================================================================
 # RESULT DATACLASSES

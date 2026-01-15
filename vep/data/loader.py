@@ -34,8 +34,8 @@ ORIGINAL_WILDTYPE_FILE = RAW_DATA_DIR / "wildtype_sequences.json"
 ALT_MUTATION_FILE = PROJECT_ROOT / "data" / "mutant_data.csv"
 ALT_WILDTYPE_FILE = PROJECT_ROOT / "data" / "wildtype_sequences.json"
 
-# Noah's cleaned data
-NOAH_CLEANED_FILE = PROJECT_ROOT / "noah_thesis_code" / "data" / "processed" / "mutant_data_cleaned.csv"
+# Noah's cleaned data (in archive)
+NOAH_CLEANED_FILE = PROJECT_ROOT / "archive" / "noah_thesis_code" / "data" / "processed" / "mutant_data_cleaned.csv"
 
 # Processed/cached data
 CLEANED_MUTATION_FILE = PROCESSED_DATA_DIR / "cleaned_mutations.csv"
@@ -127,9 +127,13 @@ def load_mutation_data(
         if not NOAH_CLEANED_FILE.exists():
             raise FileNotFoundError(
                 f"Noah's cleaned data not found at {NOAH_CLEANED_FILE}. "
-                "Please ensure noah_thesis_code is present."
+                "Please ensure archive/noah_thesis_code is present."
             )
         df = pd.read_csv(NOAH_CLEANED_FILE, sep=';')
+        # Noah's data has numeric effect labels (0, 1, 2), convert to string
+        if df['effect'].dtype in ['int64', 'int32']:
+            reverse_label_map = {0: 'loss-of-function', 1: 'no-net-effect', 2: 'gain-of-function'}
+            df['effect'] = df['effect'].map(reverse_label_map)
     else:
         raise ValueError(f"Unknown source: {source}. Use 'original', 'cleaned', or 'noah'.")
     

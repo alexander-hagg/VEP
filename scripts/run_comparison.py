@@ -21,6 +21,8 @@ import argparse
 import sys
 from pathlib import Path
 
+import pandas as pd
+
 # Add parent directory to path for vep import
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -47,10 +49,11 @@ def main():
         help='Encoding strategies to compare',
     )
     parser.add_argument(
-        '--data-source',
-        default='cleaned',
+        '--data-sources',
+        nargs='+',
+        default=['cleaned'],
         choices=['original', 'cleaned', 'noah'],
-        help='Data source to use (default: cleaned)',
+        help='Data sources to use (default: cleaned). Can specify multiple: --data-sources cleaned noah',
     )
     parser.add_argument(
         '--outer-folds',
@@ -116,34 +119,45 @@ def main():
     print("="*70)
     print(f"Models:     {args.models}")
     print(f"Encodings:  {args.encodings}")
-    print(f"Data:       {args.data_source}")
+    print(f"Datasets:   {args.data_sources}")
     print(f"CV:         {args.outer_folds} outer x {args.inner_folds} inner folds")
     print(f"HP trials:  {args.n_trials}")
     print(f"Seeds:      {args.seeds or DEFAULT_SEEDS}")
     print("="*70 + "\n")
     
-    # Run comparison
-    summary = run_comparison(
-        models=args.models,
-        encodings=args.encodings,
-        data_source=args.data_source,
-        n_outer_folds=args.outer_folds,
-        n_inner_folds=args.inner_folds,
-        n_trials=args.n_trials,
-        seeds=args.seeds,
-        output_dir=args.output_dir,
-        n_jobs=args.n_jobs,
-        verbose=args.verbose,
-    )
+    # Run comparison across all data sources
+    all_summaries = []
+    for data_source in args.data_sources:
+        print(f"\n{'='*70}")
+        print(f"Running experiments on: {data_source.upper()}")
+        print(f"{'='*70}\n")
+        
+        summary = run_comparison(
+            models=args.models,
+            encodings=args.encodings,
+            data_source=data_source,
+            n_outer_folds=args.outer_folds,
+            n_inner_folds=args.inner_folds,
+            n_trials=args.n_trials,
+            seeds=args.seeds,
+            output_dir=args.output_dir,
+            n_jobs=args.n_jobs,
+            verbose=args.verbose,
+        )
+        summary['dataset'] = data_source
+        all_summaries.append(summary)
+    
+    # Combine all summaries
+    summary = pd.concat(all_summaries, ignore_index=True)
     
     # Print final summary
     print("\n" + "="*70)
-    print("FINAL RESULTS")
+    print("FINAL RESULTS (sorted by mean F1)")
     print("="*70)
     
     # Sort by mean F1
     summary_sorted = summary.sort_values('mean_f1', ascending=False)
-    print(summary_sorted.to_string(index=False))
+    print(summary_sorted[['dataset', 'model', 'encoding', 'mean_f1', 'std_f1', 'n_features']].to_string(index=False))
     
     # Check if we have valid results
     valid_results = summary.dropna(subset=['mean_f1'])

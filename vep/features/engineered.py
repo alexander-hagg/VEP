@@ -278,8 +278,9 @@ class EngineeredFeatureEncoder(BaseEstimator, TransformerMixin):
     - Structural: 5 features (if available)
     - Position: 1 feature (normalized)
     - Subunit: 3 features (one-hot)
+    - Species: 2 features (one-hot)
     
-    Total: ~35 features without structural, ~40 with structural
+    Total: 35 basic, 37 with species, 40 with structural, 42 with all
     """
     
     n_aa_properties = 24  # 8 wt + 8 mt + 8 diff
@@ -287,6 +288,7 @@ class EngineeredFeatureEncoder(BaseEstimator, TransformerMixin):
     n_structural = 5
     n_position = 1
     n_subunit = 3  # one-hot
+    n_species = 2  # one-hot (mouse, human, drop first)
     
     def __init__(
         self,
@@ -294,6 +296,7 @@ class EngineeredFeatureEncoder(BaseEstimator, TransformerMixin):
         include_blosum: bool = True,
         include_position: bool = True,
         include_subunit: bool = True,
+        include_species: bool = True,
     ):
         """
         Parameters
@@ -306,11 +309,14 @@ class EngineeredFeatureEncoder(BaseEstimator, TransformerMixin):
             Include normalized position
         include_subunit : bool
             Include one-hot subunit encoding
+        include_species : bool
+            Include one-hot species encoding (mouse/human)
         """
         self.include_structural = include_structural
         self.include_blosum = include_blosum
         self.include_position = include_position
         self.include_subunit = include_subunit
+        self.include_species = include_species
         
         # Computed during fit
         self.max_position_ = 700  # Default
@@ -369,6 +375,10 @@ class EngineeredFeatureEncoder(BaseEstimator, TransformerMixin):
         if self.include_subunit:
             names.extend(['subunit_alpha', 'subunit_beta', 'subunit_gamma'])
         
+        # Species
+        if self.include_species:
+            names.extend(['species_mouse', 'species_human'])
+        
         self.feature_names_ = names
         self.n_features_ = len(names)
     
@@ -405,6 +415,9 @@ class EngineeredFeatureEncoder(BaseEstimator, TransformerMixin):
         subunit = row.get('protein_subunit', row.get('subunit', 'alpha'))
         if isinstance(subunit, str):
             subunit = subunit.lower()
+        species = row.get('species', 'mouse')
+        if isinstance(species, str):
+            species = species.lower()
         
         # AA properties
         aa_feats = extract_aa_properties(wt_aa, mut_aa, include_difference=True)
@@ -434,6 +447,14 @@ class EngineeredFeatureEncoder(BaseEstimator, TransformerMixin):
                 1 if subunit == 'gamma' else 0,
             ])
             feat_list.append(subunit_oh)
+        
+        # Species (one-hot, drop first = rat/other)
+        if self.include_species:
+            species_oh = np.array([
+                1 if species == 'mouse' else 0,
+                1 if species == 'human' else 0,
+            ])
+            feat_list.append(species_oh)
         
         return np.concatenate(feat_list)
     
