@@ -26,6 +26,7 @@ from vep.config import (
 from vep.data.loader import load_mutation_data, load_wildtype_sequences, get_dataset
 from vep.data.encoders import get_encoder
 from vep.features.engineered import EngineeredFeatureEncoder
+from vep.features.noah_original import NoahOriginalFeatureEncoder
 from vep.models.registry import AVAILABLE_MODELS
 from vep.training.cross_validation import nested_cross_validation, simple_cross_validation
 from vep.training.evaluation import compute_metrics, aggregate_results
@@ -93,16 +94,38 @@ def run_experiment(
         print(f"{'='*60}")
     
     # Load data
+    if verbose:
+        print(f"\n📂 Loading data...")
+        print(f"  Source: {data_source}")
+    
     df = load_mutation_data(source=data_source)
     
     if verbose:
-        print(f"Loaded {len(df)} samples")
+        print(f"  ✓ Loaded {len(df)} samples")
+        print(f"  Species: {dict(df['species'].value_counts())}")
+        print(f"  Subunits: {dict(df['protein_subunit'].value_counts())}")
+        print(f"  Effects: {dict(df['effect'].value_counts())}")
     
     # Encode features
+    if verbose:
+        print(f"\n🔤 Encoding features...")
+        print(f"  Encoding: {encoding}")
+    
     wt_sequences = load_wildtype_sequences()
     if encoding == 'engineered':
         encoder = EngineeredFeatureEncoder()
         X = encoder.fit_transform(df)
+        if verbose:
+            print(f"  Engineered features: {encoder.n_features_}")
+            if hasattr(encoder, 'feature_names_'):
+                print(f"  Feature groups: AA props (24) + BLOSUM (2) + Structural (5) + Position (1) + Subunit (3) + Species (2)")
+    elif encoding == 'engineered_original':
+        encoder = NoahOriginalFeatureEncoder()
+        X = encoder.fit_transform(df)
+        if verbose:
+            print(f"  Noah's original features: {encoder.n_features_}")
+            if hasattr(encoder, 'feature_names_'):
+                print(f"  Feature groups: AA props (24) + AA changes (12) + BLOSUM (2) + PDB structural (5+) + Positional (2)")
     else:
         encoder = get_encoder(encoding)
         X = encoder.fit_transform(df, wildtype_sequences=wt_sequences)
@@ -110,10 +133,34 @@ def run_experiment(
     y = encoder.get_labels(df)
     
     if verbose:
-        print(f"Feature matrix shape: {X.shape}")
-        print(f"Label distribution: {np.bincount(y)}")
+        print(f"  ✓ Feature matrix: {X.shape}")
+        print(f"  Label distribution: loss={np.sum(y==0)}, no-net={np.sum(y==1)}, gain={np.sum(y==2)}")
+    
+    # Check if result already exists
+    output_file = output_dir / f'{encoding}_{model_name}_{data_source}.json'
+    if output_file.exists():
+        if verbose:
+            print(f"\n⏭️  SKIPPING - Result already exists")
+            print(f"  File: {output_file.name}")
+        # Load existing result
+        import json
+        with open(output_file, 'r') as f:
+            existing = json.load(f)
+            if verbose:
+                mean_f1 = existing.get('overall_mean_f1', 'N/A')
+                print(f"  Previous F1: {mean_f1:.4f}" if isinstance(mean_f1, float) else f"  Previous F1: {mean_f1}")
+            return existing
     
     # Run nested CV
+    if verbose:
+        print(f"\n🔬 Starting nested cross-validation...")
+        print(f"  Model: {model_name}")
+        print(f"  Seeds: {seeds if seeds else DEFAULT_SEEDS}")
+        print(f"  Outer folds: {n_outer_folds}")
+        print(f"  Inner folds: {n_inner_folds}")
+        print(f"  HP trials: {n_trials}")
+        print(f"  Total model fits: {len(seeds if seeds else DEFAULT_SEEDS) * n_outer_folds * (n_inner_folds * n_trials + 1)}")
+    
     result = nested_cross_validation(
         X, y,
         model_name=model_name,
@@ -128,16 +175,15 @@ def run_experiment(
     )
     
     if verbose:
-        print(f"\nResults:")
+        print(f"\n✅ EXPERIMENT COMPLETE")
         print(f"  Mean F1: {result.overall_mean_f1:.4f} ± {result.overall_std_f1:.4f}")
-        print(f"  Per-seed F1: {[f'{f:.4f}' for f in result.per_seed_f1]}")
+        print(f"  Per-seed F1: {', '.join([f'{f:.4f}' for f in result.per_seed_f1])}")
     
     # Save results
-    output_file = output_dir / f'{encoding}_{model_name}_{data_source}.json'
     result.save(output_file)
     
     if verbose:
-        print(f"  Saved to: {output_file}")
+        print(f"  💾 Saved: {output_file.name}")
     
     return result.to_dict()
 
@@ -199,17 +245,64 @@ def run_comparison(
     if output_dir is None:
         output_dir = RESULTS_DIR / 'comparison'
     output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    
+    # Check which experiments are already done
+    import time
+    completed = []
+    pending = []
+    for model in models:
+        for encoding in encodings:
+            output_file = output_dir / f'{encoding}_{model}_{data_source}.json'
+            if output_file.exists():
+                completed.append((model, encoding))
+            else:
+                pending.append((model, encoding))
+    
+    if verbose:
+        print(f"\n{'='*70}")
+        print(f"📊 EXPERIMENT STATUS: {data_source.upper()} DATASET")
+        print(f"{'='*70}")
+        print(f"  ✅ Completed: {len(completed)}/{len(models) * len(encodings)} experiments")
+        print(f"  ⏳ Pending:   {len(pending)}/{len(models) * len(encodings)} experiments")
+        if completed:
+            print(f"\n  Completed experiments (will skip):")
+            for i, (m, e) in enumerate(completed[:10], 1):
+                print(f"    {i}. {m} / {e}")
+            if len(completed) > 10:
+                print(f"    ... and {len(completed)-10} more")
+        if pending:
+            print(f"\n  Pending experiments (will run):")
+            for i, (m, e) in enumerate(pending[:10], 1):
+                print(f"    {i}. {m} / {e}")
+            if len(pending) > 10:
+                print(f"    ... and {len(pending)-10} more")
+        print(f"{'='*70}")
     
     results = []
     total = len(models) * len(encodings)
+    start_time = time.time()
     
     for i, (model, encoding) in enumerate(
         [(m, e) for m in models for e in encodings]
     ):
+        elapsed = time.time() - start_time
+        completed_count = i
+        
         if verbose:
-            print(f"\n[{i+1}/{total}] Running {model} / {encoding}")
+            print(f"\n{'='*70}")
+            print(f"🔬 EXPERIMENT [{i+1}/{total}]: {model.upper()} / {encoding.upper()}")
+            print(f"{'='*70}")
+            if completed_count > 0:
+                avg_time = elapsed / completed_count
+                remaining = (total - i - 1) * avg_time
+                print(f"  ⏱️  Elapsed: {elapsed/60:.1f}min | Avg: {avg_time/60:.1f}min/experiment")
+                print(f"  ⏳ Est. remaining: {remaining/60:.1f}min ({(total-i-1)} experiments left)")
+                print(f"  📈 Progress: {100*i/total:.1f}%")
+            print()
         
         try:
+            exp_start = time.time()
             result = run_experiment(
                 model_name=model,
                 encoding=encoding,
@@ -220,8 +313,11 @@ def run_comparison(
                 seeds=seeds,
                 output_dir=output_dir,
                 n_jobs=n_jobs,
-                verbose=verbose - 1,
+                verbose=verbose,
             )
+            exp_time = time.time() - exp_start
+            if verbose:
+                print(f"  ⏱️  Experiment time: {exp_time/60:.1f} minutes")
             results.append(result)
         except Exception as e:
             print(f"  ERROR: {e}")
@@ -246,7 +342,29 @@ def run_comparison(
     
     # Save summary
     summary_file = output_dir / 'comparison_summary.csv'
-    summary.to_csv(summary_file, index=False)
+    
+    # Check if file exists and append if it does
+    if summary_file.exists():
+        existing_df = pd.read_csv(summary_file)
+        # Remove any duplicates (same model/encoding/dataset combination)
+        # This prevents duplicates if re-running the same experiment
+        summary_combined = pd.concat([existing_df, summary], ignore_index=True)
+        # Drop duplicates based on model, encoding, and dataset (if present)
+        if 'dataset' in summary_combined.columns:
+            summary_combined = summary_combined.drop_duplicates(
+                subset=['model', 'encoding', 'dataset'], keep='last'
+            )
+        else:
+            summary_combined = summary_combined.drop_duplicates(
+                subset=['model', 'encoding'], keep='last'
+            )
+        summary_combined.to_csv(summary_file, index=False)
+        if verbose:
+            print(f"\n📝 Updated summary (appended to existing)")
+    else:
+        summary.to_csv(summary_file, index=False)
+        if verbose:
+            print(f"\n📝 Created new summary")
     
     if verbose:
         print(f"\n{'='*60}")

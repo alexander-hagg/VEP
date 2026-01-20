@@ -197,6 +197,14 @@ def main():
         print(f"\n  Winner: {winner} (difference: {abs(diff):.4f})")
     else:
         print("  Insufficient results for comparison")
+    
+    # Save final combined summary
+    from pathlib import Path
+    output_dir = Path(args.output_dir) if args.output_dir else Path('results/comparison')
+    final_summary_file = output_dir / 'comparison_summary_all_datasets.csv'
+    summary.to_csv(final_summary_file, index=False)
+    print(f"\n💾 Final combined summary saved to: {final_summary_file}")
+    print("="*70)
 
 
 if __name__ == '__main__':

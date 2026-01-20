@@ -225,8 +225,8 @@ def nested_cross_validation(
                 verbose=verbose > 1,
             )
             
-            # Train final model with best params
-            model = get_model(model_name, params=best_params, random_state=seed)
+            # Train final model with best params; allow multi-core here to speed the final fit
+            model = get_model(model_name, params=best_params, random_state=seed, n_jobs=n_jobs)
             model.fit(X_train, y_train)
             
             # Predict
@@ -303,6 +303,7 @@ def _optimize_hyperparameters(
         
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
+            # Allow cross-validation folds to parallelize across cores; the model itself stays single-threaded
             scores = cross_val_score(
                 model, X, y, cv=cv, scoring='f1_macro', n_jobs=n_jobs
             )

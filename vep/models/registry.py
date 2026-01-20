@@ -67,6 +67,7 @@ AVAILABLE_MODELS = {
             'class_weight': 'balanced',
             'random_state': 42,
             'probability': False,  # Faster without probability
+            'max_iter': 5000,  # Prevent infinite optimization
         },
         requires_scaling=True,
         supports_class_weight=True,
@@ -82,6 +83,7 @@ AVAILABLE_MODELS = {
             'class_weight': 'balanced',
             'random_state': 42,
             'probability': False,
+            'max_iter': 5000,  # Prevent infinite optimization
         },
         requires_scaling=True,
         supports_class_weight=True,
@@ -279,6 +281,7 @@ def _hp_svm_rbf(trial: 'optuna.Trial', dim: str) -> dict:
         'C': trial.suggest_float('C', c_range[0], c_range[1], log=True),
         'kernel': 'rbf',
         'class_weight': 'balanced',
+        'max_iter': 5000,  # Prevent infinite optimization
     }
     
     # Set gamma based on gamma_type (don't pass gamma_type itself)
@@ -303,6 +306,7 @@ def _hp_svm_linear(trial: 'optuna.Trial', dim: str) -> dict:
         'C': trial.suggest_float('C', c_range[0], c_range[1], log=True),
         'kernel': 'linear',
         'class_weight': 'balanced',
+        'max_iter': 5000,  # Prevent infinite optimization
     }
 
 
