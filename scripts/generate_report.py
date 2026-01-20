@@ -50,6 +50,7 @@ ENCODING_LABELS = {
     'onehot': 'One-Hot',
     'fullseq': 'Full Sequence',
     'engineered': 'Engineered',
+    'engineered_original': "Noah's Original Features",
 }
 
 ENCODING_DESCRIPTIONS = {
@@ -57,6 +58,7 @@ ENCODING_DESCRIPTIONS = {
     'onehot': 'One-hot encoded amino acids at mutation site (45 features)',
     'fullseq': 'Integer-encoded full mutant protein sequence (699 features)',
     'engineered': 'Domain knowledge features: AA properties, BLOSUM scores, structural features (37 features)',
+    'engineered_original': "Noah's exact 31 features: AA properties (16), AA changes (8), BLOSUM62 (1), aligned position (1), PDB structural features (5)",
 }
 
 MODEL_LABELS = {
@@ -79,6 +81,7 @@ ENCODING_COLORS = {
     'onehot': '#ff7f0e',
     'fullseq': '#2ca02c',
     'engineered': '#d62728',
+    'engineered_original': '#9467bd',
 }
 
 MODEL_COLORS = {
@@ -166,7 +169,7 @@ def run_statistical_tests(seed_df: pd.DataFrame, summary_df: pd.DataFrame) -> di
     """Run statistical comparisons."""
     results = {}
     
-    # Domain vs Data-driven comparison (per dataset)
+    # Domain vs Data-driven comparison (per dataset) - using 'engineered'
     for dataset in ['noah', 'cleaned']:
         ds_seed = seed_df[seed_df['dataset'] == dataset]
         
@@ -177,7 +180,13 @@ def run_statistical_tests(seed_df: pd.DataFrame, summary_df: pd.DataFrame) -> di
         best_data = summary_df[
             (summary_df['dataset'] == dataset) & 
             (summary_df['encoding'].isin(['ordinal', 'onehot', 'fullseq']))
-        ].sort_values('mean_f1', ascending=False).iloc[0]['encoding']
+        ].sort_values('mean_f1', ascending=False).iloc[0]['encoding'] if len(summary_df[
+            (summary_df['dataset'] == dataset) & 
+            (summary_df['encoding'].isin(['ordinal', 'onehot', 'fullseq']))
+        ]) > 0 else None
+        
+        if best_data is None:
+            continue
         
         data_models = set(ds_seed[ds_seed['encoding'] == best_data]['model'].unique())
         
@@ -220,6 +229,187 @@ def run_statistical_tests(seed_df: pd.DataFrame, summary_df: pd.DataFrame) -> di
                 'effect_interpretation': interpret_effect_size(effect_d),
                 'significant': p_value < 0.05,
                 'n_models': len(common_models),
+            }
+    
+    # Original features vs Data-driven comparison (per dataset) - using 'engineered_original'
+    for dataset in ['noah', 'cleaned']:
+        ds_seed = seed_df[seed_df['dataset'] == dataset]
+        
+        # Find models that have BOTH engineered_original and data-driven encodings
+        orig_models = set(ds_seed[ds_seed['encoding'] == 'engineered_original']['model'].unique())
+        
+        # Best data-driven encoding for this dataset
+        best_data = summary_df[
+            (summary_df['dataset'] == dataset) & 
+            (summary_df['encoding'].isin(['ordinal', 'onehot', 'fullseq']))
+        ].sort_values('mean_f1', ascending=False).iloc[0]['encoding'] if len(summary_df[
+            (summary_df['dataset'] == dataset) & 
+            (summary_df['encoding'].isin(['ordinal', 'onehot', 'fullseq']))
+        ]) > 0 else None
+        
+        if best_data is None or len(orig_models) == 0:
+            continue
+        
+        data_models = set(ds_seed[ds_seed['encoding'] == best_data]['model'].unique())
+        
+        # Use only models that have both encodings
+        common_models = orig_models.intersection(data_models)
+        
+        if len(common_models) == 0:
+            continue
+        
+        # Get scores only for common models
+        orig_scores = ds_seed[
+            (ds_seed['encoding'] == 'engineered_original') & 
+            (ds_seed['model'].isin(common_models))
+        ]['f1'].values
+        
+        best_data_scores = ds_seed[
+            (ds_seed['encoding'] == best_data) & 
+            (ds_seed['model'].isin(common_models))
+        ]['f1'].values
+        
+        if len(orig_scores) >= 2 and len(best_data_scores) >= 2 and len(orig_scores) == len(best_data_scores):
+            t_stat, p_value = stats.ttest_rel(orig_scores, best_data_scores)
+            try:
+                w_stat, w_pvalue = stats.wilcoxon(orig_scores, best_data_scores)
+            except ValueError:
+                w_stat, w_pvalue = np.nan, np.nan
+            
+            effect_d = compute_effect_size(orig_scores, best_data_scores)
+            
+            results[f'original_vs_data_{dataset}'] = {
+                'original_mean': np.mean(orig_scores),
+                'original_std': np.std(orig_scores),
+                'data_driven_encoding': best_data,
+                'data_driven_mean': np.mean(best_data_scores),
+                'data_driven_std': np.std(best_data_scores),
+                't_statistic': t_stat,
+                'p_value': p_value,
+                'wilcoxon_p': w_pvalue,
+                'cohens_d': effect_d,
+                'effect_interpretation': interpret_effect_size(effect_d),
+                'significant': p_value < 0.05,
+                'n_models': len(common_models),
+            }
+    
+    # Engineered vs Original features comparison (per dataset)
+    for dataset in ['noah', 'cleaned']:
+        ds_seed = seed_df[seed_df['dataset'] == dataset]
+        
+        # Find models that have BOTH engineered and engineered_original
+        eng_models = set(ds_seed[ds_seed['encoding'] == 'engineered']['model'].unique())
+        orig_models = set(ds_seed[ds_seed['encoding'] == 'engineered_original']['model'].unique())
+        
+        # Use only models that have both encodings
+        common_models = eng_models.intersection(orig_models)
+        
+        if len(common_models) == 0:
+            continue
+        
+        # Get scores only for common models
+        eng_scores = ds_seed[
+            (ds_seed['encoding'] == 'engineered') & 
+            (ds_seed['model'].isin(common_models))
+        ]['f1'].values
+        
+        orig_scores = ds_seed[
+            (ds_seed['encoding'] == 'engineered_original') & 
+            (ds_seed['model'].isin(common_models))
+        ]['f1'].values
+        
+        if len(eng_scores) >= 2 and len(orig_scores) >= 2 and len(eng_scores) == len(orig_scores):
+            t_stat, p_value = stats.ttest_rel(eng_scores, orig_scores)
+            try:
+                w_stat, w_pvalue = stats.wilcoxon(eng_scores, orig_scores)
+            except ValueError:
+                w_stat, w_pvalue = np.nan, np.nan
+            
+            effect_d = compute_effect_size(eng_scores, orig_scores)
+            
+            results[f'engineered_vs_original_{dataset}'] = {
+                'engineered_mean': np.mean(eng_scores),
+                'engineered_std': np.std(eng_scores),
+                'original_mean': np.mean(orig_scores),
+                'original_std': np.std(orig_scores),
+                't_statistic': t_stat,
+                'p_value': p_value,
+                'wilcoxon_p': w_pvalue,
+                'cohens_d': effect_d,
+                'effect_interpretation': interpret_effect_size(effect_d),
+                'significant': p_value < 0.05,
+                'n_models': len(common_models),
+            }
+    
+    # Three-way comparison: Engineered vs Original vs Data-driven (per dataset)
+    for dataset in ['noah', 'cleaned']:
+        ds_seed = seed_df[seed_df['dataset'] == dataset]
+        
+        # Find models that have ALL THREE encoding types
+        eng_models = set(ds_seed[ds_seed['encoding'] == 'engineered']['model'].unique())
+        orig_models = set(ds_seed[ds_seed['encoding'] == 'engineered_original']['model'].unique())
+        
+        # Best data-driven encoding
+        best_data = summary_df[
+            (summary_df['dataset'] == dataset) & 
+            (summary_df['encoding'].isin(['ordinal', 'onehot', 'fullseq']))
+        ].sort_values('mean_f1', ascending=False).iloc[0]['encoding'] if len(summary_df[
+            (summary_df['dataset'] == dataset) & 
+            (summary_df['encoding'].isin(['ordinal', 'onehot', 'fullseq']))
+        ]) > 0 else None
+        
+        if best_data is None:
+            continue
+        
+        data_models = set(ds_seed[ds_seed['encoding'] == best_data]['model'].unique())
+        
+        # Use only models that have all three encodings
+        common_models = eng_models.intersection(orig_models).intersection(data_models)
+        
+        if len(common_models) == 0:
+            continue
+        
+        # Get scores for all three approaches
+        eng_scores = ds_seed[
+            (ds_seed['encoding'] == 'engineered') & 
+            (ds_seed['model'].isin(common_models))
+        ]['f1'].values
+        
+        orig_scores = ds_seed[
+            (ds_seed['encoding'] == 'engineered_original') & 
+            (ds_seed['model'].isin(common_models))
+        ]['f1'].values
+        
+        data_scores = ds_seed[
+            (ds_seed['encoding'] == best_data) & 
+            (ds_seed['model'].isin(common_models))
+        ]['f1'].values
+        
+        if len(eng_scores) >= 2 and len(orig_scores) >= 2 and len(data_scores) >= 2:
+            # ANOVA to test if there are differences among the three groups
+            try:
+                f_stat, anova_p = stats.f_oneway(eng_scores, orig_scores, data_scores)
+            except ValueError:
+                f_stat, anova_p = np.nan, np.nan
+            
+            results[f'three_way_{dataset}'] = {
+                'engineered_mean': np.mean(eng_scores),
+                'engineered_std': np.std(eng_scores),
+                'original_mean': np.mean(orig_scores),
+                'original_std': np.std(orig_scores),
+                'data_driven_encoding': best_data,
+                'data_driven_mean': np.mean(data_scores),
+                'data_driven_std': np.std(data_scores),
+                'f_statistic': f_stat,
+                'anova_p': anova_p,
+                'significant': anova_p < 0.05 if not np.isnan(anova_p) else False,
+                'n_models': len(common_models),
+                'best_approach': max(
+                    [('Engineered', np.mean(eng_scores)),
+                     ('Noah\'s Original', np.mean(orig_scores)),
+                     ('Data-Driven', np.mean(data_scores))],
+                    key=lambda x: x[1]
+                )[0]
             }
     
     # Dataset size effect
@@ -280,11 +470,11 @@ def create_heatmap_model_encoding(summary_df: pd.DataFrame, dataset: str) -> str
     
     # Reorder
     model_order = ['logistic_regression', 'svm_linear', 'svm_rbf', 'random_forest', 'lightgbm', 'knn']
-    encoding_order = ['ordinal', 'onehot', 'fullseq', 'engineered']
+    encoding_order = ['ordinal', 'onehot', 'fullseq', 'engineered', 'engineered_original']
     pivot = pivot.reindex(index=model_order, columns=encoding_order)
     
-    # Create figure
-    fig, ax = plt.subplots(figsize=(10, 6))
+    # Create figure (wider to accommodate 5 encodings)
+    fig, ax = plt.subplots(figsize=(12, 6))
     
     # Create heatmap
     im = ax.imshow(pivot.values, cmap='RdYlGn', aspect='auto', vmin=0.3, vmax=0.7)
@@ -320,9 +510,9 @@ def create_heatmap_model_encoding(summary_df: pd.DataFrame, dataset: str) -> str
 
 def create_grouped_bar_comparison(summary_df: pd.DataFrame) -> str:
     """Create grouped bar chart comparing datasets."""
-    fig, ax = plt.subplots(figsize=(10, 6))
+    fig, ax = plt.subplots(figsize=(12, 6))
     
-    encodings = ['ordinal', 'onehot', 'fullseq', 'engineered']
+    encodings = ['ordinal', 'onehot', 'fullseq', 'engineered', 'engineered_original']
     x = np.arange(len(encodings))
     width = 0.35
     
@@ -365,7 +555,7 @@ def create_box_plots(seed_df: pd.DataFrame, dataset: str) -> str:
     fig, axes = plt.subplots(2, 3, figsize=(15, 10))
     axes = axes.flatten()
     
-    encodings = ['ordinal', 'onehot', 'fullseq', 'engineered']
+    encodings = ['ordinal', 'onehot', 'fullseq', 'engineered', 'engineered_original']
     models = ['logistic_regression', 'svm_linear', 'svm_rbf', 'random_forest', 'lightgbm', 'knn']
     
     for idx, model in enumerate(models):
@@ -470,6 +660,111 @@ def create_domain_vs_data_chart(summary_df: pd.DataFrame) -> str:
     return fig_to_base64(fig)
 
 
+def create_original_vs_data_chart(summary_df: pd.DataFrame) -> str:
+    """Create comparison chart for Noah's original features vs data-driven approaches."""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 6), sharey=True)
+    
+    for ax, dataset in zip([ax1, ax2], ['noah', 'cleaned']):
+        df = summary_df[summary_df['dataset'] == dataset]
+        
+        # Noah's original features
+        original = df[df['encoding'] == 'engineered_original'].sort_values('model')
+        
+        if len(original) == 0:
+            continue
+        
+        # Data-driven (best of ordinal, onehot, fullseq per model)
+        data_driven = df[df['encoding'].isin(['ordinal', 'onehot', 'fullseq'])]
+        data_best = data_driven.loc[data_driven.groupby('model')['mean_f1'].idxmax()].sort_values('model')
+        
+        # Align models
+        common_models = set(original['model'].values).intersection(set(data_best['model'].values))
+        original = original[original['model'].isin(common_models)].sort_values('model')
+        data_best = data_best[data_best['model'].isin(common_models)].sort_values('model')
+        
+        if len(original) == 0:
+            continue
+        
+        x = np.arange(len(original))
+        width = 0.35
+        
+        ax.bar(x - width/2, original['mean_f1'].values, width, 
+               label="Noah's Original (31 features)", color='#9467bd', alpha=0.8)
+        ax.bar(x + width/2, data_best['mean_f1'].values, width,
+               label='Data-Driven (Best)', color='#1f77b4', alpha=0.8)
+        
+        ax.set_xlabel('Model')
+        ax.set_ylabel('F1 Score' if ax == ax1 else '')
+        ax.set_title(f'{DATASET_LABELS[dataset]}\n(n={df.iloc[0]["n_samples"]})')
+        ax.set_xticks(x)
+        ax.set_xticklabels([MODEL_LABELS[m] for m in original['model'].values], 
+                          rotation=45, ha='right')
+        ax.set_ylim(0, 0.7)
+        ax.grid(axis='y', alpha=0.3)
+        if ax == ax1:
+            ax.legend()
+    
+    fig.suptitle("Noah's Original Features vs Best Data-Driven Encoding", 
+                 fontsize=14, fontweight='bold')
+    plt.tight_layout(rect=[0, 0, 1, 0.96])
+    return fig_to_base64(fig)
+
+
+def create_three_way_comparison_chart(summary_df: pd.DataFrame) -> str:
+    """Create side-by-side-by-side comparison of all three feature approaches."""
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(16, 6), sharey=True)
+    
+    for ax, dataset in zip([ax1, ax2], ['noah', 'cleaned']):
+        df = summary_df[summary_df['dataset'] == dataset]
+        
+        # Get all three approaches
+        engineered = df[df['encoding'] == 'engineered'].sort_values('model')
+        original = df[df['encoding'] == 'engineered_original'].sort_values('model')
+        
+        # Data-driven: best of ordinal, onehot, fullseq per model
+        data_driven = df[df['encoding'].isin(['ordinal', 'onehot', 'fullseq'])]
+        data_best = data_driven.loc[data_driven.groupby('model')['mean_f1'].idxmax()].sort_values('model')
+        
+        # Find common models across all three
+        common_models = (set(engineered['model'].values)
+                        .intersection(set(original['model'].values))
+                        .intersection(set(data_best['model'].values)))
+        
+        if len(common_models) == 0:
+            continue
+        
+        # Filter to common models
+        engineered = engineered[engineered['model'].isin(common_models)].sort_values('model')
+        original = original[original['model'].isin(common_models)].sort_values('model')
+        data_best = data_best[data_best['model'].isin(common_models)].sort_values('model')
+        
+        x = np.arange(len(engineered))
+        width = 0.25
+        
+        ax.bar(x - width, engineered['mean_f1'].values, width, 
+               label='Engineered (37 features)', color='#d62728', alpha=0.8)
+        ax.bar(x, original['mean_f1'].values, width,
+               label="Noah's Original (31 features)", color='#9467bd', alpha=0.8)
+        ax.bar(x + width, data_best['mean_f1'].values, width,
+               label='Data-Driven (Best)', color='#1f77b4', alpha=0.8)
+        
+        ax.set_xlabel('Model')
+        ax.set_ylabel('F1 Score' if ax == ax1 else '')
+        ax.set_title(f'{DATASET_LABELS[dataset]}\n(n={df.iloc[0]["n_samples"]})')
+        ax.set_xticks(x)
+        ax.set_xticklabels([MODEL_LABELS[m] for m in engineered['model'].values], 
+                          rotation=45, ha='right')
+        ax.set_ylim(0, 0.7)
+        ax.grid(axis='y', alpha=0.3)
+        if ax == ax1:
+            ax.legend(fontsize=9)
+    
+    fig.suptitle('Three-Way Comparison: All Feature Engineering Approaches', 
+                 fontsize=14, fontweight='bold')
+    plt.tight_layout(rect=[0, 0, 1, 0.96])
+    return fig_to_base64(fig)
+
+
 def create_dataset_improvement_chart(stats_results: dict) -> str:
     """Create heatmap showing improvement from Noah to Cleaned dataset."""
     effects_df = stats_results['dataset_effects']
@@ -478,10 +773,10 @@ def create_dataset_improvement_chart(stats_results: dict) -> str:
     pivot = effects_df.pivot(index='model', columns='encoding', values='improvement')
     
     model_order = ['logistic_regression', 'svm_linear', 'svm_rbf', 'random_forest', 'lightgbm', 'knn']
-    encoding_order = ['ordinal', 'onehot', 'fullseq', 'engineered']
+    encoding_order = ['ordinal', 'onehot', 'fullseq', 'engineered', 'engineered_original']
     pivot = pivot.reindex(index=model_order, columns=encoding_order)
     
-    fig, ax = plt.subplots(figsize=(10, 6))
+    fig, ax = plt.subplots(figsize=(12, 6))
     
     # Determine vmin/vmax for symmetric colormap
     abs_max = max(abs(pivot.values.min()), abs(pivot.values.max()))
@@ -561,18 +856,20 @@ def create_executive_summary_cards(summary_df: pd.DataFrame, stats_results: dict
 
 def create_statistical_table(stats_results: dict) -> str:
     """Create HTML table for statistical test results."""
-    rows = []
+    pairwise_rows = []
+    threeway_rows = []
     
+    # Domain-driven (engineered) vs Data-driven comparison
     for dataset in ['noah', 'cleaned']:
         key = f'domain_vs_data_{dataset}'
         if key in stats_results:
             s = stats_results[key]
             sig_marker = '✓' if s['significant'] else '✗'
-            rows.append(f"""
+            pairwise_rows.append(f"""
             <tr>
                 <td>{DATASET_LABELS[dataset]}</td>
+                <td>Engineered vs {ENCODING_LABELS[s['data_driven_encoding']]}</td>
                 <td>{s['domain_mean']:.4f} ± {s['domain_std']:.4f}</td>
-                <td>{ENCODING_LABELS[s['data_driven_encoding']]}</td>
                 <td>{s['data_driven_mean']:.4f} ± {s['data_driven_std']:.4f}</td>
                 <td>{s['t_statistic']:.3f}</td>
                 <td>{s['p_value']:.4f}</td>
@@ -581,14 +878,72 @@ def create_statistical_table(stats_results: dict) -> str:
             </tr>
             """)
     
+    # Noah's original features vs Data-driven comparison
+    for dataset in ['noah', 'cleaned']:
+        key = f'original_vs_data_{dataset}'
+        if key in stats_results:
+            s = stats_results[key]
+            sig_marker = '✓' if s['significant'] else '✗'
+            pairwise_rows.append(f"""
+            <tr>
+                <td>{DATASET_LABELS[dataset]}</td>
+                <td>Noah's Original vs {ENCODING_LABELS[s['data_driven_encoding']]}</td>
+                <td>{s['original_mean']:.4f} ± {s['original_std']:.4f}</td>
+                <td>{s['data_driven_mean']:.4f} ± {s['data_driven_std']:.4f}</td>
+                <td>{s['t_statistic']:.3f}</td>
+                <td>{s['p_value']:.4f}</td>
+                <td>{s['cohens_d']:.3f} ({s['effect_interpretation']})</td>
+                <td class="{'sig-yes' if s['significant'] else 'sig-no'}">{sig_marker}</td>
+            </tr>
+            """)
+    
+    # Engineered vs Original comparison
+    for dataset in ['noah', 'cleaned']:
+        key = f'engineered_vs_original_{dataset}'
+        if key in stats_results:
+            s = stats_results[key]
+            sig_marker = '✓' if s['significant'] else '✗'
+            pairwise_rows.append(f"""
+            <tr>
+                <td>{DATASET_LABELS[dataset]}</td>
+                <td>Engineered vs Noah's Original</td>
+                <td>{s['engineered_mean']:.4f} ± {s['engineered_std']:.4f}</td>
+                <td>{s['original_mean']:.4f} ± {s['original_std']:.4f}</td>
+                <td>{s['t_statistic']:.3f}</td>
+                <td>{s['p_value']:.4f}</td>
+                <td>{s['cohens_d']:.3f} ({s['effect_interpretation']})</td>
+                <td class="{'sig-yes' if s['significant'] else 'sig-no'}">{sig_marker}</td>
+            </tr>
+            """)
+    
+    # Three-way comparisons
+    for dataset in ['noah', 'cleaned']:
+        key = f'three_way_{dataset}'
+        if key in stats_results:
+            s = stats_results[key]
+            sig_marker = '✓' if s['significant'] else '✗'
+            threeway_rows.append(f"""
+            <tr>
+                <td>{DATASET_LABELS[dataset]}</td>
+                <td>{s['engineered_mean']:.4f} ± {s['engineered_std']:.4f}</td>
+                <td>{s['original_mean']:.4f} ± {s['original_std']:.4f}</td>
+                <td>{s['data_driven_mean']:.4f} ± {s['data_driven_std']:.4f}<br/>({ENCODING_LABELS[s['data_driven_encoding']]})</td>
+                <td>{s['f_statistic']:.3f}</td>
+                <td>{s['anova_p']:.4f}</td>
+                <td class="{'sig-yes' if s['significant'] else 'sig-no'}">{sig_marker}</td>
+                <td><strong>{s['best_approach']}</strong></td>
+            </tr>
+            """)
+    
     table_html = f"""
+    <h4>Pairwise Comparisons</h4>
     <table class="stats-table">
         <thead>
             <tr>
                 <th>Dataset</th>
-                <th>Domain-Driven (Engineered)</th>
-                <th>Best Data-Driven</th>
-                <th>Data-Driven Score</th>
+                <th>Comparison</th>
+                <th>Approach 1</th>
+                <th>Approach 2</th>
                 <th>t-statistic</th>
                 <th>p-value</th>
                 <th>Cohen's d</th>
@@ -596,7 +951,26 @@ def create_statistical_table(stats_results: dict) -> str:
             </tr>
         </thead>
         <tbody>
-            {''.join(rows)}
+            {''.join(pairwise_rows)}
+        </tbody>
+    </table>
+    
+    <h4>Three-Way Comparison (ANOVA)</h4>
+    <table class="stats-table">
+        <thead>
+            <tr>
+                <th>Dataset</th>
+                <th>Engineered (37)</th>
+                <th>Noah's Original (31)</th>
+                <th>Data-Driven (Best)</th>
+                <th>F-statistic</th>
+                <th>ANOVA p-value</th>
+                <th>Sig. (α=0.05)</th>
+                <th>Best Approach</th>
+            </tr>
+        </thead>
+        <tbody>
+            {''.join(threeway_rows)}
         </tbody>
     </table>
     """
@@ -818,6 +1192,8 @@ def generate_html_report(
     box_cleaned = create_box_plots(seed_df, 'cleaned')
     model_ranking = create_model_ranking_chart(summary_df)
     domain_vs_data = create_domain_vs_data_chart(summary_df)
+    original_vs_data = create_original_vs_data_chart(summary_df)
+    three_way_comparison = create_three_way_comparison_chart(summary_df)
     improvement_chart = create_dataset_improvement_chart(stats_results)
     
     print("Generating dataset comparison plots...")
@@ -1158,7 +1534,7 @@ def generate_html_report(
             </div>
             
             <h3>Study Objective</h3>
-            <p>This study systematically compares <strong>two fundamentally different approaches</strong> to variant effect 
+            <p>This study systematically compares <strong>different approaches</strong> to variant effect 
             prediction (VEP):</p>
             
             <div class="encoding-grid">
@@ -1174,6 +1550,19 @@ def generate_html_report(
                         <li>2 species indicators (human, mouse)</li>
                     </ul>
                     <p style="margin-top: 10px; font-style: italic;">Approach: Expert knowledge → hand-crafted features</p>
+                </div>
+                
+                <div class="encoding-item" style="border-left-color: #9467bd;">
+                    <h4>1b. Domain-Driven (Noah's Original Features)</h4>
+                    <p><strong>31 features</strong> from Noah Plingen's thesis with PDB structural data:</p>
+                    <ul style="margin-left: 20px; font-size: 0.85rem;">
+                        <li>16 amino acid properties (8 wildtype + 8 variant)</li>
+                        <li>8 amino acid property changes (variant - wildtype)</li>
+                        <li>1 BLOSUM62 evolutionary score</li>
+                        <li>1 aligned position feature</li>
+                        <li>5 PDB structural features (RSA, C-beta density, B-factor, DSSP, unmappable flag)</li>
+                    </ul>
+                    <p style="margin-top: 10px; font-style: italic;">Approach: Expert knowledge + 3D structure → includes top-3 most important features</p>
                 </div>
                 
                 <div class="encoding-item" style="border-left-color: #1f77b4;">
@@ -1467,8 +1856,29 @@ def generate_html_report(
             <h3>Dataset Comparison by Encoding</h3>
             <img src="{bar_comparison}" alt="Encoding Comparison">
             
+            <h3>Three-Way Comparison: All Feature Engineering Approaches</h3>
+            <img src="{three_way_comparison}" alt="Three-Way Comparison">
+            <p style="font-size: 0.9rem; color: #666; margin-top: 10px;">
+            <strong>Complete Comparison:</strong> This visualization compares all three feature engineering strategies:
+            <ul style="margin-left: 20px; font-size: 0.9rem; color: #666;">
+                <li><strong style="color: #d62728;">Engineered (37 features):</strong> Simpler expert-designed features without PDB data</li>
+                <li><strong style="color: #9467bd;">Noah's Original (31 features):</strong> PDB-enhanced features from thesis (includes RSA, C-beta density, B-factor)</li>
+                <li><strong style="color: #1f77b4;">Data-Driven (Best):</strong> Pure sequence-based approaches (ordinal/onehot/fullseq)</li>
+            </ul>
+            This directly answers: <em>Which feature engineering approach performs best overall?</em>
+            </p>
+            
             <h3>Domain-Driven vs Data-Driven</h3>
             <img src="{domain_vs_data}" alt="Domain vs Data Driven">
+            
+            <h3>Noah's Original Features vs Data-Driven</h3>
+            <img src="{original_vs_data}" alt="Original Features vs Data Driven">
+            <p style="font-size: 0.9rem; color: #666; margin-top: 10px;">
+            <strong>Note:</strong> Noah's original features (31) include PDB-derived structural features 
+            (RSA, C-beta density, B-factor) that were the top-3 most important features in his thesis. 
+            These are compared against pure sequence-based data-driven approaches to assess whether 
+            3D structural information justifies the additional complexity.
+            </p>
             
             <div class="key-finding">
                 <h4>📊 Encoding Insights</h4>
@@ -1483,10 +1893,21 @@ def generate_html_report(
         <section class="section">
             <h2>📊 Statistical Analysis</h2>
             
-            <h3>Domain-Driven vs Data-Driven Comparison</h3>
-            <p>Paired t-tests comparing engineered features (domain-driven) against the best-performing 
-            data-driven encoding for each dataset over all models.</p>
+            <h3>Comprehensive Feature Engineering Comparison</h3>
+            <p>Complete statistical analysis comparing all three feature engineering approaches:</p>
+            <ul style="margin-left: 20px; font-size: 0.95rem;">
+                <li><strong>Pairwise Comparisons:</strong> Paired t-tests for each pair of approaches</li>
+                <li><strong>Three-Way ANOVA:</strong> Overall test to determine if there are significant differences among all three approaches</li>
+            </ul>
             {stats_table}
+            <p style="font-size: 0.9rem; color: #666; margin-top: 10px;">
+            <strong>Interpretation:</strong> 
+            <ul style="margin-left: 20px; font-size: 0.9rem; color: #666;">
+                <li>Pairwise comparisons show Cohen's d effect sizes: small (0.2), medium (0.5), large (0.8+)</li>
+                <li>Three-way ANOVA F-statistic tests if any approach is significantly different from others</li>
+                <li>"Best Approach" shows which has highest mean F1 score across all models</li>
+            </ul>
+            </p>
             
             <h3>Dataset Size Effect</h3>
             <p>Performance improvement when using the larger extended dataset (485 samples) compared to 
