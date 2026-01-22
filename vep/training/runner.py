@@ -56,9 +56,9 @@ def run_experiment(
     model_name : str
         Model to use (e.g., 'logistic_regression', 'svm_rbf')
     encoding : str
-        Encoding strategy: 'ordinal', 'onehot', 'fullseq', 'engineered'
+        Encoding strategy: 'ordinal', 'onehot', 'fullseq', 'engineered', 'engineered_original'
     data_source : str
-        Data source: 'original', 'cleaned', 'noah'
+        Data source: 'original', 'cleaned_nodup', 'noah'
     n_outer_folds : int
         Number of outer CV folds
     n_inner_folds : int

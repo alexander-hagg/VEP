@@ -75,7 +75,7 @@ REQUIRED_COLUMNS = [
 # =============================================================================
 
 def load_mutation_data(
-    source: Literal['original', 'cleaned', 'cleaned_nodup', 'noah'] = 'cleaned',
+    source: Literal['original', 'cleaned_nodup', 'noah'] = 'cleaned_nodup',
     species: Optional[list[str]] = None,
     subunits: Optional[list[str]] = None,
     effects: Optional[list[str]] = None,
@@ -111,20 +111,13 @@ def load_mutation_data(
     
     Examples
     --------
-    >>> df = load_mutation_data(source='cleaned', subunits=['alpha'])
+    >>> df = load_mutation_data(source='cleaned_nodup', subunits=['alpha'])
     >>> df = load_mutation_data(species=['human'], effects=['gain-of-function'])
     """
     # Select file based on source
     if source == 'original':
         file_path = _find_file(ORIGINAL_MUTATION_FILE, ALT_MUTATION_FILE)
         df = _load_original_format(file_path)
-    elif source == 'cleaned':
-        if CLEANED_MUTATION_FILE.exists():
-            df = pd.read_csv(CLEANED_MUTATION_FILE, sep=';')
-        else:
-            # Fall back to cleaning on the fly
-            df = load_mutation_data(source='original')
-            df = clean_mutation_data(df, remove_duplicate_mutations=False)
     elif source == 'cleaned_nodup':
         if CLEANED_NODUP_MUTATION_FILE.exists():
             df = pd.read_csv(CLEANED_NODUP_MUTATION_FILE, sep=';')
