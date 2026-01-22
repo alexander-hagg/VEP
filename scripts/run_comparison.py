@@ -28,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from vep.config import DEFAULT_SEEDS, RESULTS_DIR
 from vep.training.runner import run_comparison, run_experiment
+from vep.models.registry import AVAILABLE_MODELS
 
 
 def main():
@@ -52,8 +53,8 @@ def main():
         '--data-sources',
         nargs='+',
         default=['cleaned'],
-        choices=['original', 'cleaned', 'noah'],
-        help='Data sources to use (default: cleaned). Can specify multiple: --data-sources cleaned noah',
+        choices=['original', 'cleaned', 'cleaned_nodup', 'noah'],
+        help='Data sources to use (default: cleaned). Can specify multiple: --data-sources cleaned cleaned_nodup noah',
     )
     parser.add_argument(
         '--outer-folds',
@@ -105,6 +106,14 @@ def main():
     )
     
     args = parser.parse_args()
+    
+    # Expand "all" keyword for models
+    if 'all' in args.models:
+        args.models = list(AVAILABLE_MODELS.keys())
+    
+    # Expand "all" keyword for encodings
+    if 'all' in args.encodings:
+        args.encodings = ['ordinal', 'onehot', 'fullseq', 'engineered', 'engineered_original']
     
     # Apply quick settings
     if args.quick:

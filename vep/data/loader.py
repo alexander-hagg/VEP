@@ -39,6 +39,7 @@ NOAH_CLEANED_FILE = PROJECT_ROOT / "archive" / "noah_thesis_code" / "data" / "pr
 
 # Processed/cached data
 CLEANED_MUTATION_FILE = PROCESSED_DATA_DIR / "cleaned_mutations.csv"
+CLEANED_NODUP_MUTATION_FILE = PROCESSED_DATA_DIR / "cleaned_mutations_nodup.csv"
 
 
 # =============================================================================
@@ -74,7 +75,7 @@ REQUIRED_COLUMNS = [
 # =============================================================================
 
 def load_mutation_data(
-    source: Literal['original', 'cleaned', 'noah'] = 'cleaned',
+    source: Literal['original', 'cleaned', 'cleaned_nodup', 'noah'] = 'cleaned',
     species: Optional[list[str]] = None,
     subunits: Optional[list[str]] = None,
     effects: Optional[list[str]] = None,
@@ -89,7 +90,8 @@ def load_mutation_data(
     source : str
         Data source to load:
         - 'original': Raw mutation data (data/mutant_data.csv)
-        - 'cleaned': Processed and cleaned data
+        - 'cleaned': Processed and cleaned data (keeps conflicting annotations)
+        - 'cleaned_nodup': Cleaned data with all exact duplicates removed (keeps first)
         - 'noah': Noah's pre-cleaned dataset
     species : list[str], optional
         Filter by species (e.g., ['human', 'mouse'])
@@ -122,7 +124,14 @@ def load_mutation_data(
         else:
             # Fall back to cleaning on the fly
             df = load_mutation_data(source='original')
-            df = clean_mutation_data(df)
+            df = clean_mutation_data(df, remove_duplicate_mutations=False)
+    elif source == 'cleaned_nodup':
+        if CLEANED_NODUP_MUTATION_FILE.exists():
+            df = pd.read_csv(CLEANED_NODUP_MUTATION_FILE, sep=';')
+        else:
+            # Fall back to cleaning on the fly
+            df = load_mutation_data(source='original')
+            df = clean_mutation_data(df, remove_duplicate_mutations=True)
     elif source == 'noah':
         if not NOAH_CLEANED_FILE.exists():
             raise FileNotFoundError(
@@ -135,7 +144,7 @@ def load_mutation_data(
             reverse_label_map = {0: 'loss-of-function', 1: 'no-net-effect', 2: 'gain-of-function'}
             df['effect'] = df['effect'].map(reverse_label_map)
     else:
-        raise ValueError(f"Unknown source: {source}. Use 'original', 'cleaned', or 'noah'.")
+        raise ValueError(f"Unknown source: {source}. Use 'original', 'cleaned', 'cleaned_nodup', or 'noah'.")
     
     # Apply filters
     if species is not None:
@@ -186,7 +195,10 @@ def _load_original_format(file_path: Path) -> pd.DataFrame:
     return df
 
 
-def clean_mutation_data(df: pd.DataFrame) -> pd.DataFrame:
+def clean_mutation_data(
+    df: pd.DataFrame, 
+    remove_duplicate_mutations: bool = False
+) -> pd.DataFrame:
     """
     Clean and validate mutation data.
     
@@ -194,13 +206,16 @@ def clean_mutation_data(df: pd.DataFrame) -> pd.DataFrame:
     - Drop rows with missing required columns
     - Filter to single-position substitutions only
     - Standardize column values
-    - Remove duplicates
+    - Remove duplicates (behavior controlled by remove_duplicate_mutations)
     - Validate amino acid codes
     
     Parameters
     ----------
     df : pd.DataFrame
         Raw mutation data
+    remove_duplicate_mutations : bool, default=False
+        If False: Remove only exact duplicates (same mutation + effect), keep conflicting annotations
+        If True: Remove all duplicate mutations (same mutation), keeping only first occurrence
     
     Returns
     -------
@@ -264,6 +279,29 @@ def clean_mutation_data(df: pd.DataFrame) -> pd.DataFrame:
     df = df[df['wildtype_aa'].apply(is_valid_aa) & df['variant_aa'].apply(is_valid_aa)]
     if len(df) < before_aa:
         warnings.warn(f"Dropped {before_aa - len(df)} rows with invalid amino acids")
+    
+    # Remove duplicates based on strategy
+    before_dup = len(df)
+    
+    if remove_duplicate_mutations:
+        # Remove ALL duplicate mutations (same mutation identity, regardless of effect)
+        # This creates a cleaner dataset but loses information about conflicting annotations
+        df = df.drop_duplicates(
+            subset=['species', 'protein_subunit', 'mutation_position', 'wildtype_aa', 'variant_aa'],
+            keep='first'
+        )
+        if len(df) < before_dup:
+            warnings.warn(f"Dropped {before_dup - len(df)} duplicate mutation rows (removed conflicting annotations)")
+    else:
+        # Remove only exact duplicates (same mutation + same effect)
+        # Keep conflicting annotations (same mutation, different effects) as they represent
+        # disagreements in the literature that may be informative for model uncertainty
+        df = df.drop_duplicates(
+            subset=['species', 'protein_subunit', 'mutation_position', 'wildtype_aa', 'variant_aa', 'effect'],
+            keep='first'
+        )
+        if len(df) < before_dup:
+            warnings.warn(f"Dropped {before_dup - len(df)} exact duplicate rows")
     
     return df.reset_index(drop=True)
 
