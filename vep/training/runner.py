@@ -127,7 +127,8 @@ def run_experiment(
             if hasattr(encoder, 'feature_names_'):
                 print(f"  Feature groups: AA props (24) + AA changes (12) + BLOSUM (2) + PDB structural (5+) + Positional (2)")
     else:
-        encoder = get_encoder(encoding)
+        # scale=False: scaling is done inside CV folds by RobustScaler to prevent data leakage
+        encoder = get_encoder(encoding, scale=False)
         X = encoder.fit_transform(df, wildtype_sequences=wt_sequences)
     
     y = encoder.get_labels(df)

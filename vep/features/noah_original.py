@@ -193,20 +193,24 @@ class NoahOriginalFeatureEncoder(BaseEstimator, TransformerMixin):
         
         # Impute any remaining NaNs (from unmappable positions or missing data)
         # Use Noah's imputation strategy from configs/globals.py
+        # Note: Noah's original code already imputes b_factor with chain median from PDB 6BQN,
+        # so remaining NaNs here should be extremely rare edge cases.
         if features_df.isnull().any().any():
             # Fill structural features with domain knowledge defaults
             if 'rsa' in features_df.columns:
-                features_df['rsa'] = features_df['rsa'].fillna(1.0)  # Fully exposed
+                features_df['rsa'] = features_df['rsa'].fillna(1.0)  # Fully exposed (typical for disordered regions)
             if 'cbeta_density' in features_df.columns:
-                features_df['cbeta_density'] = features_df['cbeta_density'].fillna(0.0)  # Low packing
+                features_df['cbeta_density'] = features_df['cbeta_density'].fillna(0.0)  # Low packing (typical for loops)
             if 'b_factor' in features_df.columns:
-                features_df['b_factor'] = features_df['b_factor'].fillna(features_df['b_factor'].median())
+                # Use fixed value: approximate median B-factor from PDB 6BQN chains A/B/C (~140-147)
+                # This avoids computing from batch which would be minor data leakage
+                features_df['b_factor'] = features_df['b_factor'].fillna(145.0)
             
-            # Fill any remaining NaNs with column medians (conservative)
+            # Fill any remaining NaNs with 0 (conservative, avoids batch-dependent imputation)
             for col in features_df.columns:
                 if features_df[col].isnull().any():
                     if pd.api.types.is_numeric_dtype(features_df[col]):
-                        features_df[col] = features_df[col].fillna(features_df[col].median())
+                        features_df[col] = features_df[col].fillna(0.0)
         
         # Define metadata columns to exclude
         metadata_cols = ['species', 'protein_subunit', 'mutation_position', 
