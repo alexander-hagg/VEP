@@ -97,14 +97,17 @@ VEP/
 ├── data/                     # Data files
 │   ├── mutant_data.csv       # Raw mutation database (502 entries)
 │   ├── wildtype_sequences.json
+│   ├── raw/                  # Raw data files
+│   │   ├── structure_files/  # PDB 6BQN structure and DSSP
+│   │   └── wildtype_fastas/  # UniProt wildtype sequences
 │   └── processed/            # Cleaned datasets
 │       ├── cleaned_mutations.csv       # Filtered (362 entries)
-│       └── cleaned_mutations_nodup.csv # No duplicates (322 entries)
+│       ├── cleaned_mutations_nodup.csv # No duplicates (322 entries)
+│       ├── noah_cleaned.csv            # Noah's dataset (337 entries)
+│       └── wildtype_msa.fasta          # MSA for position alignment
 ├── results/                  # Experiment outputs
 │   ├── comparison/           # Result JSON files
 │   └── test_report_two_datasets.html
-├── archive/                  # Reference code
-│   └── noah_thesis_code/     # Noah Plingen's thesis code (2024)
 └── notebooks/                # Analysis notebooks
 ```
 

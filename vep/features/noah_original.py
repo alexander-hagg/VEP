@@ -53,7 +53,6 @@ Noah Plingen (2024). "Variant Effect Prediction for ENaC Mutations"
 Master's Thesis, University of Amsterdam
 """
 
-import sys
 import warnings
 from pathlib import Path
 from typing import Optional
@@ -62,21 +61,16 @@ import numpy as np
 import pandas as pd
 from sklearn.base import BaseEstimator, TransformerMixin
 
-# Add Noah's code to Python path
-NOAH_CODE_PATH = Path(__file__).parent.parent.parent / "archive" / "noah_thesis_code"
-if str(NOAH_CODE_PATH) not in sys.path:
-    sys.path.insert(0, str(NOAH_CODE_PATH))
-
-# Import Noah's feature extraction directly
-from features.feature_extractor import FeatureExtractor
+# Import from internal noah_features package (moved from archive)
+from vep.features.noah_features import NoahFeatureExtractor
 
 
 class NoahOriginalFeatureEncoder(BaseEstimator, TransformerMixin):
     """
-    Sklearn-compatible encoder for Noah's original 33 features.
+    Sklearn-compatible encoder for Noah's original 31 features.
     
-    Wraps Noah's actual FeatureExtractor to ensure exact reproducibility.
-    Uses his alignment-based approach for mouse→human PDB mapping.
+    Wraps the refactored NoahFeatureExtractor to ensure exact reproducibility.
+    Uses alignment-based approach for mouse→human PDB mapping.
     
     Parameters
     ----------
@@ -129,7 +123,7 @@ class NoahOriginalFeatureEncoder(BaseEstimator, TransformerMixin):
         ----------
         X : pd.DataFrame
             Input mutation data with columns:
-            - species, protein_subunit, mutation_position, wildtype_aa, variant_aa, effect
+            - species, protein_subunit, mutation_position, wildtype_aa, mutant_aa, effect
         y : array-like, optional
             Target labels (ignored, present for sklearn compatibility)
         
@@ -142,13 +136,16 @@ class NoahOriginalFeatureEncoder(BaseEstimator, TransformerMixin):
             raise TypeError(f"X must be pd.DataFrame, got {type(X)}")
         
         required_cols = ['species', 'protein_subunit', 'mutation_position', 
-                        'wildtype_aa', 'variant_aa']
+                        'wildtype_aa']
+        # Accept either mutant_aa or variant_aa
+        if 'mutant_aa' not in X.columns and 'variant_aa' not in X.columns:
+            raise ValueError("Missing required column: 'mutant_aa' or 'variant_aa'")
         missing_cols = [col for col in required_cols if col not in X.columns]
         if missing_cols:
             raise ValueError(f"Missing required columns: {missing_cols}")
         
-        # Initialize Noah's FeatureExtractor
-        self.extractor = FeatureExtractor(keep_original_columns=True)
+        # Initialize Noah's FeatureExtractor (from internal package)
+        self.extractor = NoahFeatureExtractor(verbose=False)
         self._fitted = True
         
         return self
@@ -239,7 +236,7 @@ class NoahOriginalFeatureEncoder(BaseEstimator, TransformerMixin):
         
         return X_features
     
-    def fit_transform(self, X: pd.DataFrame, y=None) -> np.ndarray:
+    def fit_transform(self, X: pd.DataFrame, y=None, **kwargs) -> np.ndarray:
         """
         Fit and transform in one step.
         
@@ -249,6 +246,8 @@ class NoahOriginalFeatureEncoder(BaseEstimator, TransformerMixin):
             Input mutation data
         y : array-like, optional
             Target labels (ignored)
+        **kwargs
+            Additional arguments (ignored for sklearn API compatibility)
         
         Returns
         -------
@@ -453,7 +452,7 @@ class CombinedFeatureEncoder(BaseEstimator, TransformerMixin):
         # Concatenate horizontally
         return np.hstack([X_engineered, X_noah])
     
-    def fit_transform(self, X: pd.DataFrame, y=None) -> np.ndarray:
+    def fit_transform(self, X: pd.DataFrame, y=None, **kwargs) -> np.ndarray:
         """Fit and transform in one step."""
         return self.fit(X, y).transform(X)
     

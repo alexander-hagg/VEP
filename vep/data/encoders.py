@@ -447,12 +447,27 @@ def get_encoder(
         'onehot': OneHotEncoder,
         'fullseq': FullSequenceEncoder,
         'full_sequence': FullSequenceEncoder,
+        'fullsequence': FullSequenceEncoder,
     }
     
     encoding_lower = encoding.lower().replace('-', '').replace('_', '')
     
+    # Handle special encoders that have different import paths and don't support scale
+    if encoding_lower in ['engineered']:
+        from vep.features.engineered import EngineeredFeatureEncoder
+        return EngineeredFeatureEncoder(**kwargs)
+    elif encoding_lower in ['noahoriginal', 'noah']:
+        from vep.features.noah_original import NoahOriginalFeatureEncoder
+        return NoahOriginalFeatureEncoder(**kwargs)
+    elif encoding_lower in ['combined']:
+        from vep.features.noah_original import CombinedFeatureEncoder
+        return CombinedFeatureEncoder(**kwargs)
+    
     if encoding_lower not in encoders:
-        raise ValueError(f"Unknown encoding: {encoding}. Available: {list(encoders.keys())}")
+        raise ValueError(
+            f"Unknown encoding: {encoding}. "
+            f"Available: {list(encoders.keys()) + ['engineered', 'noah_original', 'combined']}"
+        )
     
     return encoders[encoding_lower](scale=scale, scaler_type=scaler_type, **kwargs)
 

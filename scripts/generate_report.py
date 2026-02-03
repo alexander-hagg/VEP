@@ -158,7 +158,7 @@ def load_and_compare_datasets() -> dict:
     """
     # Define file paths
     project_root = Path(__file__).parent.parent
-    noah_file = project_root / "archive" / "noah_thesis_code" / "data" / "processed" / "mutant_data_cleaned.csv"
+    noah_file = project_root / "data" / "processed" / "noah_cleaned.csv"
     cleaned_nodup_file = project_root / "data" / "processed" / "cleaned_mutations_nodup.csv"
     
     # Store file names for reporting
@@ -317,7 +317,7 @@ def load_all_datasets() -> dict:
     project_root = Path(__file__).parent.parent
     
     # Load datasets
-    noah_file = project_root / "archive" / "noah_thesis_code" / "data" / "processed" / "mutant_data_cleaned.csv"
+    noah_file = project_root / "data" / "processed" / "noah_cleaned.csv"
     cleaned_nodup_file = project_root / "data" / "processed" / "cleaned_mutations_nodup.csv"
     
     noah_df = pd.read_csv(noah_file, sep=';')

@@ -34,8 +34,8 @@ ORIGINAL_WILDTYPE_FILE = RAW_DATA_DIR / "wildtype_sequences.json"
 ALT_MUTATION_FILE = PROJECT_ROOT / "data" / "mutant_data.csv"
 ALT_WILDTYPE_FILE = PROJECT_ROOT / "data" / "wildtype_sequences.json"
 
-# Noah's cleaned data (in archive)
-NOAH_CLEANED_FILE = PROJECT_ROOT / "archive" / "noah_thesis_code" / "data" / "processed" / "mutant_data_cleaned.csv"
+# Noah's cleaned data (moved from archive to data/processed)
+NOAH_CLEANED_FILE = PROCESSED_DATA_DIR / "noah_cleaned.csv"
 
 # Processed/cached data
 CLEANED_MUTATION_FILE = PROCESSED_DATA_DIR / "cleaned_mutations.csv"
@@ -129,7 +129,7 @@ def load_mutation_data(
         if not NOAH_CLEANED_FILE.exists():
             raise FileNotFoundError(
                 f"Noah's cleaned data not found at {NOAH_CLEANED_FILE}. "
-                "Please ensure archive/noah_thesis_code is present."
+                "Please ensure data/processed/noah_cleaned.csv exists."
             )
         df = pd.read_csv(NOAH_CLEANED_FILE, sep=';')
         # Noah's data has numeric effect labels (0, 1, 2), convert to string
@@ -394,9 +394,9 @@ def get_dataset(
     encoder = get_encoder(encoding)
     
     if encoding == 'engineered':
-        # Use Noah's feature extractor
-        from vep.features import FeatureExtractor
-        extractor = FeatureExtractor()
+        # Use engineered feature encoder
+        from vep.features import EngineeredFeatureEncoder
+        extractor = EngineeredFeatureEncoder()
         X = extractor.fit_transform(df)
     else:
         # Use sequence-based encoding
