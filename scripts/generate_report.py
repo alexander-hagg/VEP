@@ -51,6 +51,7 @@ ENCODING_LABELS = {
     'fullseq': 'Full Sequence',
     'engineered': 'Engineered',
     'engineered_original': "Noah's Original Features",
+    'combined': 'Combined Features',
 }
 
 ENCODING_DESCRIPTIONS = {
@@ -59,6 +60,7 @@ ENCODING_DESCRIPTIONS = {
     'fullseq': 'Integer-encoded full mutant protein sequence (699 features)',
     'engineered': 'Domain knowledge features: AA properties, BLOSUM scores, structural features (37 features)',
     'engineered_original': "Noah's exact 31 features: AA properties (16), AA changes (8), BLOSUM62 (1), aligned position (1), PDB structural features (5)",
+    'combined': "Combined features: Engineered (37) + Noah's Original (31) = 68 features total",
 }
 
 MODEL_LABELS = {
@@ -82,6 +84,7 @@ ENCODING_COLORS = {
     'fullseq': '#2ca02c',
     'engineered': '#d62728',
     'engineered_original': '#9467bd',
+    'combined': '#17becf',
 }
 
 MODEL_COLORS = {
@@ -692,11 +695,11 @@ def create_heatmap_model_encoding(summary_df: pd.DataFrame, dataset: str) -> str
     
     # Reorder
     model_order = ['logistic_regression', 'svm_linear', 'svm_rbf', 'random_forest', 'lightgbm', 'knn']
-    encoding_order = ['ordinal', 'onehot', 'fullseq', 'engineered', 'engineered_original']
+    encoding_order = ['ordinal', 'onehot', 'fullseq', 'engineered', 'engineered_original', 'combined']
     pivot = pivot.reindex(index=model_order, columns=encoding_order)
     
-    # Create figure (wider to accommodate 5 encodings)
-    fig, ax = plt.subplots(figsize=(12, 6))
+    # Create figure (wider to accommodate 6 encodings)
+    fig, ax = plt.subplots(figsize=(14, 6))
     
     # Create heatmap
     im = ax.imshow(pivot.values, cmap='RdYlGn', aspect='auto', vmin=0.3, vmax=0.7)
@@ -732,9 +735,9 @@ def create_heatmap_model_encoding(summary_df: pd.DataFrame, dataset: str) -> str
 
 def create_grouped_bar_comparison(summary_df: pd.DataFrame) -> str:
     """Create grouped bar chart comparing datasets."""
-    fig, ax = plt.subplots(figsize=(12, 6))
+    fig, ax = plt.subplots(figsize=(14, 6))
     
-    encodings = ['ordinal', 'onehot', 'fullseq', 'engineered', 'engineered_original']
+    encodings = ['ordinal', 'onehot', 'fullseq', 'engineered', 'engineered_original', 'combined']
     x = np.arange(len(encodings))
     width = 0.35
     
@@ -774,10 +777,10 @@ def create_box_plots(seed_df: pd.DataFrame, dataset: str) -> str:
     """Create box plots showing variance across seeds."""
     df = seed_df[seed_df['dataset'] == dataset].copy()
     
-    fig, axes = plt.subplots(2, 3, figsize=(15, 10))
+    fig, axes = plt.subplots(2, 3, figsize=(18, 10))
     axes = axes.flatten()
     
-    encodings = ['ordinal', 'onehot', 'fullseq', 'engineered', 'engineered_original']
+    encodings = ['ordinal', 'onehot', 'fullseq', 'engineered', 'engineered_original', 'combined']
     models = ['logistic_regression', 'svm_linear', 'svm_rbf', 'random_forest', 'lightgbm', 'knn']
     
     for idx, model in enumerate(models):
@@ -862,7 +865,28 @@ def create_domain_vs_data_chart(summary_df: pd.DataFrame) -> str:
         
         # Data-driven (best of ordinal, onehot, fullseq per model)
         data_driven = df[df['encoding'].isin(['ordinal', 'onehot', 'fullseq'])]
+        
+        # Check if we have data-driven results
+        if len(data_driven) == 0 or len(domain) == 0:
+            ax.text(0.5, 0.5, 'No data available\nfor comparison', 
+                   ha='center', va='center', transform=ax.transAxes,
+                   fontsize=12, style='italic')
+            ax.set_title(f'{DATASET_LABELS.get(dataset, dataset.capitalize())}')
+            continue
+            
         data_best = data_driven.loc[data_driven.groupby('model')['mean_f1'].idxmax()].sort_values('model')
+        
+        # Align models between domain and data-driven
+        common_models = set(domain['model'].values).intersection(set(data_best['model'].values))
+        if len(common_models) == 0:
+            ax.text(0.5, 0.5, 'No common models\nfor comparison', 
+                   ha='center', va='center', transform=ax.transAxes,
+                   fontsize=12, style='italic')
+            ax.set_title(f'{DATASET_LABELS.get(dataset, dataset.capitalize())}')
+            continue
+            
+        domain = domain[domain['model'].isin(common_models)].sort_values('model')
+        data_best = data_best[data_best['model'].isin(common_models)].sort_values('model')
         
         x = np.arange(len(domain))
         width = 0.35
@@ -876,7 +900,7 @@ def create_domain_vs_data_chart(summary_df: pd.DataFrame) -> str:
         ax.set_ylabel('F1 Score' if ax == axes[0] else '')
         ax.set_title(f'{DATASET_LABELS.get(dataset, dataset.capitalize())}\n(n={df.iloc[0]["n_samples"]})')
         ax.set_xticks(x)
-        ax.set_xticklabels([MODEL_LABELS[m] for m in domain['model'].values], 
+        ax.set_xticklabels([MODEL_LABELS.get(m, m) for m in domain['model'].values], 
                           rotation=45, ha='right')
         ax.set_ylim(0, 0.7)
         ax.grid(axis='y', alpha=0.3)
@@ -1016,10 +1040,10 @@ def create_dataset_improvement_chart(stats_results: dict) -> str:
     pivot = effects_df.pivot(index='model', columns='encoding', values='improvement')
     
     model_order = ['logistic_regression', 'svm_linear', 'svm_rbf', 'random_forest', 'lightgbm', 'knn']
-    encoding_order = ['ordinal', 'onehot', 'fullseq', 'engineered', 'engineered_original']
+    encoding_order = ['ordinal', 'onehot', 'fullseq', 'engineered', 'engineered_original', 'combined']
     pivot = pivot.reindex(index=model_order, columns=encoding_order)
     
-    fig, ax = plt.subplots(figsize=(12, 6))
+    fig, ax = plt.subplots(figsize=(14, 6))
     
     # Determine vmin/vmax for symmetric colormap
     abs_max = max(abs(pivot.values.min()), abs(pivot.values.max()))
@@ -2215,6 +2239,17 @@ def generate_html_report(
                         <li>5 PDB structural features (RSA, C-beta density, B-factor, DSSP, unmappable flag)</li>
                     </ul>
                     <p style="margin-top: 10px; font-style: italic;">Approach: Expert knowledge + 3D structure → includes top-3 most important features</p>
+                </div>
+                
+                <div class="encoding-item" style="border-left-color: #17becf;">
+                    <h4>1c. Combined Features</h4>
+                    <p><strong>68 features</strong> combining both engineered approaches:</p>
+                    <ul style="margin-left: 20px; font-size: 0.85rem;">
+                        <li>37 Engineered features (our domain-driven approach)</li>
+                        <li>31 Noah's Original features (thesis approach with PDB data)</li>
+                        <li>Allows model to learn optimal combination</li>
+                    </ul>
+                    <p style="margin-top: 10px; font-style: italic;">Approach: Ensemble of both domain-driven representations</p>
                 </div>
                 
                 <div class="encoding-item" style="border-left-color: #1f77b4;">

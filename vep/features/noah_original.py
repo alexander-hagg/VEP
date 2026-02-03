@@ -359,3 +359,145 @@ class NoahOriginalFeatureEncoder(BaseEstimator, TransformerMixin):
                 if len(feats) > 0
             }
         }
+
+
+class CombinedFeatureEncoder(BaseEstimator, TransformerMixin):
+    """
+    Combined Feature Encoder (68 features)
+    ======================================
+    
+    Combines features from both:
+    - EngineeredFeatureEncoder (37 features): Our domain-driven features
+    - NoahOriginalFeatureEncoder (31 features): Noah's exact thesis features
+    
+    This provides the most comprehensive feature set by combining:
+    - Our 8 AA properties (normalized) with Noah's 8 properties (different normalization)
+    - Both structural feature calculations
+    - BLOSUM scores from both approaches
+    - Position features from both
+    
+    Total: 68 features (37 + 31)
+    
+    Note: Some features may be correlated/redundant, but this allows the model
+    to learn which representation is most useful.
+    """
+    
+    def __init__(self):
+        """Initialize combined encoder."""
+        from vep.features.engineered import EngineeredFeatureEncoder
+        
+        self._engineered_encoder = EngineeredFeatureEncoder()
+        self._noah_encoder = NoahOriginalFeatureEncoder()
+        self._fitted = False
+        self.n_features_ = None
+        self.feature_names_ = None
+    
+    def fit(self, X: pd.DataFrame, y=None) -> 'CombinedFeatureEncoder':
+        """
+        Fit both encoders to the data.
+        
+        Parameters
+        ----------
+        X : pd.DataFrame
+            Mutation data with required columns
+        y : array-like, optional
+            Ignored, present for sklearn API compatibility
+        
+        Returns
+        -------
+        CombinedFeatureEncoder
+            Fitted encoder
+        """
+        if not isinstance(X, pd.DataFrame):
+            raise TypeError(f"X must be pd.DataFrame, got {type(X)}")
+        
+        # Fit both encoders using fit_transform to ensure n_features_ is set
+        _ = self._engineered_encoder.fit_transform(X, y)
+        _ = self._noah_encoder.fit_transform(X, y)
+        
+        # Calculate total features
+        self.n_features_ = self._engineered_encoder.n_features_ + self._noah_encoder.n_features_
+        
+        # Combine feature names with prefixes to avoid collision
+        engineered_names = [f"eng_{name}" for name in self._engineered_encoder.get_feature_names_out()]
+        noah_names = [f"noah_{name}" for name in self._noah_encoder.feature_names_]
+        self.feature_names_ = engineered_names + noah_names
+        
+        self._fitted = True
+        return self
+    
+    def transform(self, X: pd.DataFrame) -> np.ndarray:
+        """
+        Transform data using both encoders and concatenate.
+        
+        Parameters
+        ----------
+        X : pd.DataFrame
+            Mutation data
+        
+        Returns
+        -------
+        np.ndarray
+            Combined feature matrix (n_samples, 68)
+        """
+        if not self._fitted:
+            raise RuntimeError("Encoder not fitted. Call fit() first.")
+        
+        if not isinstance(X, pd.DataFrame):
+            raise TypeError(f"X must be pd.DataFrame, got {type(X)}")
+        
+        # Transform with both encoders
+        X_engineered = self._engineered_encoder.transform(X)
+        X_noah = self._noah_encoder.transform(X)
+        
+        # Concatenate horizontally
+        return np.hstack([X_engineered, X_noah])
+    
+    def fit_transform(self, X: pd.DataFrame, y=None) -> np.ndarray:
+        """Fit and transform in one step."""
+        return self.fit(X, y).transform(X)
+    
+    def get_feature_names_out(self, input_features=None) -> list[str]:
+        """Get output feature names."""
+        if self.feature_names_ is None:
+            raise RuntimeError("Encoder not fitted. Call fit() first.")
+        return self.feature_names_
+    
+    def get_labels(self, X: pd.DataFrame, label_col: str = 'effect') -> np.ndarray:
+        """
+        Extract and encode labels from DataFrame.
+        
+        Delegates to NoahOriginalFeatureEncoder's implementation.
+        """
+        return self._noah_encoder.get_labels(X, label_col)
+    
+    def get_feature_info(self) -> dict:
+        """
+        Get detailed information about combined features.
+        
+        Returns
+        -------
+        dict
+            Feature breakdown showing contributions from each encoder
+        """
+        if not self._fitted:
+            return {
+                'total_features': 0,
+                'message': 'Encoder not fitted yet. Call fit() first.'
+            }
+        
+        return {
+            'total_features': self.n_features_,
+            'engineered_features': self._engineered_encoder.n_features_,
+            'noah_features': self._noah_encoder.n_features_,
+            'groups': {
+                'engineered': {
+                    'count': self._engineered_encoder.n_features_,
+                    'description': 'Our domain-driven features (AA props, BLOSUM, structural, position, subunit, species)'
+                },
+                'noah_original': {
+                    'count': self._noah_encoder.n_features_,
+                    'description': "Noah's thesis features (AA props, changes, BLOSUM62, aligned position, PDB structural)"
+                }
+            }
+        }

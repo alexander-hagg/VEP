@@ -26,7 +26,7 @@ from vep.config import (
 from vep.data.loader import load_mutation_data, load_wildtype_sequences, get_dataset
 from vep.data.encoders import get_encoder
 from vep.features.engineered import EngineeredFeatureEncoder
-from vep.features.noah_original import NoahOriginalFeatureEncoder
+from vep.features.noah_original import NoahOriginalFeatureEncoder, CombinedFeatureEncoder
 from vep.models.registry import AVAILABLE_MODELS
 from vep.training.cross_validation import nested_cross_validation, simple_cross_validation
 from vep.training.evaluation import compute_metrics, aggregate_results
@@ -126,6 +126,12 @@ def run_experiment(
             print(f"  Noah's original features: {encoder.n_features_}")
             if hasattr(encoder, 'feature_names_'):
                 print(f"  Feature groups: AA props (24) + AA changes (12) + BLOSUM (2) + PDB structural (5+) + Positional (2)")
+    elif encoding == 'combined':
+        encoder = CombinedFeatureEncoder()
+        X = encoder.fit_transform(df)
+        if verbose:
+            print(f"  Combined features: {encoder.n_features_}")
+            print(f"  = Engineered ({encoder._engineered_encoder.n_features_}) + Noah's Original ({encoder._noah_encoder.n_features_})")
     else:
         # scale=False: scaling is done inside CV folds by RobustScaler to prevent data leakage
         encoder = get_encoder(encoding, scale=False)

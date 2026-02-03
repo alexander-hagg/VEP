@@ -46,7 +46,7 @@ def main():
     parser.add_argument(
         '--encodings',
         nargs='+',
-        default=['ordinal', 'onehot', 'fullseq', 'engineered'],
+        default=['ordinal', 'onehot', 'fullseq', 'engineered', 'engineered_original', 'combined'],
         help='Encoding strategies to compare',
     )
     parser.add_argument(
