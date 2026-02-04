@@ -3,7 +3,7 @@
 #SBATCH --output=logs/vep_species_%A_%a.out
 #SBATCH --error=logs/vep_species_%A_%a.err
 #SBATCH --nodes=1
-#SBATCH --ntasks-per-node=128
+#SBATCH --ntasks-per-node=64
 #SBATCH --time=72:00:00
 #SBATCH --mem=350G
 #SBATCH --partition=hpc
@@ -66,7 +66,7 @@ python scripts/run_comparison.py \
     --outer-folds 5 \
     --inner-folds 5 \
     --n-trials 50 \
-    --n-jobs 128 \
+    --n-jobs 64 \
     --verbose 1
 
 EXIT_CODE=$?
