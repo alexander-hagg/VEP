@@ -22,3 +22,6 @@ dependencies:
   - optuna
   - lightgbm
   - shap
+  - pip
+  - pip:
+      - aaindex
