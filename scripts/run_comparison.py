@@ -52,9 +52,9 @@ def main():
     parser.add_argument(
         '--data-sources',
         nargs='+',
-        default=['cleaned'],
+        default=['cleaned_nodup'],
         choices=['original', 'cleaned', 'cleaned_nodup', 'noah'],
-        help='Data sources to use (default: cleaned). Can specify multiple: --data-sources cleaned cleaned_nodup noah',
+        help='Data sources to use (default: cleaned_nodup). Can specify multiple: --data-sources cleaned_nodup noah',
     )
     parser.add_argument(
         '--outer-folds',

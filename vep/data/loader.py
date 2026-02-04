@@ -75,7 +75,7 @@ REQUIRED_COLUMNS = [
 # =============================================================================
 
 def load_mutation_data(
-    source: Literal['original', 'cleaned_nodup', 'noah'] = 'cleaned_nodup',
+    source: Literal['original', 'cleaned', 'cleaned_nodup', 'noah'] = 'cleaned_nodup',
     species: Optional[list[str]] = None,
     subunits: Optional[list[str]] = None,
     effects: Optional[list[str]] = None,
@@ -125,6 +125,16 @@ def load_mutation_data(
             # Fall back to cleaning on the fly
             df = load_mutation_data(source='original')
             df = clean_mutation_data(df, remove_duplicate_mutations=True)
+    elif source == 'cleaned':
+        # Alias for cleaned_nodup (backward compatibility)
+        return load_mutation_data(
+            source='cleaned_nodup',
+            species=species,
+            subunits=subunits,
+            effects=effects,
+            include_modification_types=include_modification_types,
+            exclude_modification_types=exclude_modification_types,
+        )
     elif source == 'noah':
         if not NOAH_CLEANED_FILE.exists():
             raise FileNotFoundError(
