@@ -23,7 +23,7 @@ from sklearn.metrics import f1_score, classification_report, confusion_matrix
 from joblib import Parallel, delayed
 from tqdm import tqdm
 
-from vep.config import DEFAULT_SEEDS, PRIMARY_SEED
+from vep.config import DEFAULT_SEEDS, PRIMARY_SEED, SPECIES_TRANSFER_SEEDS
 from vep.models.registry import get_model, get_hyperparameter_space, AVAILABLE_MODELS
 
 try:
@@ -64,6 +64,143 @@ class SeedResult:
     std_f1: float
     confusion_matrix: np.ndarray
     classification_report: dict
+
+
+# =============================================================================
+# SPECIES TRANSFER RESULT DATACLASSES
+# =============================================================================
+
+@dataclass
+class ConditionFoldResult:
+    """Results from a single fold for one training condition."""
+    fold_idx: int
+    condition: str  # 'human_only', 'mouse_only', 'mixed'
+    train_indices: np.ndarray
+    test_indices: np.ndarray  # Always human test samples
+    y_true: np.ndarray
+    y_pred: np.ndarray
+    f1_score: float
+    best_params: Optional[dict] = None
+    n_train_samples: int = 0
+
+
+@dataclass
+class SpeciesTransferFoldResult:
+    """Results from one outer fold with all three training conditions."""
+    fold_idx: int
+    test_indices: np.ndarray  # Human test sample indices
+    human_only: ConditionFoldResult
+    mouse_only: ConditionFoldResult
+    mixed: ConditionFoldResult
+
+
+@dataclass 
+class SpeciesTransferSeedResult:
+    """Results from all folds for a single seed in species transfer experiment."""
+    seed: int
+    fold_results: list[SpeciesTransferFoldResult]
+    
+    # Per-condition aggregates
+    human_only_f1: float
+    human_only_std: float
+    mouse_only_f1: float
+    mouse_only_std: float
+    mixed_f1: float
+    mixed_std: float
+    
+    # Per-condition confusion matrices (aggregated across folds)
+    human_only_confusion: np.ndarray
+    mouse_only_confusion: np.ndarray
+    mixed_confusion: np.ndarray
+    
+    # Per-condition classification reports
+    human_only_report: dict
+    mouse_only_report: dict
+    mixed_report: dict
+
+
+@dataclass
+class SpeciesTransferResult:
+    """Complete species transfer experiment results across all seeds."""
+    model_name: str
+    encoding: str
+    dataset_name: str
+    seed_results: list[SpeciesTransferSeedResult]
+    
+    # Overall statistics per condition (mean across seeds)
+    human_only_mean_f1: float
+    human_only_std_f1: float
+    mouse_only_mean_f1: float
+    mouse_only_std_f1: float
+    mixed_mean_f1: float
+    mixed_std_f1: float
+    
+    # Per-seed F1 scores for statistical tests
+    human_only_per_seed_f1: list[float]
+    mouse_only_per_seed_f1: list[float]
+    mixed_per_seed_f1: list[float]
+    
+    # Metadata
+    n_human_samples: int
+    n_mouse_samples: int
+    n_features: int
+    n_outer_folds: int
+    n_inner_folds: int
+    n_seeds: int
+    timestamp: str = field(default_factory=lambda: datetime.now().isoformat())
+    
+    def to_dict(self) -> dict:
+        """Convert to dictionary for JSON serialization."""
+        return {
+            'model_name': self.model_name,
+            'encoding': self.encoding,
+            'dataset_name': self.dataset_name,
+            # Overall statistics
+            'human_only_mean_f1': self.human_only_mean_f1,
+            'human_only_std_f1': self.human_only_std_f1,
+            'mouse_only_mean_f1': self.mouse_only_mean_f1,
+            'mouse_only_std_f1': self.mouse_only_std_f1,
+            'mixed_mean_f1': self.mixed_mean_f1,
+            'mixed_std_f1': self.mixed_std_f1,
+            # Per-seed scores for paired tests
+            'human_only_per_seed_f1': self.human_only_per_seed_f1,
+            'mouse_only_per_seed_f1': self.mouse_only_per_seed_f1,
+            'mixed_per_seed_f1': self.mixed_per_seed_f1,
+            # Metadata
+            'n_human_samples': self.n_human_samples,
+            'n_mouse_samples': self.n_mouse_samples,
+            'n_features': self.n_features,
+            'n_outer_folds': self.n_outer_folds,
+            'n_inner_folds': self.n_inner_folds,
+            'n_seeds': self.n_seeds,
+            'timestamp': self.timestamp,
+            # Detailed per-seed results
+            'seed_results': [
+                {
+                    'seed': sr.seed,
+                    'human_only_f1': sr.human_only_f1,
+                    'human_only_std': sr.human_only_std,
+                    'mouse_only_f1': sr.mouse_only_f1,
+                    'mouse_only_std': sr.mouse_only_std,
+                    'mixed_f1': sr.mixed_f1,
+                    'mixed_std': sr.mixed_std,
+                    'human_only_confusion': sr.human_only_confusion.tolist(),
+                    'mouse_only_confusion': sr.mouse_only_confusion.tolist(),
+                    'mixed_confusion': sr.mixed_confusion.tolist(),
+                    'human_only_report': sr.human_only_report,
+                    'mouse_only_report': sr.mouse_only_report,
+                    'mixed_report': sr.mixed_report,
+                }
+                for sr in self.seed_results
+            ],
+        }
+    
+    def save(self, path: str | Path) -> None:
+        """Save results to JSON file."""
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, 'w') as f:
+            json.dump(self.to_dict(), f, indent=2)
 
 
 @dataclass
@@ -410,3 +547,360 @@ def simple_cross_validation(
         'n_seeds': len(seeds),
         'n_folds': n_folds,
     }
+
+
+# =============================================================================
+# SPECIES TRANSFER CROSS-VALIDATION
+# =============================================================================
+
+def species_transfer_cv(
+    X: np.ndarray,
+    y: np.ndarray,
+    species: np.ndarray,
+    model_name: str,
+    encoding: str = 'ordinal',
+    dataset_name: str = 'unknown',
+    n_outer_folds: int = 5,
+    n_inner_folds: int = 5,
+    seeds: list[int] = None,
+    n_trials: int = 50,
+    n_jobs: int = 1,
+    verbose: int = 1,
+) -> SpeciesTransferResult:
+    """
+    Species transfer cross-validation experiment.
+    
+    Tests three training conditions on the same human test folds:
+    1. Human-only: Train on human data only
+    2. Mouse-only: Train on mouse data only (cross-species transfer)
+    3. Mixed: Train on human + mouse data (augmentation hypothesis)
+    
+    The key insight is that all three conditions are evaluated on identical
+    human test samples, enabling fair paired comparison.
+    
+    Parameters
+    ----------
+    X : np.ndarray
+        Feature matrix (n_samples, n_features)
+    y : np.ndarray
+        Labels (n_samples,)
+    species : np.ndarray
+        Species labels ('human' or 'mouse') for each sample
+    model_name : str
+        Model to evaluate (e.g., 'random_forest', 'lightgbm')
+    encoding : str
+        Encoding type (affects HP ranges)
+    dataset_name : str
+        Name of dataset for logging
+    n_outer_folds : int
+        Number of outer CV folds (on human data)
+    n_inner_folds : int
+        Number of inner CV folds for HP optimization
+    seeds : list[int]
+        Random seeds for CV splits (default: 10 seeds)
+    n_trials : int
+        Number of Optuna trials per fold
+    n_jobs : int
+        Parallel jobs (-1 for all cores)
+    verbose : int
+        Verbosity level
+    
+    Returns
+    -------
+    SpeciesTransferResult
+        Complete results with all three conditions
+    """
+    if seeds is None:
+        seeds = SPECIES_TRANSFER_SEEDS  # Default to 10 seeds
+    
+    if not OPTUNA_AVAILABLE:
+        raise ImportError("Optuna required for species transfer CV. Install with: pip install optuna")
+    
+    # Validate species array
+    if not isinstance(species, np.ndarray):
+        species = np.array(species)
+    
+    # Identify human and mouse indices
+    human_mask = species == 'human'
+    mouse_mask = species == 'mouse'
+    
+    human_indices = np.where(human_mask)[0]
+    mouse_indices = np.where(mouse_mask)[0]
+    
+    n_human = len(human_indices)
+    n_mouse = len(mouse_indices)
+    n_features = X.shape[1]
+    
+    if verbose:
+        print(f"\n{'='*70}")
+        print(f"SPECIES TRANSFER EXPERIMENT")
+        print(f"{'='*70}")
+        print(f"Model: {model_name}")
+        print(f"Encoding: {encoding}")
+        print(f"Dataset: {dataset_name}")
+        print(f"Human samples: {n_human}")
+        print(f"Mouse samples: {n_mouse}")
+        print(f"Features: {n_features}")
+        print(f"Seeds: {len(seeds)}")
+        print(f"Outer folds: {n_outer_folds}")
+        print(f"Inner folds: {n_inner_folds}")
+        print(f"{'='*70}\n")
+    
+    # Get model configuration
+    model_config = AVAILABLE_MODELS.get(model_name)
+    needs_scaling = model_config.requires_scaling if model_config else True
+    
+    # Extract human and mouse data
+    X_human = X[human_indices]
+    y_human = y[human_indices]
+    X_mouse = X[mouse_indices]
+    y_mouse = y[mouse_indices]
+    
+    seed_results = []
+    
+    for seed in (tqdm(seeds, desc="Seeds") if verbose else seeds):
+        fold_results = []
+        
+        # Outer CV on HUMAN data only (stratified by effect)
+        outer_cv = StratifiedKFold(
+            n_splits=n_outer_folds,
+            shuffle=True,
+            random_state=seed
+        )
+        
+        for fold_idx, (human_train_idx, human_test_idx) in enumerate(outer_cv.split(X_human, y_human)):
+            # Human test set (same for all conditions)
+            X_test = X_human[human_test_idx]
+            y_test = y_human[human_test_idx]
+            
+            # Map back to original indices for tracking
+            test_original_indices = human_indices[human_test_idx]
+            
+            if verbose > 1:
+                print(f"\n  Seed {seed}, Fold {fold_idx}: {len(human_test_idx)} human test samples")
+            
+            # ===== CONDITION 1: Human-only =====
+            X_train_human = X_human[human_train_idx]
+            y_train_human = y_human[human_train_idx]
+            
+            human_only_result = _train_and_evaluate_condition(
+                X_train=X_train_human,
+                y_train=y_train_human,
+                X_test=X_test,
+                y_test=y_test,
+                model_name=model_name,
+                encoding=encoding,
+                condition='human_only',
+                fold_idx=fold_idx,
+                test_indices=test_original_indices,
+                n_inner_folds=n_inner_folds,
+                n_trials=n_trials,
+                seed=seed,
+                n_jobs=n_jobs,
+                needs_scaling=needs_scaling,
+                verbose=verbose > 1,
+            )
+            
+            # ===== CONDITION 2: Mouse-only =====
+            mouse_only_result = _train_and_evaluate_condition(
+                X_train=X_mouse,
+                y_train=y_mouse,
+                X_test=X_test,
+                y_test=y_test,
+                model_name=model_name,
+                encoding=encoding,
+                condition='mouse_only',
+                fold_idx=fold_idx,
+                test_indices=test_original_indices,
+                n_inner_folds=n_inner_folds,
+                n_trials=n_trials,
+                seed=seed,
+                n_jobs=n_jobs,
+                needs_scaling=needs_scaling,
+                verbose=verbose > 1,
+            )
+            
+            # ===== CONDITION 3: Mixed (Human train + ALL Mouse) =====
+            X_train_mixed = np.vstack([X_train_human, X_mouse])
+            y_train_mixed = np.concatenate([y_train_human, y_mouse])
+            
+            mixed_result = _train_and_evaluate_condition(
+                X_train=X_train_mixed,
+                y_train=y_train_mixed,
+                X_test=X_test,
+                y_test=y_test,
+                model_name=model_name,
+                encoding=encoding,
+                condition='mixed',
+                fold_idx=fold_idx,
+                test_indices=test_original_indices,
+                n_inner_folds=n_inner_folds,
+                n_trials=n_trials,
+                seed=seed,
+                n_jobs=n_jobs,
+                needs_scaling=needs_scaling,
+                verbose=verbose > 1,
+            )
+            
+            fold_results.append(SpeciesTransferFoldResult(
+                fold_idx=fold_idx,
+                test_indices=test_original_indices,
+                human_only=human_only_result,
+                mouse_only=mouse_only_result,
+                mixed=mixed_result,
+            ))
+        
+        # Aggregate fold results for this seed
+        seed_result = _aggregate_species_transfer_seed(seed, fold_results)
+        seed_results.append(seed_result)
+        
+        if verbose:
+            print(f"  Seed {seed}: Human-only={seed_result.human_only_f1:.4f}, "
+                  f"Mouse-only={seed_result.mouse_only_f1:.4f}, "
+                  f"Mixed={seed_result.mixed_f1:.4f}")
+    
+    # Aggregate across seeds
+    human_only_scores = [sr.human_only_f1 for sr in seed_results]
+    mouse_only_scores = [sr.mouse_only_f1 for sr in seed_results]
+    mixed_scores = [sr.mixed_f1 for sr in seed_results]
+    
+    result = SpeciesTransferResult(
+        model_name=model_name,
+        encoding=encoding,
+        dataset_name=dataset_name,
+        seed_results=seed_results,
+        human_only_mean_f1=np.mean(human_only_scores),
+        human_only_std_f1=np.std(human_only_scores),
+        mouse_only_mean_f1=np.mean(mouse_only_scores),
+        mouse_only_std_f1=np.std(mouse_only_scores),
+        mixed_mean_f1=np.mean(mixed_scores),
+        mixed_std_f1=np.std(mixed_scores),
+        human_only_per_seed_f1=human_only_scores,
+        mouse_only_per_seed_f1=mouse_only_scores,
+        mixed_per_seed_f1=mixed_scores,
+        n_human_samples=n_human,
+        n_mouse_samples=n_mouse,
+        n_features=n_features,
+        n_outer_folds=n_outer_folds,
+        n_inner_folds=n_inner_folds,
+        n_seeds=len(seeds),
+    )
+    
+    if verbose:
+        print(f"\n{'='*70}")
+        print(f"SPECIES TRANSFER RESULTS")
+        print(f"{'='*70}")
+        print(f"Human-only:  {result.human_only_mean_f1:.4f} ± {result.human_only_std_f1:.4f}")
+        print(f"Mouse-only:  {result.mouse_only_mean_f1:.4f} ± {result.mouse_only_std_f1:.4f}")
+        print(f"Mixed:       {result.mixed_mean_f1:.4f} ± {result.mixed_std_f1:.4f}")
+        print(f"{'='*70}\n")
+    
+    return result
+
+
+def _train_and_evaluate_condition(
+    X_train: np.ndarray,
+    y_train: np.ndarray,
+    X_test: np.ndarray,
+    y_test: np.ndarray,
+    model_name: str,
+    encoding: str,
+    condition: str,
+    fold_idx: int,
+    test_indices: np.ndarray,
+    n_inner_folds: int,
+    n_trials: int,
+    seed: int,
+    n_jobs: int,
+    needs_scaling: bool,
+    verbose: bool = False,
+) -> ConditionFoldResult:
+    """
+    Train a model on given training data and evaluate on test data.
+    
+    This is a helper function for species_transfer_cv that handles
+    one training condition (human-only, mouse-only, or mixed).
+    """
+    # Make copies to avoid modifying original data
+    X_train_scaled = X_train.copy()
+    X_test_scaled = X_test.copy()
+    
+    # Scale if needed
+    if needs_scaling:
+        scaler = RobustScaler()
+        X_train_scaled = scaler.fit_transform(X_train_scaled)
+        X_test_scaled = scaler.transform(X_test_scaled)
+    
+    # Inner HP optimization
+    best_params = _optimize_hyperparameters(
+        X_train_scaled, y_train,
+        model_name=model_name,
+        encoding=encoding,
+        n_folds=n_inner_folds,
+        n_trials=n_trials,
+        seed=seed,
+        n_jobs=n_jobs,
+        verbose=verbose,
+    )
+    
+    # Train final model
+    model = get_model(model_name, params=best_params, random_state=seed, n_jobs=n_jobs)
+    model.fit(X_train_scaled, y_train)
+    
+    # Predict on human test set
+    y_pred = model.predict(X_test_scaled)
+    fold_f1 = f1_score(y_test, y_pred, average='macro')
+    
+    if verbose:
+        print(f"    {condition}: F1={fold_f1:.4f} (train={len(y_train)}, test={len(y_test)})")
+    
+    return ConditionFoldResult(
+        fold_idx=fold_idx,
+        condition=condition,
+        train_indices=np.array([]),  # Not tracking full train indices for memory
+        test_indices=test_indices,
+        y_true=y_test,
+        y_pred=y_pred,
+        f1_score=fold_f1,
+        best_params=best_params,
+        n_train_samples=len(y_train),
+    )
+
+
+def _aggregate_species_transfer_seed(
+    seed: int,
+    fold_results: list[SpeciesTransferFoldResult],
+) -> SpeciesTransferSeedResult:
+    """Aggregate fold results for a single seed in species transfer experiment."""
+    
+    # Extract per-condition results
+    human_only_f1s = [fr.human_only.f1_score for fr in fold_results]
+    mouse_only_f1s = [fr.mouse_only.f1_score for fr in fold_results]
+    mixed_f1s = [fr.mixed.f1_score for fr in fold_results]
+    
+    # Aggregate predictions for confusion matrices
+    human_only_y_true = np.concatenate([fr.human_only.y_true for fr in fold_results])
+    human_only_y_pred = np.concatenate([fr.human_only.y_pred for fr in fold_results])
+    
+    mouse_only_y_true = np.concatenate([fr.mouse_only.y_true for fr in fold_results])
+    mouse_only_y_pred = np.concatenate([fr.mouse_only.y_pred for fr in fold_results])
+    
+    mixed_y_true = np.concatenate([fr.mixed.y_true for fr in fold_results])
+    mixed_y_pred = np.concatenate([fr.mixed.y_pred for fr in fold_results])
+    
+    return SpeciesTransferSeedResult(
+        seed=seed,
+        fold_results=fold_results,
+        human_only_f1=np.mean(human_only_f1s),
+        human_only_std=np.std(human_only_f1s),
+        mouse_only_f1=np.mean(mouse_only_f1s),
+        mouse_only_std=np.std(mouse_only_f1s),
+        mixed_f1=np.mean(mixed_f1s),
+        mixed_std=np.std(mixed_f1s),
+        human_only_confusion=confusion_matrix(human_only_y_true, human_only_y_pred),
+        mouse_only_confusion=confusion_matrix(mouse_only_y_true, mouse_only_y_pred),
+        mixed_confusion=confusion_matrix(mixed_y_true, mixed_y_pred),
+        human_only_report=classification_report(human_only_y_true, human_only_y_pred, output_dict=True),
+        mouse_only_report=classification_report(mouse_only_y_true, mouse_only_y_pred, output_dict=True),
+        mixed_report=classification_report(mixed_y_true, mixed_y_pred, output_dict=True),
+    )

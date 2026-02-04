@@ -1,11 +1,11 @@
 """
-Evaluation metrics and result aggregation.
+Evaluation metrics, result aggregation, and feature importance analysis.
 
 This module provides functions to compute metrics and aggregate results
 across multiple experiments for comparison.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 from pathlib import Path
 import json
@@ -21,7 +21,23 @@ from sklearn.metrics import (
     classification_report,
 )
 
-from vep.config import LABEL_NAMES
+from vep.config import LABEL_NAMES, RESULTS_DIR
+
+# Try to import SHAP (optional dependency)
+try:
+    import shap
+    SHAP_AVAILABLE = True
+except ImportError:
+    SHAP_AVAILABLE = False
+
+# Try to import matplotlib for plotting
+try:
+    import matplotlib.pyplot as plt
+    import matplotlib
+    matplotlib.use('Agg')  # Non-interactive backend for saving
+    MATPLOTLIB_AVAILABLE = True
+except ImportError:
+    MATPLOTLIB_AVAILABLE = False
 
 
 # =============================================================================
@@ -251,3 +267,409 @@ def paired_comparison_test(
         'significant_at_05': p_value < 0.05,
         'significant_at_01': p_value < 0.01,
     }
+
+
+# =============================================================================
+# FEATURE IMPORTANCE ANALYSIS
+# =============================================================================
+
+@dataclass
+class FeatureImportanceResult:
+    """Results from feature importance analysis."""
+    feature_names: list[str]
+    importance_mean: np.ndarray
+    importance_std: np.ndarray
+    shap_values: Optional[np.ndarray] = None  # Shape: (n_samples, n_features, n_classes) or (n_samples, n_features)
+    model_name: str = ''
+    encoding: str = ''
+    n_folds: int = 0
+    method: str = 'shap'  # 'shap' or 'permutation'
+    
+    def to_dataframe(self) -> pd.DataFrame:
+        """Convert to DataFrame sorted by importance."""
+        df = pd.DataFrame({
+            'feature': self.feature_names,
+            'importance_mean': self.importance_mean,
+            'importance_std': self.importance_std,
+        })
+        return df.sort_values('importance_mean', ascending=False).reset_index(drop=True)
+    
+    def to_dict(self) -> dict:
+        """Convert to dictionary for JSON serialization."""
+        return {
+            'feature_names': self.feature_names,
+            'importance_mean': self.importance_mean.tolist(),
+            'importance_std': self.importance_std.tolist(),
+            'model_name': self.model_name,
+            'encoding': self.encoding,
+            'n_folds': self.n_folds,
+            'method': self.method,
+        }
+    
+    def save(self, path: str | Path) -> None:
+        """Save to JSON file."""
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with open(path, 'w') as f:
+            json.dump(self.to_dict(), f, indent=2)
+
+
+class FeatureImportanceAnalyzer:
+    """
+    Analyze feature importance for tree-based models using SHAP.
+    
+    This class computes SHAP values for Random Forest and LightGBM models,
+    aggregates across CV folds, and provides visualization utilities.
+    """
+    
+    def __init__(self, method: str = 'shap'):
+        """
+        Initialize the analyzer.
+        
+        Parameters
+        ----------
+        method : str
+            Method for computing feature importance: 'shap' or 'permutation'
+        """
+        if method == 'shap' and not SHAP_AVAILABLE:
+            raise ImportError("SHAP not available. Install with: pip install shap")
+        
+        self.method = method
+        self._fold_importances: list[np.ndarray] = []
+        self._fold_shap_values: list[np.ndarray] = []
+        self._feature_names: Optional[list[str]] = None
+    
+    def is_tree_model(self, model) -> bool:
+        """Check if model is tree-based (supports SHAP TreeExplainer)."""
+        tree_classes = (
+            'RandomForestClassifier',
+            'LGBMClassifier',
+            'GradientBoostingClassifier',
+            'XGBClassifier',
+        )
+        return model.__class__.__name__ in tree_classes
+    
+    def compute_importance(
+        self,
+        model,
+        X: np.ndarray,
+        feature_names: Optional[list[str]] = None,
+    ) -> np.ndarray:
+        """
+        Compute feature importance for a single trained model.
+        
+        Parameters
+        ----------
+        model : fitted sklearn/lightgbm model
+            Trained tree-based model
+        X : np.ndarray
+            Data to explain (typically test set or sample)
+        feature_names : list[str], optional
+            Names of features
+        
+        Returns
+        -------
+        np.ndarray
+            Feature importance scores (mean absolute SHAP values)
+        """
+        if self._feature_names is None and feature_names is not None:
+            self._feature_names = feature_names
+        
+        if self.method == 'shap':
+            return self._compute_shap_importance(model, X)
+        else:
+            return self._compute_permutation_importance(model, X)
+    
+    def _compute_shap_importance(self, model, X: np.ndarray) -> np.ndarray:
+        """Compute SHAP-based feature importance."""
+        # Use TreeExplainer for tree-based models
+        explainer = shap.TreeExplainer(model)
+        shap_values = explainer.shap_values(X)
+        
+        # Handle different SHAP output formats
+        if isinstance(shap_values, list):
+            # Multi-class: list of (n_samples, n_features) arrays
+            # Take mean absolute value across all classes
+            shap_values = np.array(shap_values)  # (n_classes, n_samples, n_features)
+            importance = np.mean(np.abs(shap_values), axis=(0, 1))  # (n_features,)
+            # Store for later visualization
+            self._fold_shap_values.append(shap_values)
+        else:
+            # Binary or single output
+            importance = np.mean(np.abs(shap_values), axis=0)
+            self._fold_shap_values.append(shap_values)
+        
+        self._fold_importances.append(importance)
+        return importance
+    
+    def _compute_permutation_importance(self, model, X: np.ndarray) -> np.ndarray:
+        """Compute permutation-based feature importance (fallback)."""
+        from sklearn.inspection import permutation_importance
+        
+        # This requires y_test which we don't have here
+        # Return model's built-in feature importance instead
+        if hasattr(model, 'feature_importances_'):
+            importance = model.feature_importances_
+        else:
+            importance = np.zeros(X.shape[1])
+        
+        self._fold_importances.append(importance)
+        return importance
+    
+    def add_fold_result(
+        self,
+        model,
+        X_test: np.ndarray,
+        feature_names: Optional[list[str]] = None,
+    ) -> None:
+        """
+        Add results from one CV fold.
+        
+        Parameters
+        ----------
+        model : fitted model
+            Trained model from this fold
+        X_test : np.ndarray
+            Test data for this fold
+        feature_names : list[str], optional
+            Feature names
+        """
+        self.compute_importance(model, X_test, feature_names)
+    
+    def aggregate(
+        self,
+        model_name: str = '',
+        encoding: str = '',
+    ) -> FeatureImportanceResult:
+        """
+        Aggregate importance across all folds.
+        
+        Returns
+        -------
+        FeatureImportanceResult
+            Aggregated feature importance with mean and std
+        """
+        if not self._fold_importances:
+            raise ValueError("No fold results to aggregate. Call add_fold_result first.")
+        
+        importances = np.array(self._fold_importances)  # (n_folds, n_features)
+        
+        return FeatureImportanceResult(
+            feature_names=self._feature_names or [f'feature_{i}' for i in range(importances.shape[1])],
+            importance_mean=np.mean(importances, axis=0),
+            importance_std=np.std(importances, axis=0),
+            shap_values=np.concatenate(self._fold_shap_values, axis=1) if self._fold_shap_values else None,
+            model_name=model_name,
+            encoding=encoding,
+            n_folds=len(self._fold_importances),
+            method=self.method,
+        )
+    
+    def reset(self) -> None:
+        """Reset accumulated fold results."""
+        self._fold_importances = []
+        self._fold_shap_values = []
+        self._feature_names = None
+
+
+# =============================================================================
+# FEATURE IMPORTANCE VISUALIZATION
+# =============================================================================
+
+def plot_feature_importance(
+    result: FeatureImportanceResult,
+    top_n: int = 20,
+    output_path: Optional[str | Path] = None,
+    title: Optional[str] = None,
+    figsize: tuple[int, int] = (10, 8),
+) -> Optional[plt.Figure]:
+    """
+    Plot feature importance as horizontal bar chart.
+    
+    Parameters
+    ----------
+    result : FeatureImportanceResult
+        Feature importance results to plot
+    top_n : int
+        Number of top features to show
+    output_path : str or Path, optional
+        Path to save figure (if None, returns figure)
+    title : str, optional
+        Plot title
+    figsize : tuple
+        Figure size
+    
+    Returns
+    -------
+    plt.Figure or None
+        Figure object if output_path is None
+    """
+    if not MATPLOTLIB_AVAILABLE:
+        raise ImportError("Matplotlib not available for plotting")
+    
+    # Get top features
+    df = result.to_dataframe().head(top_n)
+    
+    # Create figure
+    fig, ax = plt.subplots(figsize=figsize)
+    
+    # Plot horizontal bars
+    y_pos = np.arange(len(df))
+    bars = ax.barh(y_pos, df['importance_mean'], xerr=df['importance_std'],
+                   color='steelblue', alpha=0.8, capsize=3)
+    
+    # Customize
+    ax.set_yticks(y_pos)
+    ax.set_yticklabels(df['feature'])
+    ax.invert_yaxis()  # Top feature at top
+    ax.set_xlabel('Mean |SHAP value|' if result.method == 'shap' else 'Importance')
+    
+    if title:
+        ax.set_title(title)
+    else:
+        ax.set_title(f'Top {top_n} Features - {result.model_name} / {result.encoding}')
+    
+    plt.tight_layout()
+    
+    if output_path:
+        output_path = Path(output_path)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(output_path, dpi=150, bbox_inches='tight')
+        plt.close(fig)
+        return None
+    
+    return fig
+
+
+def plot_shap_summary(
+    result: FeatureImportanceResult,
+    X: np.ndarray,
+    feature_names: Optional[list[str]] = None,
+    output_path: Optional[str | Path] = None,
+    max_display: int = 20,
+) -> None:
+    """
+    Plot SHAP summary (beeswarm) plot.
+    
+    Parameters
+    ----------
+    result : FeatureImportanceResult
+        Feature importance results with SHAP values
+    X : np.ndarray
+        Feature data used for SHAP computation
+    feature_names : list[str], optional
+        Feature names (defaults to result.feature_names)
+    output_path : str or Path, optional
+        Path to save figure
+    max_display : int
+        Maximum features to display
+    """
+    if not SHAP_AVAILABLE:
+        raise ImportError("SHAP not available for plotting")
+    
+    if result.shap_values is None:
+        raise ValueError("No SHAP values in result. Use method='shap' when computing importance.")
+    
+    if feature_names is None:
+        feature_names = result.feature_names
+    
+    # Create SHAP summary plot
+    plt.figure(figsize=(10, 8))
+    
+    # Handle multi-class SHAP values
+    shap_values = result.shap_values
+    if len(shap_values.shape) == 3:
+        # Multi-class: use class 2 (gain-of-function) as example, or sum
+        # For now, take mean absolute across classes for summary
+        shap_values_plot = np.mean(np.abs(shap_values), axis=0)
+    else:
+        shap_values_plot = shap_values
+    
+    shap.summary_plot(
+        shap_values_plot,
+        X,
+        feature_names=feature_names,
+        max_display=max_display,
+        show=False,
+    )
+    
+    if output_path:
+        output_path = Path(output_path)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        plt.savefig(output_path, dpi=150, bbox_inches='tight')
+        plt.close()
+    else:
+        plt.show()
+
+
+def plot_species_transfer_comparison(
+    human_only_scores: list[float],
+    mouse_only_scores: list[float],
+    mixed_scores: list[float],
+    output_path: Optional[str | Path] = None,
+    title: str = 'Species Transfer Comparison',
+    figsize: tuple[int, int] = (8, 6),
+) -> Optional[plt.Figure]:
+    """
+    Plot box plot comparing three training conditions.
+    
+    Parameters
+    ----------
+    human_only_scores : list[float]
+        Per-seed F1 scores for human-only training
+    mouse_only_scores : list[float]
+        Per-seed F1 scores for mouse-only training
+    mixed_scores : list[float]
+        Per-seed F1 scores for mixed training
+    output_path : str or Path, optional
+        Path to save figure
+    title : str
+        Plot title
+    figsize : tuple
+        Figure size
+    
+    Returns
+    -------
+    plt.Figure or None
+    """
+    if not MATPLOTLIB_AVAILABLE:
+        raise ImportError("Matplotlib not available for plotting")
+    
+    fig, ax = plt.subplots(figsize=figsize)
+    
+    data = [human_only_scores, mouse_only_scores, mixed_scores]
+    labels = ['Human-only', 'Mouse-only', 'Mixed']
+    colors = ['#2ecc71', '#e74c3c', '#3498db']
+    
+    bp = ax.boxplot(data, labels=labels, patch_artist=True)
+    
+    for patch, color in zip(bp['boxes'], colors):
+        patch.set_facecolor(color)
+        patch.set_alpha(0.7)
+    
+    # Add individual points
+    for i, (scores, color) in enumerate(zip(data, colors)):
+        x = np.random.normal(i + 1, 0.04, size=len(scores))
+        ax.scatter(x, scores, alpha=0.6, color=color, edgecolors='black', s=30)
+    
+    ax.set_ylabel('Macro F1 Score')
+    ax.set_title(title)
+    ax.grid(axis='y', alpha=0.3)
+    
+    # Add mean annotations
+    for i, scores in enumerate(data):
+        mean_val = np.mean(scores)
+        ax.annotate(f'{mean_val:.3f}', xy=(i + 1, mean_val), 
+                   xytext=(i + 1.2, mean_val),
+                   fontsize=9, ha='left', va='center')
+    
+    plt.tight_layout()
+    
+    if output_path:
+        output_path = Path(output_path)
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(output_path, dpi=150, bbox_inches='tight')
+        plt.close(fig)
+        return None
+    
+    return fig

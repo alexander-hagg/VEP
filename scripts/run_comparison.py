@@ -26,8 +26,8 @@ import pandas as pd
 # Add parent directory to path for vep import
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from vep.config import DEFAULT_SEEDS, RESULTS_DIR
-from vep.training.runner import run_comparison, run_experiment
+from vep.config import DEFAULT_SEEDS, RESULTS_DIR, SPECIES_TRANSFER_SEEDS
+from vep.training.runner import run_comparison, run_experiment, run_species_transfer_comparison
 from vep.models.registry import AVAILABLE_MODELS
 
 
@@ -99,6 +99,11 @@ def main():
         help='Quick test run (1 seed, 10 trials, 3 folds)',
     )
     parser.add_argument(
+        '--species-transfer',
+        action='store_true',
+        help='Run species transfer experiment (human-only vs mouse-only vs mixed)',
+    )
+    parser.add_argument(
         '--verbose',
         type=int,
         default=1,
@@ -122,6 +127,33 @@ def main():
         args.outer_folds = 3
         args.inner_folds = 3
         print("Quick mode: 1 seed, 10 trials, 3 folds")
+    
+    # Run species transfer experiment if requested
+    if args.species_transfer:
+        print("\n" + "="*70)
+        print("VEP SPECIES TRANSFER EXPERIMENT")
+        print("="*70)
+        print(f"Testing hypothesis: Does mouse data improve human prediction?")
+        print(f"Models:     {args.models}")
+        print(f"Encodings:  {args.encodings}")
+        print(f"Datasets:   {args.data_sources}")
+        print(f"Seeds:      {args.seeds or SPECIES_TRANSFER_SEEDS} (10 for robustness)")
+        print("="*70 + "\n")
+        
+        for data_source in args.data_sources:
+            summary = run_species_transfer_comparison(
+                models=args.models,
+                encodings=args.encodings,
+                data_source=data_source,
+                n_outer_folds=args.outer_folds,
+                n_inner_folds=args.inner_folds,
+                n_trials=args.n_trials,
+                seeds=args.seeds,
+                output_dir=args.output_dir,
+                n_jobs=args.n_jobs,
+                verbose=args.verbose,
+            )
+        return
     
     print("\n" + "="*70)
     print("VEP COMPARISON STUDY")

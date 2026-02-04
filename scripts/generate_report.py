@@ -18,6 +18,7 @@ import warnings
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
+from typing import Optional
 
 import matplotlib
 matplotlib.use('Agg')  # Non-interactive backend
@@ -137,6 +138,272 @@ def load_per_seed_data(results_dir: Path) -> pd.DataFrame:
             })
     
     return pd.DataFrame(rows)
+
+
+# =============================================================================
+# SPECIES TRANSFER DATA LOADING
+# =============================================================================
+
+def load_species_transfer_data(results_dir: Path) -> tuple[pd.DataFrame, list[dict]]:
+    """
+    Load species transfer experiment results from JSON files.
+    
+    Parameters
+    ----------
+    results_dir : Path
+        Directory containing species transfer JSON results
+    
+    Returns
+    -------
+    tuple
+        (summary_df, raw_results) where summary_df has per-experiment stats
+        and raw_results has full JSON data for detailed analysis
+    """
+    if not isinstance(results_dir, Path):
+        results_dir = Path(results_dir)
+    
+    species_transfer_dir = results_dir / 'species_transfer'
+    
+    if not species_transfer_dir.exists():
+        return pd.DataFrame(), []
+    
+    rows = []
+    raw_results = []
+    
+    for json_file in species_transfer_dir.glob('species_transfer_*.json'):
+        try:
+            with open(json_file, 'r') as f:
+                data = json.load(f)
+            
+            raw_results.append(data)
+            
+            rows.append({
+                'model': data['model_name'],
+                'encoding': data['encoding'],
+                'dataset': data['dataset_name'],
+                'human_only_f1': data['human_only_mean_f1'],
+                'human_only_std': data['human_only_std_f1'],
+                'mouse_only_f1': data['mouse_only_mean_f1'],
+                'mouse_only_std': data['mouse_only_std_f1'],
+                'mixed_f1': data['mixed_mean_f1'],
+                'mixed_std': data['mixed_std_f1'],
+                'n_human': data['n_human_samples'],
+                'n_mouse': data['n_mouse_samples'],
+                'n_seeds': data['n_seeds'],
+                # Per-seed scores for statistical tests
+                'human_only_scores': data['human_only_per_seed_f1'],
+                'mouse_only_scores': data['mouse_only_per_seed_f1'],
+                'mixed_scores': data['mixed_per_seed_f1'],
+            })
+        except (json.JSONDecodeError, KeyError) as e:
+            print(f"Warning: Could not parse {json_file}: {e}")
+    
+    df = pd.DataFrame(rows)
+    
+    # Add improvement metrics
+    if len(df) > 0:
+        df['mixed_vs_human'] = df['mixed_f1'] - df['human_only_f1']
+        df['mouse_transfer_gap'] = df['human_only_f1'] - df['mouse_only_f1']
+    
+    return df, raw_results
+
+
+def run_species_transfer_statistical_tests(df: pd.DataFrame) -> dict:
+    """
+    Run statistical tests on species transfer results.
+    
+    Tests the hypothesis: Does mouse data improve human prediction?
+    
+    Parameters
+    ----------
+    df : pd.DataFrame
+        Species transfer summary with per-seed scores
+    
+    Returns
+    -------
+    dict
+        Statistical test results
+    """
+    if len(df) == 0:
+        return {}
+    
+    results = {
+        'tests': [],
+        'summary': {},
+    }
+    
+    for _, row in df.iterrows():
+        model = row['model']
+        encoding = row['encoding']
+        
+        human_scores = row['human_only_scores']
+        mouse_scores = row['mouse_only_scores']
+        mixed_scores = row['mixed_scores']
+        
+        # Test: Mixed vs Human-only (main hypothesis)
+        try:
+            stat_mixed_human, p_mixed_human = stats.wilcoxon(mixed_scores, human_scores)
+        except ValueError:
+            stat_mixed_human, p_mixed_human = np.nan, np.nan
+        
+        # Test: Human-only vs Mouse-only (cross-species gap)
+        try:
+            stat_human_mouse, p_human_mouse = stats.wilcoxon(human_scores, mouse_scores)
+        except ValueError:
+            stat_human_mouse, p_human_mouse = np.nan, np.nan
+        
+        # Effect sizes (Cohen's d)
+        def cohens_d(a, b):
+            pooled_std = np.sqrt((np.std(a)**2 + np.std(b)**2) / 2)
+            if pooled_std == 0:
+                return 0
+            return (np.mean(a) - np.mean(b)) / pooled_std
+        
+        results['tests'].append({
+            'model': model,
+            'encoding': encoding,
+            'human_only_mean': np.mean(human_scores),
+            'mouse_only_mean': np.mean(mouse_scores),
+            'mixed_mean': np.mean(mixed_scores),
+            'mixed_vs_human_diff': np.mean(mixed_scores) - np.mean(human_scores),
+            'mixed_vs_human_p': p_mixed_human,
+            'mixed_vs_human_significant': p_mixed_human < 0.05 if not np.isnan(p_mixed_human) else False,
+            'mixed_vs_human_cohens_d': cohens_d(mixed_scores, human_scores),
+            'human_vs_mouse_diff': np.mean(human_scores) - np.mean(mouse_scores),
+            'human_vs_mouse_p': p_human_mouse,
+            'human_vs_mouse_cohens_d': cohens_d(human_scores, mouse_scores),
+        })
+    
+    # Summary across all experiments
+    if results['tests']:
+        results['summary'] = {
+            'avg_mixed_vs_human': np.mean([t['mixed_vs_human_diff'] for t in results['tests']]),
+            'n_significant': sum(1 for t in results['tests'] if t['mixed_vs_human_significant']),
+            'n_total': len(results['tests']),
+            'avg_cross_species_gap': np.mean([t['human_vs_mouse_diff'] for t in results['tests']]),
+        }
+    
+    return results
+
+
+# =============================================================================
+# SPECIES TRANSFER PLOTS
+# =============================================================================
+
+def create_species_transfer_comparison_plot(df: pd.DataFrame) -> str:
+    """Create box plot comparing three training conditions."""
+    if len(df) == 0:
+        return ""
+    
+    fig, axes = plt.subplots(1, 2, figsize=(14, 6))
+    
+    # Prepare data for plotting
+    models = df['model'].unique()
+    encodings = df['encoding'].unique()
+    
+    # Plot 1: Overall comparison (all experiments combined)
+    all_human = []
+    all_mouse = []
+    all_mixed = []
+    
+    for _, row in df.iterrows():
+        all_human.extend(row['human_only_scores'])
+        all_mouse.extend(row['mouse_only_scores'])
+        all_mixed.extend(row['mixed_scores'])
+    
+    ax = axes[0]
+    data = [all_human, all_mouse, all_mixed]
+    labels = ['Human-only\n(baseline)', 'Mouse-only\n(transfer)', 'Mixed\n(augmented)']
+    colors = ['#2ecc71', '#e74c3c', '#3498db']
+    
+    bp = ax.boxplot(data, labels=labels, patch_artist=True)
+    for patch, color in zip(bp['boxes'], colors):
+        patch.set_facecolor(color)
+        patch.set_alpha(0.7)
+    
+    # Add individual points
+    for i, (scores, color) in enumerate(zip(data, colors)):
+        x = np.random.normal(i + 1, 0.04, size=len(scores))
+        ax.scatter(x, scores, alpha=0.4, color=color, edgecolors='black', s=20)
+    
+    # Add mean annotations
+    for i, scores in enumerate(data):
+        mean_val = np.mean(scores)
+        ax.annotate(f'{mean_val:.3f}', xy=(i + 1, mean_val), 
+                   xytext=(i + 1.25, mean_val),
+                   fontsize=10, ha='left', va='center', fontweight='bold')
+    
+    ax.set_ylabel('Macro F1 Score', fontsize=11)
+    ax.set_title('Species Transfer: Overall Comparison\n(All Models & Encodings)', fontsize=12)
+    ax.grid(axis='y', alpha=0.3)
+    
+    # Plot 2: Per-model comparison
+    ax = axes[1]
+    x = np.arange(len(df))
+    width = 0.25
+    
+    human_means = df['human_only_f1'].values
+    mouse_means = df['mouse_only_f1'].values
+    mixed_means = df['mixed_f1'].values
+    
+    ax.bar(x - width, human_means, width, label='Human-only', color='#2ecc71', alpha=0.8)
+    ax.bar(x, mouse_means, width, label='Mouse-only', color='#e74c3c', alpha=0.8)
+    ax.bar(x + width, mixed_means, width, label='Mixed', color='#3498db', alpha=0.8)
+    
+    # Error bars
+    ax.errorbar(x - width, human_means, yerr=df['human_only_std'], fmt='none', color='black', capsize=3)
+    ax.errorbar(x, mouse_means, yerr=df['mouse_only_std'], fmt='none', color='black', capsize=3)
+    ax.errorbar(x + width, mixed_means, yerr=df['mixed_std'], fmt='none', color='black', capsize=3)
+    
+    labels = [f"{row['model']}\n{row['encoding']}" for _, row in df.iterrows()]
+    ax.set_xticks(x)
+    ax.set_xticklabels(labels, fontsize=8, rotation=45, ha='right')
+    ax.set_ylabel('Macro F1 Score', fontsize=11)
+    ax.set_title('Species Transfer: Per-Experiment Comparison', fontsize=12)
+    ax.legend(loc='upper right', fontsize=9)
+    ax.grid(axis='y', alpha=0.3)
+    
+    plt.tight_layout()
+    return fig_to_base64(fig)
+
+
+def create_species_transfer_improvement_plot(df: pd.DataFrame, stats: dict) -> str:
+    """Create plot showing improvement from adding mouse data."""
+    if len(df) == 0:
+        return ""
+    
+    fig, ax = plt.subplots(figsize=(10, 6))
+    
+    # Calculate improvement for each experiment
+    improvements = df['mixed_vs_human'].values
+    labels = [f"{row['model']}\n{row['encoding']}" for _, row in df.iterrows()]
+    colors = ['#2ecc71' if imp > 0 else '#e74c3c' for imp in improvements]
+    
+    bars = ax.barh(range(len(improvements)), improvements, color=colors, alpha=0.8)
+    
+    # Add value labels
+    for i, (bar, imp) in enumerate(zip(bars, improvements)):
+        label = f'{imp:+.4f}'
+        x_pos = imp + 0.002 if imp > 0 else imp - 0.002
+        ha = 'left' if imp > 0 else 'right'
+        ax.annotate(label, (x_pos, i), va='center', ha=ha, fontsize=9)
+    
+    ax.set_yticks(range(len(improvements)))
+    ax.set_yticklabels(labels, fontsize=9)
+    ax.axvline(x=0, color='black', linestyle='-', linewidth=1)
+    ax.set_xlabel('F1 Score Change (Mixed - Human-only)', fontsize=11)
+    ax.set_title('Impact of Adding Mouse Data to Human Training\n(Positive = Mouse data helps)', fontsize=12)
+    ax.grid(axis='x', alpha=0.3)
+    
+    # Add summary annotation
+    avg_improvement = np.mean(improvements)
+    ax.annotate(f'Average: {avg_improvement:+.4f}', 
+                xy=(0.98, 0.02), xycoords='axes fraction',
+                ha='right', va='bottom', fontsize=10, fontweight='bold',
+                bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.5))
+    
+    plt.tight_layout()
+    return fig_to_base64(fig)
 
 
 # =============================================================================
@@ -1807,6 +2074,8 @@ def generate_html_report(
     seed_df: pd.DataFrame,
     stats_results: dict,
     output_path: Path,
+    species_transfer_df: Optional[pd.DataFrame] = None,
+    species_transfer_stats: Optional[dict] = None,
 ) -> None:
     """Generate the complete HTML report."""
     
@@ -1821,6 +2090,18 @@ def generate_html_report(
     original_vs_data = create_original_vs_data_chart(summary_df)
     three_way_comparison = create_three_way_comparison_chart(summary_df)
     improvement_chart = create_dataset_improvement_chart(stats_results)
+    
+    # Generate species transfer plots if data available
+    species_transfer_comparison_plot = ""
+    species_transfer_improvement_plot = ""
+    has_species_transfer = species_transfer_df is not None and len(species_transfer_df) > 0
+    
+    if has_species_transfer:
+        print("Generating species transfer plots...")
+        species_transfer_comparison_plot = create_species_transfer_comparison_plot(species_transfer_df)
+        species_transfer_improvement_plot = create_species_transfer_improvement_plot(
+            species_transfer_df, species_transfer_stats or {}
+        )
     
     print("Generating dataset comparison plots...")
     dataset_comparison = create_dataset_comparison_plots()
@@ -2658,6 +2939,79 @@ def generate_html_report(
             </div>
         </section>
         
+        {"" if not has_species_transfer else f'''
+        <!-- Species Transfer Analysis -->
+        <section class="section">
+            <h2>🧬 Species Transfer Analysis</h2>
+            
+            <div class="key-finding" style="background: linear-gradient(135deg, #e8f4f8 0%, #f0f9ff 100%);">
+                <h4>Research Question</h4>
+                <p><strong>Does adding mouse data improve predictive power for human mutations?</strong></p>
+                <p style="margin-top: 10px;">The dataset contains ~77% mouse and ~23% human samples. We test whether 
+                mouse data can augment human training data to improve predictions on human test samples.</p>
+            </div>
+            
+            <h3>Experimental Design</h3>
+            <p>Three training conditions compared on <strong>identical human test folds</strong>:</p>
+            <ul style="margin-left: 20px; font-size: 0.95rem; margin-bottom: 20px;">
+                <li><span style="color: #2ecc71; font-weight: bold;">● Human-only:</span> Baseline - train on human data only (~{species_transfer_df["n_human"].iloc[0] if len(species_transfer_df) > 0 else "N/A"} samples)</li>
+                <li><span style="color: #e74c3c; font-weight: bold;">● Mouse-only:</span> Cross-species transfer - train on mouse data only (~{species_transfer_df["n_mouse"].iloc[0] if len(species_transfer_df) > 0 else "N/A"} samples)</li>
+                <li><span style="color: #3498db; font-weight: bold;">● Mixed:</span> Augmentation - train on human + all mouse data</li>
+            </ul>
+            
+            <h3>Overall Comparison</h3>
+            <img src="{species_transfer_comparison_plot}" alt="Species Transfer Comparison">
+            
+            <h3>Impact of Adding Mouse Data</h3>
+            <img src="{species_transfer_improvement_plot}" alt="Species Transfer Improvement">
+            
+            <div class="key-finding">
+                <h4>🔬 Species Transfer Findings</h4>
+                <p><strong>Average improvement from adding mouse data:</strong> 
+                {species_transfer_stats["summary"]["avg_mixed_vs_human"]:+.4f if species_transfer_stats and "summary" in species_transfer_stats else "N/A"} F1 points</p>
+                <p><strong>Cross-species transfer gap:</strong> 
+                {species_transfer_stats["summary"]["avg_cross_species_gap"]:+.4f if species_transfer_stats and "summary" in species_transfer_stats else "N/A"} F1 points (Human-only vs Mouse-only)</p>
+                <p style="margin-top: 10px;"><strong>Interpretation:</strong> 
+                {"Positive improvement suggests mouse data provides complementary signal that helps predict human mutations." 
+                 if species_transfer_stats and species_transfer_stats.get("summary", {}).get("avg_mixed_vs_human", 0) > 0 
+                 else "The results suggest mouse data may not directly improve human prediction, possibly due to species-specific effects."}</p>
+            </div>
+            
+            <h3>Statistical Tests</h3>
+            <table>
+                <thead>
+                    <tr>
+                        <th>Model</th>
+                        <th>Encoding</th>
+                        <th>Human-only F1</th>
+                        <th>Mouse-only F1</th>
+                        <th>Mixed F1</th>
+                        <th>Δ (Mixed - Human)</th>
+                        <th>p-value</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {"".join([f"""
+                    <tr>
+                        <td>{t["model"]}</td>
+                        <td>{t["encoding"]}</td>
+                        <td>{t["human_only_mean"]:.4f}</td>
+                        <td>{t["mouse_only_mean"]:.4f}</td>
+                        <td>{t["mixed_mean"]:.4f}</td>
+                        <td style="color: {"#2ecc71" if t["mixed_vs_human_diff"] > 0 else "#e74c3c"}; font-weight: bold;">
+                            {t["mixed_vs_human_diff"]:+.4f}
+                        </td>
+                        <td>{"<strong>" if t["mixed_vs_human_p"] < 0.05 else ""}{t["mixed_vs_human_p"]:.4f}{"*</strong>" if t["mixed_vs_human_p"] < 0.05 else ""}</td>
+                    </tr>
+                    """ for t in (species_transfer_stats.get("tests", []) if species_transfer_stats else [])])}
+                </tbody>
+            </table>
+            <p style="font-size: 0.85rem; color: #666; margin-top: 10px;">
+            * indicates statistical significance at p < 0.05 (Wilcoxon signed-rank test, paired across {species_transfer_df["n_seeds"].iloc[0] if len(species_transfer_df) > 0 else "N/A"} seeds)
+            </p>
+        </section>
+        '''}
+        
         <!-- Full Results -->
         <section class="section">
             <h2>📋 Complete Results</h2>
@@ -2943,8 +3297,26 @@ def main() -> None:
     print("📈 Running statistical analysis...")
     stats_results = run_statistical_tests(seed_df, summary_df)
     
+    # Load species transfer data if available
+    print("🧬 Loading species transfer data...")
+    species_transfer_df, _ = load_species_transfer_data(results_dir)
+    species_transfer_stats = None
+    
+    if len(species_transfer_df) > 0:
+        print(f"   Found {len(species_transfer_df)} species transfer experiments")
+        species_transfer_stats = run_species_transfer_statistical_tests(species_transfer_df)
+    else:
+        print("   No species transfer experiments found (run with --species-transfer to generate)")
+    
     print("🎨 Generating report...")
-    generate_html_report(summary_df, seed_df, stats_results, output_path)
+    generate_html_report(
+        summary_df, 
+        seed_df, 
+        stats_results, 
+        output_path,
+        species_transfer_df=species_transfer_df if len(species_transfer_df) > 0 else None,
+        species_transfer_stats=species_transfer_stats,
+    )
     
     print(f"\n🎉 Done! Open the report in your browser:")
     print(f"   {output_path.absolute()}")

@@ -46,8 +46,12 @@ for dir_path in [DATA_DIR, RAW_DATA_DIR, PROCESSED_DATA_DIR, EXTERNAL_DATA_DIR,
 # RANDOM SEEDS
 # =============================================================================
 
-# Default seeds for multi-seed evaluation
+# Default seeds for multi-seed evaluation (5 seeds for standard experiments)
 DEFAULT_SEEDS = [42, 123, 456, 789, 1011]
+
+# Extended seeds for species transfer experiments (10 seeds for robustness)
+# Needed due to smaller human sample sizes (~74 samples)
+SPECIES_TRANSFER_SEEDS = [42, 123, 456, 789, 1011, 2024, 3142, 4269, 5555, 6789]
 
 # Primary seed for single-seed experiments
 PRIMARY_SEED = 42
