@@ -310,13 +310,24 @@ def _optimize_hyperparameters(
         
         return np.mean(scores)
     
-    # Create study
+    # Create study with in-memory storage for thread-safety during parallel execution
     sampler = TPESampler(seed=seed)
-    study = optuna.create_study(direction='maximize', sampler=sampler)
+    storage = optuna.storages.InMemoryStorage()
+    study = optuna.create_study(
+        direction='maximize',
+        sampler=sampler,
+        storage=storage,
+    )
     
-    # Optimize
+    # Optimize with parallel trials for significant speedup
+    # n_jobs controls parallelism; InMemoryStorage ensures thread-safety
     optuna.logging.set_verbosity(optuna.logging.WARNING)
-    study.optimize(objective, n_trials=n_trials, show_progress_bar=verbose)
+    study.optimize(
+        objective,
+        n_trials=n_trials,
+        n_jobs=n_jobs,  # Parallelize trials
+        show_progress_bar=verbose,
+    )
     
     # Reconstruct params from best trial (to avoid extra Optuna-tracked params)
     best_params = get_hyperparameter_space(model_name, study.best_trial, encoding)

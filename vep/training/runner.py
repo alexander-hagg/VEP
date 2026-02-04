@@ -33,6 +33,103 @@ from vep.training.evaluation import compute_metrics, aggregate_results
 
 
 # =============================================================================
+# FEATURE CACHE (avoids redundant feature extraction across experiments)
+# =============================================================================
+
+def _encode_features(
+    df: pd.DataFrame,
+    encoding: str,
+    wt_sequences: dict,
+    verbose: int = 0,
+) -> tuple[np.ndarray, np.ndarray, int]:
+    """
+    Encode features for a given encoding strategy.
+    
+    Returns
+    -------
+    tuple
+        (X, y, n_features)
+    """
+    if encoding == 'engineered':
+        encoder = EngineeredFeatureEncoder()
+        X = encoder.fit_transform(df)
+        if verbose:
+            print(f"  Engineered features: {encoder.n_features_}")
+    elif encoding == 'engineered_original':
+        encoder = NoahOriginalFeatureEncoder()
+        X = encoder.fit_transform(df)
+        if verbose:
+            print(f"  Noah's original features: {encoder.n_features_}")
+    elif encoding == 'combined':
+        encoder = CombinedFeatureEncoder()
+        X = encoder.fit_transform(df)
+        if verbose:
+            print(f"  Combined features: {encoder.n_features_}")
+    else:
+        encoder = get_encoder(encoding, scale=False)
+        X = encoder.fit_transform(df, wildtype_sequences=wt_sequences)
+    
+    y = encoder.get_labels(df)
+    n_features = X.shape[1]
+    
+    return X, y, n_features
+
+
+def precompute_feature_cache(
+    df: pd.DataFrame,
+    encodings: list[str],
+    wt_sequences: dict,
+    verbose: int = 0,
+) -> dict[str, tuple[np.ndarray, np.ndarray, int]]:
+    """
+    Pre-compute features for all encodings to avoid redundant extraction.
+    
+    This is a major performance optimization - feature extraction (especially
+    for noah_original and combined) involves loading PDB structures, MSA files,
+    and computing structural features. Caching avoids repeating this for each model.
+    
+    Parameters
+    ----------
+    df : pd.DataFrame
+        Mutation data
+    encodings : list[str]
+        List of encodings to precompute
+    wt_sequences : dict
+        Wildtype sequences for sequence-based encodings
+    verbose : int
+        Verbosity level
+    
+    Returns
+    -------
+    dict
+        Mapping from encoding name to (X, y, n_features) tuple
+    """
+    cache = {}
+    
+    if verbose:
+        print(f"\n📦 Pre-computing features for {len(encodings)} encodings...")
+    
+    for encoding in encodings:
+        if verbose:
+            print(f"  Computing {encoding}...", end=" ", flush=True)
+        
+        try:
+            X, y, n_features = _encode_features(df, encoding, wt_sequences, verbose=0)
+            cache[encoding] = (X, y, n_features)
+            if verbose:
+                print(f"✓ ({n_features} features)")
+        except Exception as e:
+            if verbose:
+                print(f"✗ Error: {e}")
+            # Don't cache failed encodings - will be computed on-demand
+    
+    if verbose:
+        print(f"  ✓ Cached {len(cache)}/{len(encodings)} encodings\n")
+    
+    return cache
+
+
+# =============================================================================
 # EXPERIMENT RUNNER
 # =============================================================================
 
@@ -47,6 +144,7 @@ def run_experiment(
     output_dir: Optional[str | Path] = None,
     n_jobs: int = -1,
     verbose: int = 1,
+    _cached_features: Optional[tuple[np.ndarray, np.ndarray, int]] = None,
 ) -> dict:
     """
     Run a single experiment.
@@ -73,6 +171,8 @@ def run_experiment(
         Parallel jobs
     verbose : int
         Verbosity level
+    _cached_features : tuple, optional
+        Pre-computed (X, y, n_features) to skip feature extraction
     
     Returns
     -------
@@ -93,55 +193,39 @@ def run_experiment(
         print(f"Data source: {data_source}")
         print(f"{'='*60}")
     
-    # Load data
-    if verbose:
-        print(f"\n📂 Loading data...")
-        print(f"  Source: {data_source}")
-    
-    df = load_mutation_data(source=data_source)
-    
-    if verbose:
-        print(f"  ✓ Loaded {len(df)} samples")
-        print(f"  Species: {dict(df['species'].value_counts())}")
-        print(f"  Subunits: {dict(df['protein_subunit'].value_counts())}")
-        print(f"  Effects: {dict(df['effect'].value_counts())}")
-    
-    # Encode features
-    if verbose:
-        print(f"\n🔤 Encoding features...")
-        print(f"  Encoding: {encoding}")
-    
-    wt_sequences = load_wildtype_sequences()
-    if encoding == 'engineered':
-        encoder = EngineeredFeatureEncoder()
-        X = encoder.fit_transform(df)
+    # Use cached features if provided, otherwise compute them
+    if _cached_features is not None:
+        X, y, n_features = _cached_features
         if verbose:
-            print(f"  Engineered features: {encoder.n_features_}")
-            if hasattr(encoder, 'feature_names_'):
-                print(f"  Feature groups: AA props (24) + BLOSUM (2) + Structural (5) + Position (1) + Subunit (3) + Species (2)")
-    elif encoding == 'engineered_original':
-        encoder = NoahOriginalFeatureEncoder()
-        X = encoder.fit_transform(df)
-        if verbose:
-            print(f"  Noah's original features: {encoder.n_features_}")
-            if hasattr(encoder, 'feature_names_'):
-                print(f"  Feature groups: AA props (24) + AA changes (12) + BLOSUM (2) + PDB structural (5+) + Positional (2)")
-    elif encoding == 'combined':
-        encoder = CombinedFeatureEncoder()
-        X = encoder.fit_transform(df)
-        if verbose:
-            print(f"  Combined features: {encoder.n_features_}")
-            print(f"  = Engineered ({encoder._engineered_encoder.n_features_}) + Noah's Original ({encoder._noah_encoder.n_features_})")
+            print(f"\n📦 Using cached features")
+            print(f"  Encoding: {encoding}")
+            print(f"  ✓ Feature matrix: {X.shape}")
+            print(f"  Label distribution: loss={np.sum(y==0)}, no-net={np.sum(y==1)}, gain={np.sum(y==2)}")
     else:
-        # scale=False: scaling is done inside CV folds by RobustScaler to prevent data leakage
-        encoder = get_encoder(encoding, scale=False)
-        X = encoder.fit_transform(df, wildtype_sequences=wt_sequences)
-    
-    y = encoder.get_labels(df)
-    
-    if verbose:
-        print(f"  ✓ Feature matrix: {X.shape}")
-        print(f"  Label distribution: loss={np.sum(y==0)}, no-net={np.sum(y==1)}, gain={np.sum(y==2)}")
+        # Load data
+        if verbose:
+            print(f"\n📂 Loading data...")
+            print(f"  Source: {data_source}")
+        
+        df = load_mutation_data(source=data_source)
+        
+        if verbose:
+            print(f"  ✓ Loaded {len(df)} samples")
+            print(f"  Species: {dict(df['species'].value_counts())}")
+            print(f"  Subunits: {dict(df['protein_subunit'].value_counts())}")
+            print(f"  Effects: {dict(df['effect'].value_counts())}")
+        
+        # Encode features
+        if verbose:
+            print(f"\n🔤 Encoding features...")
+            print(f"  Encoding: {encoding}")
+        
+        wt_sequences = load_wildtype_sequences()
+        X, y, n_features = _encode_features(df, encoding, wt_sequences, verbose=verbose)
+        
+        if verbose:
+            print(f"  ✓ Feature matrix: {X.shape}")
+            print(f"  Label distribution: loss={np.sum(y==0)}, no-net={np.sum(y==1)}, gain={np.sum(y==2)}")
     
     # Check if result already exists
     output_file = output_dir / f'{encoding}_{model_name}_{data_source}.json'
@@ -254,8 +338,13 @@ def run_comparison(
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     
-    # Check which experiments are already done
+    # Pre-compute features for all encodings (major performance optimization)
     import time
+    df = load_mutation_data(source=data_source)
+    wt_sequences = load_wildtype_sequences()
+    feature_cache = precompute_feature_cache(df, encodings, wt_sequences, verbose=verbose)
+    
+    # Check which experiments are already done
     completed = []
     pending = []
     for model in models:
@@ -310,6 +399,8 @@ def run_comparison(
         
         try:
             exp_start = time.time()
+            # Use cached features if available
+            cached_data = feature_cache.get(encoding)
             result = run_experiment(
                 model_name=model,
                 encoding=encoding,
@@ -321,6 +412,7 @@ def run_comparison(
                 output_dir=output_dir,
                 n_jobs=n_jobs,
                 verbose=verbose,
+                _cached_features=cached_data,  # Pass pre-computed features
             )
             exp_time = time.time() - exp_start
             if verbose:

@@ -242,19 +242,12 @@ def get_hyperparameter_space(
 
 def _hp_logistic_regression(trial: 'optuna.Trial', dim: str) -> dict:
     """Hyperparameter space for Logistic Regression."""
-    if dim == 'high':
-        c_range = (1e-4, 5)
-    elif dim == 'medium':
-        c_range = (1e-3, 20)
-    else:
-        c_range = (1e-3, 50)
-    
     # For multiclass, liblinear only supports l2 penalty
     # Use saga for both l1 and l2 (supports multiclass for both)
     penalty = trial.suggest_categorical('penalty', ['l1', 'l2'])
     
     return {
-        'C': trial.suggest_float('C', c_range[0], c_range[1], log=True),
+        'C': trial.suggest_float('C', 1e-4, 1e4, log=True),
         'penalty': penalty,
         'solver': 'saga',  # saga supports multiclass with both l1 and l2
         'max_iter': trial.suggest_int('max_iter', 500, 2000),
@@ -264,21 +257,11 @@ def _hp_logistic_regression(trial: 'optuna.Trial', dim: str) -> dict:
 
 def _hp_svm_rbf(trial: 'optuna.Trial', dim: str) -> dict:
     """Hyperparameter space for SVM with RBF kernel."""
-    if dim == 'high':
-        c_range = (0.01, 100)
-        gamma_range = (1e-5, 0.1)
-    elif dim == 'medium':
-        c_range = (0.1, 200)
-        gamma_range = (1e-4, 1)
-    else:
-        c_range = (0.1, 500)
-        gamma_range = (1e-4, 5)
-    
     # gamma_type is just used to decide whether to use float or string
     gamma_type = trial.suggest_categorical('gamma_type', ['scale', 'auto', 'float'])
     
     params = {
-        'C': trial.suggest_float('C', c_range[0], c_range[1], log=True),
+        'C': trial.suggest_float('C', 1e-4, 1e3, log=True),
         'kernel': 'rbf',
         'class_weight': 'balanced',
         'max_iter': 5000,  # Prevent infinite optimization
@@ -286,7 +269,7 @@ def _hp_svm_rbf(trial: 'optuna.Trial', dim: str) -> dict:
     
     # Set gamma based on gamma_type (don't pass gamma_type itself)
     if gamma_type == 'float':
-        params['gamma'] = trial.suggest_float('gamma', gamma_range[0], gamma_range[1], log=True)
+        params['gamma'] = trial.suggest_float('gamma', 1e-5, 1, log=True)
     else:
         params['gamma'] = gamma_type  # 'scale' or 'auto'
     
@@ -295,15 +278,8 @@ def _hp_svm_rbf(trial: 'optuna.Trial', dim: str) -> dict:
 
 def _hp_svm_linear(trial: 'optuna.Trial', dim: str) -> dict:
     """Hyperparameter space for Linear SVM."""
-    if dim == 'high':
-        c_range = (1e-4, 5)
-    elif dim == 'medium':
-        c_range = (1e-3, 20)
-    else:
-        c_range = (1e-3, 50)
-    
     return {
-        'C': trial.suggest_float('C', c_range[0], c_range[1], log=True),
+        'C': trial.suggest_float('C', 1e-4, 1e3, log=True),
         'kernel': 'linear',
         'class_weight': 'balanced',
         'max_iter': 5000,  # Prevent infinite optimization
@@ -312,45 +288,28 @@ def _hp_svm_linear(trial: 'optuna.Trial', dim: str) -> dict:
 
 def _hp_random_forest(trial: 'optuna.Trial', dim: str) -> dict:
     """Hyperparameter space for Random Forest."""
-    if dim == 'high':
-        max_depth_range = (2, 10)
-    elif dim == 'medium':
-        max_depth_range = (3, 12)
-    else:
-        max_depth_range = (3, 15)
-    
     return {
-        'n_estimators': trial.suggest_int('n_estimators', 50, 300),
-        'max_depth': trial.suggest_int('max_depth', max_depth_range[0], max_depth_range[1]),
-        'min_samples_split': trial.suggest_int('min_samples_split', 2, 20),
-        'min_samples_leaf': trial.suggest_int('min_samples_leaf', 1, 10),
+        'n_estimators': trial.suggest_int('n_estimators', 50, 500),
+        'max_depth': trial.suggest_int('max_depth', 3, 15),
+        'min_samples_split': trial.suggest_float('min_samples_split', 0.05, 0.2),
+        'min_samples_leaf': trial.suggest_float('min_samples_leaf', 0.02, 0.1),
         'max_features': trial.suggest_categorical('max_features', ['sqrt', 'log2', None]),
-        'class_weight': trial.suggest_categorical('class_weight', ['balanced', 'balanced_subsample']),
+        'class_weight': 'balanced',
     }
 
 
 def _hp_lightgbm(trial: 'optuna.Trial', dim: str) -> dict:
     """Hyperparameter space for LightGBM."""
-    if dim == 'high':
-        max_depth_range = (2, 6)
-        num_leaves_range = (5, 30)
-    elif dim == 'medium':
-        max_depth_range = (2, 8)
-        num_leaves_range = (5, 40)
-    else:
-        max_depth_range = (2, 10)
-        num_leaves_range = (5, 50)
-    
     return {
         'n_estimators': trial.suggest_int('n_estimators', 50, 300),
-        'max_depth': trial.suggest_int('max_depth', max_depth_range[0], max_depth_range[1]),
-        'num_leaves': trial.suggest_int('num_leaves', num_leaves_range[0], num_leaves_range[1]),
-        'learning_rate': trial.suggest_float('learning_rate', 0.01, 0.3, log=True),
+        'max_depth': trial.suggest_int('max_depth', 3, 8),
+        'num_leaves': trial.suggest_int('num_leaves', 5, 64),
+        'learning_rate': trial.suggest_float('learning_rate', 0.01, 0.2, log=True),
         'min_child_samples': trial.suggest_int('min_child_samples', 5, 50),
-        'subsample': trial.suggest_float('subsample', 0.6, 1.0),
-        'colsample_bytree': trial.suggest_float('colsample_bytree', 0.6, 1.0),
-        'reg_alpha': trial.suggest_float('reg_alpha', 1e-3, 10, log=True),
-        'reg_lambda': trial.suggest_float('reg_lambda', 1e-3, 10, log=True),
+        'subsample': trial.suggest_float('subsample', 0.5, 0.9),
+        'colsample_bytree': trial.suggest_float('colsample_bytree', 0.5, 0.9),
+        'reg_alpha': trial.suggest_float('reg_alpha', 1e-5, 1, log=True),
+        'reg_lambda': trial.suggest_float('reg_lambda', 1e-5, 1, log=True),
         'class_weight': trial.suggest_categorical('class_weight', ['balanced', None]),
         'verbose': -1,
     }
@@ -358,15 +317,8 @@ def _hp_lightgbm(trial: 'optuna.Trial', dim: str) -> dict:
 
 def _hp_knn(trial: 'optuna.Trial', dim: str) -> dict:
     """Hyperparameter space for KNN."""
-    if dim == 'high':
-        n_neighbors_range = (5, 20)
-    elif dim == 'medium':
-        n_neighbors_range = (5, 25)
-    else:
-        n_neighbors_range = (5, 30)
-    
     return {
-        'n_neighbors': trial.suggest_int('n_neighbors', n_neighbors_range[0], n_neighbors_range[1]),
+        'n_neighbors': trial.suggest_int('n_neighbors', 5, 30),
         'weights': trial.suggest_categorical('weights', ['uniform', 'distance']),
         'metric': trial.suggest_categorical('metric', ['euclidean', 'manhattan', 'minkowski']),
     }

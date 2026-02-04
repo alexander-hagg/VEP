@@ -755,9 +755,9 @@ def create_grouped_bar_comparison(summary_df: pd.DataFrame) -> str:
         cleaned_means.append(cleaned_df['mean_f1'].mean())
         cleaned_stds.append(cleaned_df['mean_f1'].std())
     
-    ax.bar(x - width/2, noah_means, width, label="Noah's Dataset (337)",
+    ax.bar(x - width/2, noah_means, width, label="Noah's Dataset",
            color='#1f77b4', yerr=noah_stds, capsize=5, alpha=0.8)
-    ax.bar(x + width/2, cleaned_means, width, label='Cleaned Dataset (485)',
+    ax.bar(x + width/2, cleaned_means, width, label='Cleaned Dataset',
            color='#ff7f0e', yerr=cleaned_stds, capsize=5, alpha=0.8)
     
     ax.set_xlabel('Feature Encoding')
@@ -1147,7 +1147,6 @@ def create_executive_summary_cards(summary_df: pd.DataFrame, stats_results: dict
             <h3>📈 Dataset Size Effect</h3>
             <div class="metric">+{(best_cleaned['mean_f1'] - best_noah['mean_f1']):.3f}</div>
             <div class="detail">Cleaned vs Noah</div>
-            <div class="detail">(485 vs 337 samples)</div>
         </div>
         """)
     
@@ -1350,14 +1349,14 @@ def create_dataset_comparison_plots() -> tuple:
         dataset_labels = []
         if 'noah' in results.get('class_balance', {}):
             datasets.append('noah')
-            dataset_labels.append("Noah\\n(337)")
+            dataset_labels.append("Noah")
         # Try cleaned_nodup first, then extended as fallback
         if 'cleaned_nodup' in results.get('class_balance', {}):
             datasets.append('cleaned_nodup')
-            dataset_labels.append("Cleaned\\n(485)")
+            dataset_labels.append("Cleaned")
         elif 'extended' in results.get('class_balance', {}):
             datasets.append('extended')
-            dataset_labels.append("Cleaned\\n(485)")
+            dataset_labels.append("Cleaned")
         
         if len(datasets) < 2:
             raise ValueError("Insufficient dataset information in analysis results")
@@ -2267,7 +2266,7 @@ def generate_html_report(
             <h3>Datasets</h3>
             <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 15px;">
                 <div class="dataset-box">
-                    <h4>Noah's Dataset (337)</h4>
+                    <h4>Noah's Dataset</h4>
                     <ul>
                         <li>Noah Plingen's thesis</li>
                         <li>267 mouse + 70 human</li>
@@ -2317,7 +2316,7 @@ def generate_html_report(
             
             <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 15px; margin: 30px 0;">
                 <div class="dataset-box">
-                    <h4>Noah's Dataset (337 samples)</h4>
+                    <h4>Noah's Dataset</h4>
                     <ul>
                         <li><strong>Source:</strong> Noah Plingen's thesis</li>
                         <li><strong>Filtering:</strong> Documented 5-step pipeline</li>
@@ -2355,7 +2354,7 @@ def generate_html_report(
                     <li><strong>Measurement technique filter:</strong> Noah excluded 15 rows from non-electrophysiology methods</li>
                     <li><strong>Position range handling:</strong> Different strategies for expanding/filtering position ranges</li>
                 </ul>
-                <p style="margin-top: 10px;">Both datasets now remove exact duplicates (337 Noah / 362 Extended) while 
+                <p style="margin-top: 10px;">Both datasets now remove exact duplicates while 
                 preserving scientifically important conflicting annotations (21 Noah / 40 Extended) that reflect genuine 
                 experimental variability.</p>
             </div>
@@ -2392,7 +2391,7 @@ def generate_html_report(
                     to learn this rare but clinically critical class</li>
                     <li><strong>Improved generalization:</strong> More diverse mutations across positions and subunits 
                     reduce overfitting to the training set</li>
-                    <li><strong>Statistical power:</strong> Larger sample size (362 vs 337) improves cross-validation 
+                    <li><strong>Statistical power:</strong> Larger sample size improves cross-validation 
                     reliability and reduces performance variance</li>
                     <li><strong>Feature learning:</strong> Data-driven approaches (especially deep learning) benefit 
                     disproportionately from more training examples</li>
@@ -2502,7 +2501,7 @@ def generate_html_report(
                 with <strong>{ENCODING_LABELS[best_overall['encoding']]}</strong> encoding on the 
                 <strong>{best_overall['dataset']}</strong> dataset, achieving an F1 score of 
                 <strong>{best_overall['mean_f1']:.4f}</strong>.</p>
-                <p style="margin-top: 10px;">Larger extended dataset (362 vs 337 samples after deduplication) consistently improves performance 
+                <p style="margin-top: 10px;">Larger extended dataset consistently improves performance 
                 across all model-encoding combinations.</p>
             </div>
         </section>
@@ -2560,11 +2559,11 @@ def generate_html_report(
         <section class="section">
             <h2>📈 Results by Dataset</h2>
             
-            <h3>Noah's Dataset (337 samples)</h3>
+            <h3>Noah's Datase</h3>
             <img src="{heatmap_noah}" alt="Heatmap Noah Dataset">
             <img src="{box_noah}" alt="Box Plots Noah Dataset">
             
-            <h3>Cleaned Dataset (485 samples)</h3>
+            <h3>Cleaned Dataset</h3>
             <img src="{heatmap_cleaned}" alt="Heatmap Extended Dataset">
             <img src="{box_cleaned}" alt="Box Plots Extended Dataset">
         </section>
@@ -2645,8 +2644,8 @@ def generate_html_report(
             </p>
             
             <h3>Dataset Size Effect</h3>
-            <p>Performance improvement when using the larger cleaned dataset (485 samples) compared to 
-            Noah's original dataset (337 samples).</p>
+            <p>Performance improvement when using the larger cleaned dataset compared to 
+            Noah's original dataset.</p>
             <img src="{improvement_chart}" alt="Dataset Improvement">
             
             <div class="key-finding">
@@ -2709,7 +2708,7 @@ def generate_html_report(
             
             <div class="key-finding">
                 <h4>3. Dataset Size Effect Is Minimal</h4>
-                <p>Contrary to expectations, increasing the dataset from 337 to 485 samples (+44% more data) resulted in only 
+                <p>Contrary to expectations, increasing the dataset resulted in only 
                 <strong>marginal performance improvements</strong> (mean improvement: +0.007 F1 points, or ~1.5% relative gain). 
                 This suggests we have reached a <strong>data plateau</strong> where additional samples of similar quality provide 
                 diminishing returns.</p>
@@ -2773,7 +2772,7 @@ def generate_html_report(
                     different effects), representing fundamental uncertainty in the training labels</li>
                     <li><strong>Limited structural coverage:</strong> Only mutations with available PDB structures benefit from 
                     Noah's features — AlphaFold predictions may extend coverage but with reduced accuracy</li>
-                    <li><strong>Small dataset:</strong> Despite 485 samples, ENaC has 3 subunits × 2 species × 600+ residues each 
+                    <li><strong>Small dataset:</strong> ENaC has 3 subunits × 2 species × 600+ residues each 
                     = 3,600+ possible mutation sites, so coverage remains sparse</li>
                 </ul>
             </div>
