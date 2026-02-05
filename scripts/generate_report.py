@@ -299,11 +299,12 @@ def create_species_transfer_comparison_plot(df: pd.DataFrame) -> str:
     if len(df) == 0:
         return ""
     
-    # Dynamic height based on number of experiments (minimum 8 inches)
+    # Dynamic dimensions based on number of experiments
     n_experiments = len(df)
-    bar_plot_height = max(8, n_experiments * 0.35)
+    bar_plot_width = max(16, n_experiments * 0.25)  # Scale width with experiments
+    bar_plot_height = 8
     
-    fig, axes = plt.subplots(1, 2, figsize=(14, max(8, bar_plot_height * 0.5)))
+    fig, axes = plt.subplots(1, 2, figsize=(bar_plot_width + 8, bar_plot_height))
     
     # Prepare data for plotting
     models = df['model'].unique()
@@ -363,18 +364,36 @@ def create_species_transfer_comparison_plot(df: pd.DataFrame) -> str:
     ax.errorbar(x, mouse_means, yerr=df['mouse_only_std'], fmt='none', color='black', capsize=3)
     ax.errorbar(x + width, mixed_means, yerr=df['mixed_std'], fmt='none', color='black', capsize=3)
     
-    labels = [f"{row['model']}\n{row['encoding']}" for _, row in df.iterrows()]
+    # Create abbreviated labels
+    model_abbrev = {
+        'random_forest': 'RF',
+        'lightgbm': 'LGBM',
+        'knn': 'KNN',
+        'logistic_regression': 'LogReg',
+        'svm_linear': 'SVM-L',
+        'svm_rbf': 'SVM-R'
+    }
+    encoding_abbrev = {
+        'engineered': 'Eng',
+        'engineered_original': 'EngOrig',
+        'combined': 'Comb',
+        'onehot': 'OH',
+        'ordinal': 'Ord',
+        'fullseq': 'FullSeq'
+    }
+    
+    labels = [f"{model_abbrev.get(row['model'], row['model'])}\n{encoding_abbrev.get(row['encoding'], row['encoding'])}" 
+              for _, row in df.iterrows()]
     ax.set_xticks(x)
-    ax.set_xticklabels(labels, fontsize=7, rotation=90, ha='center')
+    ax.set_xticklabels(labels, fontsize=6, rotation=90, ha='center')
     ax.set_ylabel('Macro F1 Score', fontsize=11)
     ax.set_title('Species Transfer: Per-Experiment Comparison', fontsize=12)
     ax.legend(loc='upper right', fontsize=9)
     ax.grid(axis='y', alpha=0.3)
     
     # Add more space at bottom for rotated labels
-    plt.subplots_adjust(bottom=0.15)
+    plt.subplots_adjust(bottom=0.12, wspace=0.25)
     
-    plt.tight_layout()
     return fig_to_base64(fig)
 
 
@@ -383,15 +402,18 @@ def create_species_transfer_improvement_plot(df: pd.DataFrame, stats: dict) -> s
     if len(df) == 0:
         return ""
     
+    # Sort by encoding then model for better grouping
+    df_sorted = df.sort_values(['encoding', 'model']).reset_index(drop=True)
+    
     # Dynamic height based on number of experiments
-    n_experiments = len(df)
+    n_experiments = len(df_sorted)
     fig_height = max(8, n_experiments * 0.35)  # At least 8 inches, or 0.35 inch per experiment
     
     fig, ax = plt.subplots(figsize=(12, fig_height))
     
     # Calculate improvement for each experiment
-    improvements = df['mixed_vs_human'].values
-    labels = [f"{row['model']}\n{row['encoding']}" for _, row in df.iterrows()]
+    improvements = df_sorted['mixed_vs_human'].values
+    labels = [f"{row['model']}\n{row['encoding']}" for _, row in df_sorted.iterrows()]
     colors = ['#2ecc71' if imp > 0 else '#e74c3c' for imp in improvements]
     
     bars = ax.barh(range(len(improvements)), improvements, color=colors, alpha=0.8)
