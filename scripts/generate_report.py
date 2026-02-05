@@ -2083,17 +2083,28 @@ def generate_html_report(
 ) -> None:
     """Generate the complete HTML report."""
     
-    print("Generating plots...")
-    heatmap_noah = create_heatmap_model_encoding(summary_df, 'noah')
-    heatmap_cleaned = create_heatmap_model_encoding(summary_df, 'cleaned_nodup')
-    bar_comparison = create_grouped_bar_comparison(summary_df)
-    box_noah = create_box_plots(seed_df, 'noah')
-    box_cleaned = create_box_plots(seed_df, 'cleaned_nodup')
-    model_ranking = create_model_ranking_chart(summary_df)
-    domain_vs_data = create_domain_vs_data_chart(summary_df)
-    original_vs_data = create_original_vs_data_chart(summary_df)
-    three_way_comparison = create_three_way_comparison_chart(summary_df)
-    improvement_chart = create_dataset_improvement_chart(stats_results)
+    # Check if we have standard comparison data
+    has_standard_data = len(summary_df) > 0 and len(seed_df) > 0
+    
+    # Generate standard comparison plots only if data exists
+    if has_standard_data:
+        print("Generating plots...")
+        heatmap_noah = create_heatmap_model_encoding(summary_df, 'noah')
+        heatmap_cleaned = create_heatmap_model_encoding(summary_df, 'cleaned_nodup')
+        bar_comparison = create_grouped_bar_comparison(summary_df)
+        box_noah = create_box_plots(seed_df, 'noah')
+        box_cleaned = create_box_plots(seed_df, 'cleaned_nodup')
+        model_ranking = create_model_ranking_chart(summary_df)
+        domain_vs_data = create_domain_vs_data_chart(summary_df)
+        original_vs_data = create_original_vs_data_chart(summary_df)
+        three_way_comparison = create_three_way_comparison_chart(summary_df)
+        improvement_chart = create_dataset_improvement_chart(stats_results)
+    else:
+        print("Skipping standard comparison plots (no data)...")
+        heatmap_noah = heatmap_cleaned = bar_comparison = ""
+        box_noah = box_cleaned = model_ranking = ""
+        domain_vs_data = original_vs_data = three_way_comparison = ""
+        improvement_chart = ""
     
     # Generate species transfer plots if data available
     species_transfer_comparison_plot = ""
@@ -2841,6 +2852,7 @@ def generate_html_report(
         </section>
         
         <!-- Results by Dataset -->
+        {f'''
         <section class="section">
             <h2>📈 Results by Dataset</h2>
             
@@ -2852,8 +2864,10 @@ def generate_html_report(
             <img src="{heatmap_cleaned}" alt="Heatmap Extended Dataset">
             <img src="{box_cleaned}" alt="Box Plots Extended Dataset">
         </section>
+        ''' if has_standard_data else ''}
         
         <!-- Model Comparison -->
+        {f'''
         <section class="section">
             <h2>🤖 Model Comparison</h2>
             
@@ -2867,8 +2881,10 @@ def generate_html_report(
                 capture complex genotype-phenotype relationships.</p>
             </div>
         </section>
+        ''' if has_standard_data else ''}
         
         <!-- Encoding Comparison -->
+        {f'''
         <section class="section">
             <h2>🔤 Encoding Comparison</h2>
             
@@ -2907,8 +2923,10 @@ def generate_html_report(
                 models and may offer better interpretability.</p>
             </div>
         </section>
+        ''' if has_standard_data else ''}
         
         <!-- Statistical Analysis -->
+        {f'''
         <section class="section">
             <h2>📊 Statistical Analysis</h2>
             
