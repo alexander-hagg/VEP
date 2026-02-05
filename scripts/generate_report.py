@@ -2279,7 +2279,19 @@ def generate_html_report(
             </div>
             """
     
-    best_overall = summary_df.sort_values('mean_f1', ascending=False).iloc[0]
+    # Get best overall model if standard data exists
+    if has_standard_data and len(summary_df) > 0:
+        best_overall = summary_df.sort_values('mean_f1', ascending=False).iloc[0]
+        best_model_text = f"{MODEL_LABELS[best_overall['model']]}"
+        best_encoding_text = f"{ENCODING_LABELS[best_overall['encoding']]}"
+        best_dataset_text = f"{best_overall['dataset']}"
+        best_f1_text = f"{best_overall['mean_f1']:.4f}"
+    else:
+        best_overall = None
+        best_model_text = "N/A"
+        best_encoding_text = "N/A"
+        best_dataset_text = "N/A"
+        best_f1_text = "N/A"
     
     # HTML template
     html_content = f"""
@@ -2908,10 +2920,10 @@ def generate_html_report(
             
             <div class="key-finding">
                 <h4>🔬 Key Finding</h4>
-                <p>The best overall performance was achieved by <strong>{MODEL_LABELS[best_overall['model']]}</strong> 
-                with <strong>{ENCODING_LABELS[best_overall['encoding']]}</strong> encoding on the 
-                <strong>{best_overall['dataset']}</strong> dataset, achieving an F1 score of 
-                <strong>{best_overall['mean_f1']:.4f}</strong>.</p>
+                <p>The best overall performance was achieved by <strong>{best_model_text}</strong> 
+                with <strong>{best_encoding_text}</strong> encoding on the 
+                <strong>{best_dataset_text}</strong> dataset, achieving an F1 score of 
+                <strong>{best_f1_text}</strong>.</p>
                 <p style="margin-top: 10px;">Larger extended dataset consistently improves performance 
                 across all model-encoding combinations.</p>
             </div>
@@ -3064,8 +3076,8 @@ def generate_html_report(
             
             <div class="key-finding">
                 <h4>1. Noah's PDB-Enhanced Features Outperform Other Approaches</h4>
-                <p><strong>{MODEL_LABELS[best_overall['model']]}</strong> with <strong>{ENCODING_LABELS[best_overall['encoding']]}</strong> 
-                achieved the highest F1 score of <strong>{best_overall['mean_f1']:.4f}</strong>, significantly outperforming both 
+                <p><strong>{best_model_text}</strong> with <strong>{best_encoding_text}</strong> 
+                achieved the highest F1 score of <strong>{best_f1_text}</strong>, significantly outperforming both 
                 simpler engineered features and pure data-driven encodings. The three-way ANOVA shows statistically significant 
                 differences between approaches on both datasets (p < 0.05), with Noah's original features consistently ranking highest.</p>
                 
