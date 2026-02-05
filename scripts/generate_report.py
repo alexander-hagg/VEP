@@ -71,6 +71,10 @@ MODEL_LABELS = {
     'random_forest': 'Random Forest',
     'lightgbm': 'LightGBM',
     'knn': 'K-Nearest Neighbors',
+    'xgboost': 'XGBoost',
+    'catboost': 'CatBoost',
+    'mlp': 'MLP Neural Network',
+    'gaussian_nb': 'Gaussian Naive Bayes',
 }
 
 DATASET_LABELS = {
@@ -95,6 +99,10 @@ MODEL_COLORS = {
     'random_forest': '#d62728',
     'lightgbm': '#9467bd',
     'knn': '#8c564b',
+    'xgboost': '#e377c2',
+    'catboost': '#7f7f7f',
+    'mlp': '#bcbd22',
+    'gaussian_nb': '#17becf',
 }
 
 

@@ -58,9 +58,12 @@ echo ""
 # - Engineered feature encodings (most interpretable)
 # - 10 seeds for robust statistics with small human sample size
 # - Full HP optimization (50 trials)
+
+# --models logistic_regression svm_rbf svm_linear random_forest lightgbm knn \
+    
 python scripts/run_comparison.py \
     --species-transfer \
-    --models logistic_regression svm_rbf svm_linear random_forest lightgbm knn \
+    --models mlp gaussian_nb xgboost catboost \
     --encodings ordinal onehot fullseq engineered engineered_original combined \
     --data-sources noah cleaned_nodup \
     --outer-folds 5 \

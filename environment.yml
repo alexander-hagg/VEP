@@ -21,6 +21,8 @@ dependencies:
   - cpuonly
   - optuna
   - lightgbm
+  - xgboost
+  - catboost
   - shap
   - pip
   - pip:

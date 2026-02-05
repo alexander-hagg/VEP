@@ -14,7 +14,22 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.svm import SVC
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.neighbors import KNeighborsClassifier
+from sklearn.neural_network import MLPClassifier
+from sklearn.naive_bayes import GaussianNB
 import lightgbm as lgb
+
+# Optional imports for XGBoost and CatBoost
+try:
+    import xgboost as xgb
+    XGBOOST_AVAILABLE = True
+except ImportError:
+    XGBOOST_AVAILABLE = False
+
+try:
+    from catboost import CatBoostClassifier
+    CATBOOST_AVAILABLE = True
+except ImportError:
+    CATBOOST_AVAILABLE = False
 
 try:
     import optuna
@@ -131,7 +146,70 @@ AVAILABLE_MODELS = {
         requires_scaling=True,  # KNN is distance-based
         supports_class_weight=False,
     ),
+    
+    'mlp': ModelConfig(
+        name='mlp',
+        display_name='MLP Neural Network',
+        model_class=MLPClassifier,
+        default_params={
+            'hidden_layer_sizes': (100, 50),
+            'activation': 'relu',
+            'solver': 'adam',
+            'max_iter': 500,
+            'early_stopping': True,
+            'validation_fraction': 0.1,
+            'random_state': 42,
+        },
+        requires_scaling=True,  # Neural networks need scaling
+        supports_class_weight=False,
+        n_jobs_param=None,  # MLPClassifier doesn't have n_jobs
+    ),
+    
+    'gaussian_nb': ModelConfig(
+        name='gaussian_nb',
+        display_name='Gaussian Naive Bayes',
+        model_class=GaussianNB,
+        default_params={},
+        requires_scaling=False,  # NB doesn't require scaling
+        supports_class_weight=False,
+        n_jobs_param=None,
+    ),
 }
+
+# Conditionally add XGBoost if available
+if XGBOOST_AVAILABLE:
+    AVAILABLE_MODELS['xgboost'] = ModelConfig(
+        name='xgboost',
+        display_name='XGBoost',
+        model_class=xgb.XGBClassifier,
+        default_params={
+            'n_estimators': 100,
+            'use_label_encoder': False,
+            'eval_metric': 'mlogloss',
+            'random_state': 42,
+            'n_jobs': -1,
+        },
+        requires_scaling=False,  # Tree-based
+        supports_class_weight=True,
+    )
+
+# Conditionally add CatBoost if available
+if CATBOOST_AVAILABLE:
+    AVAILABLE_MODELS['catboost'] = ModelConfig(
+        name='catboost',
+        display_name='CatBoost',
+        model_class=CatBoostClassifier,
+        default_params={
+            'iterations': 100,
+            'auto_class_weights': 'Balanced',
+            'random_state': 42,
+            'verbose': False,
+            'thread_count': -1,
+        },
+        requires_scaling=False,  # Tree-based
+        supports_class_weight=True,
+        n_jobs_param='thread_count',
+    )
 
 
 def get_model(
@@ -236,6 +314,14 @@ def get_hyperparameter_space(
         return _hp_lightgbm(trial, dim)
     elif name == 'knn':
         return _hp_knn(trial, dim)
+    elif name == 'xgboost':
+        return _hp_xgboost(trial, dim)
+    elif name == 'catboost':
+        return _hp_catboost(trial, dim)
+    elif name == 'mlp':
+        return _hp_mlp(trial, dim)
+    elif name == 'gaussian_nb':
+        return _hp_gaussian_nb(trial, dim)
     else:
         raise ValueError(f"No hyperparameter space defined for: {name}")
 
@@ -321,4 +407,67 @@ def _hp_knn(trial: 'optuna.Trial', dim: str) -> dict:
         'n_neighbors': trial.suggest_int('n_neighbors', 5, 30),
         'weights': trial.suggest_categorical('weights', ['uniform', 'distance']),
         'metric': trial.suggest_categorical('metric', ['euclidean', 'manhattan', 'minkowski']),
+    }
+
+
+def _hp_xgboost(trial: 'optuna.Trial', dim: str) -> dict:
+    """Hyperparameter space for XGBoost."""
+    return {
+        'n_estimators': trial.suggest_int('n_estimators', 50, 300),
+        'max_depth': trial.suggest_int('max_depth', 3, 10),
+        'learning_rate': trial.suggest_float('learning_rate', 0.01, 0.3, log=True),
+        'subsample': trial.suggest_float('subsample', 0.5, 1.0),
+        'colsample_bytree': trial.suggest_float('colsample_bytree', 0.5, 1.0),
+        'reg_alpha': trial.suggest_float('reg_alpha', 1e-5, 1, log=True),
+        'reg_lambda': trial.suggest_float('reg_lambda', 1e-5, 1, log=True),
+        'min_child_weight': trial.suggest_int('min_child_weight', 1, 10),
+        'gamma': trial.suggest_float('gamma', 1e-5, 1, log=True),
+        'use_label_encoder': False,
+        'eval_metric': 'mlogloss',
+    }
+
+
+def _hp_catboost(trial: 'optuna.Trial', dim: str) -> dict:
+    """Hyperparameter space for CatBoost."""
+    return {
+        'iterations': trial.suggest_int('iterations', 50, 300),
+        'depth': trial.suggest_int('depth', 3, 10),
+        'learning_rate': trial.suggest_float('learning_rate', 0.01, 0.3, log=True),
+        'l2_leaf_reg': trial.suggest_float('l2_leaf_reg', 1e-5, 10, log=True),
+        'bagging_temperature': trial.suggest_float('bagging_temperature', 0, 1),
+        'random_strength': trial.suggest_float('random_strength', 1e-5, 10, log=True),
+        'border_count': trial.suggest_int('border_count', 32, 255),
+        'auto_class_weights': trial.suggest_categorical('auto_class_weights', ['Balanced', 'SqrtBalanced', None]),
+        'verbose': False,
+    }
+
+
+def _hp_mlp(trial: 'optuna.Trial', dim: str) -> dict:
+    """Hyperparameter space for MLP Neural Network."""
+    # Number of hidden layers
+    n_layers = trial.suggest_int('n_layers', 1, 3)
+    
+    # Build hidden layer sizes tuple
+    hidden_layers = []
+    for i in range(n_layers):
+        n_units = trial.suggest_int(f'n_units_l{i}', 32, 256)
+        hidden_layers.append(n_units)
+    
+    return {
+        'hidden_layer_sizes': tuple(hidden_layers),
+        'activation': trial.suggest_categorical('activation', ['relu', 'tanh']),
+        'solver': 'adam',
+        'alpha': trial.suggest_float('alpha', 1e-5, 1e-1, log=True),  # L2 regularization
+        'learning_rate_init': trial.suggest_float('learning_rate_init', 1e-4, 1e-2, log=True),
+        'batch_size': trial.suggest_categorical('batch_size', [16, 32, 64]),
+        'max_iter': trial.suggest_int('max_iter', 200, 500),
+        'early_stopping': True,
+        'validation_fraction': 0.1,
+    }
+
+
+def _hp_gaussian_nb(trial: 'optuna.Trial', dim: str) -> dict:
+    """Hyperparameter space for Gaussian Naive Bayes."""
+    return {
+        'var_smoothing': trial.suggest_float('var_smoothing', 1e-12, 1e-6, log=True),
     }
