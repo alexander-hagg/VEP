@@ -294,59 +294,20 @@ def run_species_transfer_statistical_tests(df: pd.DataFrame) -> dict:
 # SPECIES TRANSFER PLOTS
 # =============================================================================
 
-def create_species_transfer_comparison_plot(df: pd.DataFrame) -> str:
-    """Create box plot comparing three training conditions."""
-    if len(df) == 0:
-        return ""
+def create_species_transfer_comparison_plot(df: pd.DataFrame) -> tuple[str, str]:
+    """
+    Create two separate plots:
+    1. Overall comparison boxplots split by dataset
+    2. Per-experiment bar charts split by dataset
     
-    # Get unique datasets
+    Returns tuple of (overall_plot, per_experiment_plot)
+    """
+    if len(df) == 0:
+        return "", ""
+    
+    # Get unique datasets (sorted to ensure consistent order)
     datasets = sorted(df['dataset'].unique())
     n_datasets = len(datasets)
-    
-    # Create figure with 1 + n_datasets subplots (overall + one per dataset)
-    fig, axes = plt.subplots(1, n_datasets + 1, figsize=(8 + n_datasets * 10, 8))
-    if n_datasets == 1:
-        axes = [axes[0], axes[1]]
-    
-    # Prepare data for plotting
-    models = df['model'].unique()
-    encodings = df['encoding'].unique()
-    
-    # Plot 1: Overall comparison (all experiments combined)
-    all_human = []
-    all_mouse = []
-    all_mixed = []
-    
-    for _, row in df.iterrows():
-        all_human.extend(row['human_only_scores'])
-        all_mouse.extend(row['mouse_only_scores'])
-        all_mixed.extend(row['mixed_scores'])
-    
-    ax = axes[0]
-    data = [all_human, all_mouse, all_mixed]
-    labels = ['Human-only\n(baseline)', 'Mouse-only\n(transfer)', 'Mixed\n(augmented)']
-    colors = ['#2ecc71', '#e74c3c', '#3498db']
-    
-    bp = ax.boxplot(data, labels=labels, patch_artist=True)
-    for patch, color in zip(bp['boxes'], colors):
-        patch.set_facecolor(color)
-        patch.set_alpha(0.7)
-    
-    # Add individual points
-    for i, (scores, color) in enumerate(zip(data, colors)):
-        x = np.random.normal(i + 1, 0.04, size=len(scores))
-        ax.scatter(x, scores, alpha=0.4, color=color, edgecolors='black', s=20)
-    
-    # Add mean annotations
-    for i, scores in enumerate(data):
-        mean_val = np.mean(scores)
-        ax.annotate(f'{mean_val:.3f}', xy=(i + 1, mean_val), 
-                   xytext=(i + 1.25, mean_val),
-                   fontsize=10, ha='left', va='center', fontweight='bold')
-    
-    ax.set_ylabel('Macro F1 Score', fontsize=11)
-    ax.set_title('Species Transfer: Overall Comparison\n(All Models & Encodings)', fontsize=12)
-    ax.grid(axis='y', alpha=0.3)
     
     # Create abbreviated labels mapping
     model_abbrev = {
@@ -366,9 +327,65 @@ def create_species_transfer_comparison_plot(df: pd.DataFrame) -> str:
         'fullseq': 'FullSeq'
     }
     
-    # Plots 2+: Per-dataset comparison (sorted by encoding)
+    # ========== PLOT 1: Overall comparison by dataset ==========
+    fig1, axes1 = plt.subplots(1, n_datasets, figsize=(8 * n_datasets, 8))
+    if n_datasets == 1:
+        axes1 = [axes1]
+    
     for idx, dataset in enumerate(datasets):
-        ax = axes[idx + 1]
+        ax = axes1[idx]
+        
+        # Get data for this dataset
+        df_dataset = df[df['dataset'] == dataset]
+        dataset_human = []
+        dataset_mouse = []
+        dataset_mixed = []
+        
+        for _, row in df_dataset.iterrows():
+            dataset_human.extend(row['human_only_scores'])
+            dataset_mouse.extend(row['mouse_only_scores'])
+            dataset_mixed.extend(row['mixed_scores'])
+        
+        data = [dataset_human, dataset_mouse, dataset_mixed]
+        labels = ['Human-only\n(baseline)', 'Mouse-only\n(transfer)', 'Mixed\n(augmented)']
+        colors = ['#2ecc71', '#e74c3c', '#3498db']
+        
+        bp = ax.boxplot(data, labels=labels, patch_artist=True)
+        for patch, color in zip(bp['boxes'], colors):
+            patch.set_facecolor(color)
+            patch.set_alpha(0.7)
+        
+        # Add individual points
+        for i, (scores, color) in enumerate(zip(data, colors)):
+            x = np.random.normal(i + 1, 0.04, size=len(scores))
+            ax.scatter(x, scores, alpha=0.4, color=color, edgecolors='black', s=20)
+        
+        # Add mean annotations
+        for i, scores in enumerate(data):
+            mean_val = np.mean(scores)
+            ax.annotate(f'{mean_val:.3f}', xy=(i + 1, mean_val), 
+                       xytext=(i + 1.25, mean_val),
+                       fontsize=10, ha='left', va='center', fontweight='bold')
+        
+        ax.set_ylabel('Macro F1 Score', fontsize=11)
+        ax.set_title(f'Species Transfer: {dataset}\n(All Models & Encodings)', fontsize=12)
+        ax.grid(axis='y', alpha=0.3)
+    
+    plt.tight_layout()
+    overall_plot = fig_to_base64(fig1)
+    
+    # ========== PLOT 2: Per-experiment comparison by dataset ==========
+    # Calculate dimensions - each dataset gets sufficient width
+    experiments_per_dataset = [len(df[df['dataset'] == ds]) for ds in datasets]
+    max_experiments = max(experiments_per_dataset)
+    subplot_width = max(10, max_experiments * 0.3)  # At least 10 inches, or 0.3 inch per experiment
+    
+    fig2, axes2 = plt.subplots(1, n_datasets, figsize=(subplot_width * n_datasets, 8))
+    if n_datasets == 1:
+        axes2 = [axes2]
+    
+    for idx, dataset in enumerate(datasets):
+        ax = axes2[idx]
         df_dataset = df[df['dataset'] == dataset].sort_values(['encoding', 'model']).reset_index(drop=True)
         
         x = np.arange(len(df_dataset))
@@ -390,26 +407,27 @@ def create_species_transfer_comparison_plot(df: pd.DataFrame) -> str:
         plot_labels = [f"{model_abbrev.get(row['model'], row['model'])}\n{encoding_abbrev.get(row['encoding'], row['encoding'])}" 
                   for _, row in df_dataset.iterrows()]
         ax.set_xticks(x)
-        ax.set_xticklabels(plot_labels, fontsize=6, rotation=90, ha='center')
+        ax.set_xticklabels(plot_labels, fontsize=7, rotation=90, ha='center')
         ax.set_ylabel('Macro F1 Score', fontsize=11)
         ax.set_title(f'Dataset: {dataset}', fontsize=12)
         if idx == 0:
             ax.legend(loc='upper right', fontsize=9)
         ax.grid(axis='y', alpha=0.3)
     
-    # Add more space at bottom for rotated labels
-    plt.subplots_adjust(bottom=0.12, wspace=0.3)
+    plt.subplots_adjust(bottom=0.15, wspace=0.25)
+    plt.tight_layout()
+    per_experiment_plot = fig_to_base64(fig2)
     
-    return fig_to_base64(fig)
+    return overall_plot, per_experiment_plot
 
 
 def create_species_transfer_improvement_plot(df: pd.DataFrame, stats: dict) -> str:
-    """Create plot showing improvement from adding mouse data, split by dataset."""
+    """Create plot showing improvement from adding mouse data, split by dataset with encoding delimiters."""
     if len(df) == 0:
         return ""
     
-    # Get unique datasets
-    datasets = sorted(df['dataset'].unique())
+    # Get unique datasets (sorted, reversed so cleaned_nodup on left, noah on right)
+    datasets = sorted(df['dataset'].unique(), reverse=True)
     n_datasets = len(datasets)
     
     # Calculate figure dimensions
@@ -440,6 +458,14 @@ def create_species_transfer_improvement_plot(df: pd.DataFrame, stats: dict) -> s
             x_pos = imp + 0.002 if imp > 0 else imp - 0.002
             ha = 'left' if imp > 0 else 'right'
             ax.annotate(label, (x_pos, i), va='center', ha=ha, fontsize=7)
+        
+        # Add horizontal delimiter lines between encodings
+        prev_encoding = None
+        for i, row in df_dataset.iterrows():
+            if prev_encoding is not None and row['encoding'] != prev_encoding:
+                # Draw horizontal line between encoding groups
+                ax.axhline(y=i - 0.5, color='gray', linestyle='--', linewidth=1.5, alpha=0.5)
+            prev_encoding = row['encoding']
         
         ax.set_yticks(range(len(improvements)))
         ax.set_yticklabels(labels, fontsize=7)
@@ -2156,13 +2182,14 @@ def generate_html_report(
         improvement_chart = ""
     
     # Generate species transfer plots if data available
-    species_transfer_comparison_plot = ""
+    species_transfer_comparison_overall = ""
+    species_transfer_comparison_per_exp = ""
     species_transfer_improvement_plot = ""
     has_species_transfer = species_transfer_df is not None and len(species_transfer_df) > 0
     
     if has_species_transfer:
         print("Generating species transfer plots...")
-        species_transfer_comparison_plot = create_species_transfer_comparison_plot(species_transfer_df)
+        species_transfer_comparison_overall, species_transfer_comparison_per_exp = create_species_transfer_comparison_plot(species_transfer_df)
         species_transfer_improvement_plot = create_species_transfer_improvement_plot(
             species_transfer_df, species_transfer_stats or {}
         )
@@ -3075,8 +3102,11 @@ def generate_html_report(
                 <li><span style="color: #3498db; font-weight: bold;">● Mixed:</span> Augmentation - train on human + all mouse data</li>
             </ul>
             
-            <h3>Overall Comparison</h3>
-            <img src="{species_transfer_comparison_plot}" alt="Species Transfer Comparison">
+            <h3>Overall Comparison by Dataset</h3>
+            <img src="{species_transfer_comparison_overall}" alt="Species Transfer Overall Comparison">
+            
+            <h3>Per-Experiment Comparison by Dataset</h3>
+            <img src="{species_transfer_comparison_per_exp}" alt="Species Transfer Per-Experiment Comparison">
             
             <h3>Impact of Adding Mouse Data</h3>
             <img src="{species_transfer_improvement_plot}" alt="Species Transfer Improvement">
