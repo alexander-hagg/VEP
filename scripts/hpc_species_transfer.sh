@@ -5,7 +5,7 @@
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=64
 #SBATCH --time=72:00:00
-#SBATCH --mem=350G
+#SBATCH --mem=128G
 #SBATCH --partition=hpc
 
 # =============================================================================
