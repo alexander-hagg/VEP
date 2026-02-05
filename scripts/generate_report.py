@@ -266,6 +266,7 @@ def run_species_transfer_statistical_tests(df: pd.DataFrame) -> dict:
         results['tests'].append({
             'model': model,
             'encoding': encoding,
+            'dataset': row['dataset'],
             'human_only_mean': np.mean(human_scores),
             'mouse_only_mean': np.mean(mouse_scores),
             'mixed_mean': np.mean(mixed_scores),
@@ -3133,11 +3134,12 @@ def generate_html_report(
                     <tr>
                         <th onclick="sortTable('speciesTransferTable', 0)">Model ↕</th>
                         <th onclick="sortTable('speciesTransferTable', 1)">Encoding ↕</th>
-                        <th onclick="sortTable('speciesTransferTable', 2)">Human-only F1 ↕</th>
-                        <th onclick="sortTable('speciesTransferTable', 3)">Mouse-only F1 ↕</th>
-                        <th onclick="sortTable('speciesTransferTable', 4)">Mixed F1 ↕</th>
-                        <th onclick="sortTable('speciesTransferTable', 5)">Δ (Mixed - Human) ↕</th>
-                        <th onclick="sortTable('speciesTransferTable', 6)">p-value ↕</th>
+                        <th onclick="sortTable('speciesTransferTable', 2)">Dataset ↕</th>
+                        <th onclick="sortTable('speciesTransferTable', 3)">Human-only F1 ↕</th>
+                        <th onclick="sortTable('speciesTransferTable', 4)">Mouse-only F1 ↕</th>
+                        <th onclick="sortTable('speciesTransferTable', 5)">Mixed F1 ↕</th>
+                        <th onclick="sortTable('speciesTransferTable', 6)">Δ (Mixed - Human) ↕</th>
+                        <th onclick="sortTable('speciesTransferTable', 7)">p-value ↕</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -3145,6 +3147,7 @@ def generate_html_report(
                     <tr>
                         <td>{t["model"]}</td>
                         <td>{t["encoding"]}</td>
+                        <td>{t["dataset"]}</td>
                         <td>{t["human_only_mean"]:.4f}</td>
                         <td>{t["mouse_only_mean"]:.4f}</td>
                         <td>{t["mixed_mean"]:.4f}</td>
