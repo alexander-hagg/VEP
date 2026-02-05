@@ -2134,6 +2134,121 @@ def generate_html_report(
     stats_table = create_statistical_table(stats_results)
     results_table = create_full_results_table(summary_df)
     
+    # Build conditional sections as strings
+    standard_results_section = ""
+    standard_model_section = ""
+    standard_encoding_section = ""
+    standard_stats_section = ""
+    
+    if has_standard_data:
+        standard_results_section = f'''
+        <section class="section">
+            <h2>📈 Results by Dataset</h2>
+            
+            <h3>Noah's Datase</h3>
+            <img src="{heatmap_noah}" alt="Heatmap Noah Dataset">
+            <img src="{box_noah}" alt="Box Plots Noah Dataset">
+            
+            <h3>Cleaned Dataset</h3>
+            <img src="{heatmap_cleaned}" alt="Heatmap Extended Dataset">
+            <img src="{box_cleaned}" alt="Box Plots Extended Dataset">
+        </section>
+        '''
+        
+        standard_model_section = f'''
+        <section class="section">
+            <h2>🤖 Model Comparison</h2>
+            
+            <img src="{model_ranking}" alt="Model Ranking">
+            
+            <div class="key-finding">
+                <h4>📌 Model Insights</h4>
+                <p>Tree-based ensemble methods (LightGBM, Random Forest) and KNN consistently outperform 
+                linear models (Logistic Regression, SVM) across both datasets and encoding strategies. This suggests 
+                the decision boundary for variant effect prediction is non-linear and requires flexible models to 
+                capture complex genotype-phenotype relationships.</p>
+            </div>
+        </section>
+        '''
+        
+        standard_encoding_section = f'''
+        <section class="section">
+            <h2>🔤 Encoding Comparison</h2>
+            
+            <h3>Dataset Comparison by Encoding</h3>
+            <img src="{bar_comparison}" alt="Encoding Comparison">
+            
+            <h3>Three-Way Comparison: All Feature Engineering Approaches</h3>
+            <img src="{three_way_comparison}" alt="Three-Way Comparison">
+            <p style="font-size: 0.9rem; color: #666; margin-top: 10px;">
+            <strong>Complete Comparison:</strong> This visualization compares all three feature engineering strategies:
+            <ul style="margin-left: 20px; font-size: 0.9rem; color: #666;">
+                <li><strong style="color: #d62728;">Engineered (37 features):</strong> Simpler expert-designed features without PDB data</li>
+                <li><strong style="color: #9467bd;">Noah's Original (31 features):</strong> PDB-enhanced features from thesis (includes RSA, C-beta density, B-factor)</li>
+                <li><strong style="color: #1f77b4;">Data-Driven (Best):</strong> Pure sequence-based approaches (ordinal/onehot/fullseq)</li>
+            </ul>
+            This directly answers: <em>Which feature engineering approach performs best overall?</em>
+            </p>
+            
+            <h3>Domain-Driven vs Data-Driven</h3>
+            <img src="{domain_vs_data}" alt="Domain vs Data Driven">
+            
+            <h3>Noah's Original Features vs Data-Driven</h3>
+            <img src="{original_vs_data}" alt="Original Features vs Data Driven">
+            <p style="font-size: 0.9rem; color: #666; margin-top: 10px;">
+            <strong>Note:</strong> Noah's original features (31) include PDB-derived structural features 
+            (RSA, C-beta density, B-factor) that were the top-3 most important features in his thesis. 
+            These are compared against pure sequence-based data-driven approaches to assess whether 
+            3D structural information justifies the additional complexity.
+            </p>
+            
+            <div class="key-finding">
+                <h4>📊 Encoding Insights</h4>
+                <p>Data-driven encodings (particularly one-hot and ordinal) achieve competitive or slightly better 
+                performance compared to domain-driven engineered features when paired with flexible models like 
+                ensemble methods. However, engineered features show more consistent performance across different 
+                models and may offer better interpretability.</p>
+            </div>
+        </section>
+        '''
+        
+        avg_improvement = stats_results['dataset_effects']['improvement'].mean()
+        standard_stats_section = f'''
+        <section class="section">
+            <h2>📊 Statistical Analysis</h2>
+            
+            <h3>Comprehensive Feature Engineering Comparison</h3>
+            <p>Complete statistical analysis comparing all three feature engineering approaches:</p>
+            <ul style="margin-left: 20px; font-size: 0.95rem;">
+                <li><strong>Pairwise Comparisons:</strong> Paired t-tests for each pair of approaches</li>
+                <li><strong>Three-Way ANOVA:</strong> Overall test to determine if there are significant differences among all three approaches</li>
+            </ul>
+            {stats_table}
+            <p style="font-size: 0.9rem; color: #666; margin-top: 10px;">
+            <strong>Interpretation:</strong> 
+            <ul style="margin-left: 20px; font-size: 0.9rem; color: #666;">
+                <li>Pairwise comparisons show Cohen's d effect sizes: small (0.2), medium (0.5), large (0.8+)</li>
+                <li>Three-way ANOVA F-statistic tests if any approach is significantly different from others</li>
+                <li>"Best Approach" shows which has highest mean F1 score across all models</li>
+            </ul>
+            </p>
+            
+            <h3>Dataset Size Effect</h3>
+            <p>Performance improvement when using the larger cleaned dataset compared to 
+            Noah's original dataset.</p>
+            <img src="{improvement_chart}" alt="Dataset Improvement">
+            
+            <div class="key-finding">
+                <h4>📈 Statistical Insights</h4>
+                <p>The larger dataset consistently improves performance with an average improvement of 
+                <strong>+{avg_improvement:.3f}</strong> F1 points 
+                across all model-encoding combinations. This demonstrates that <strong>data quantity matters</strong> 
+                for variant effect prediction, and collecting more validated mutation data can significantly improve 
+                model accuracy.</p>
+            </div>
+        </section>
+        '''
+    
     # Format mutation tables
     only_cleaned_table = create_mutations_table_html(dataset_comp_data['only_cleaned_df'])
     only_noah_table = create_mutations_table_html(dataset_comp_data['only_noah_df'])
@@ -2852,114 +2967,16 @@ def generate_html_report(
         </section>
         
         <!-- Results by Dataset -->
-        {f'''
-        <section class="section">
-            <h2>📈 Results by Dataset</h2>
-            
-            <h3>Noah's Datase</h3>
-            <img src="{heatmap_noah}" alt="Heatmap Noah Dataset">
-            <img src="{box_noah}" alt="Box Plots Noah Dataset">
-            
-            <h3>Cleaned Dataset</h3>
-            <img src="{heatmap_cleaned}" alt="Heatmap Extended Dataset">
-            <img src="{box_cleaned}" alt="Box Plots Extended Dataset">
-        </section>
-        ''' if has_standard_data else ''}
+        {standard_results_section}
         
         <!-- Model Comparison -->
-        {f'''
-        <section class="section">
-            <h2>🤖 Model Comparison</h2>
-            
-            <img src="{model_ranking}" alt="Model Ranking">
-            
-            <div class="key-finding">
-                <h4>📌 Model Insights</h4>
-                <p>Tree-based ensemble methods (LightGBM, Random Forest) and KNN consistently outperform 
-                linear models (Logistic Regression, SVM) across both datasets and encoding strategies. This suggests 
-                the decision boundary for variant effect prediction is non-linear and requires flexible models to 
-                capture complex genotype-phenotype relationships.</p>
-            </div>
-        </section>
-        ''' if has_standard_data else ''}
+        {standard_model_section}
         
         <!-- Encoding Comparison -->
-        {f'''
-        <section class="section">
-            <h2>🔤 Encoding Comparison</h2>
-            
-            <h3>Dataset Comparison by Encoding</h3>
-            <img src="{bar_comparison}" alt="Encoding Comparison">
-            
-            <h3>Three-Way Comparison: All Feature Engineering Approaches</h3>
-            <img src="{three_way_comparison}" alt="Three-Way Comparison">
-            <p style="font-size: 0.9rem; color: #666; margin-top: 10px;">
-            <strong>Complete Comparison:</strong> This visualization compares all three feature engineering strategies:
-            <ul style="margin-left: 20px; font-size: 0.9rem; color: #666;">
-                <li><strong style="color: #d62728;">Engineered (37 features):</strong> Simpler expert-designed features without PDB data</li>
-                <li><strong style="color: #9467bd;">Noah's Original (31 features):</strong> PDB-enhanced features from thesis (includes RSA, C-beta density, B-factor)</li>
-                <li><strong style="color: #1f77b4;">Data-Driven (Best):</strong> Pure sequence-based approaches (ordinal/onehot/fullseq)</li>
-            </ul>
-            This directly answers: <em>Which feature engineering approach performs best overall?</em>
-            </p>
-            
-            <h3>Domain-Driven vs Data-Driven</h3>
-            <img src="{domain_vs_data}" alt="Domain vs Data Driven">
-            
-            <h3>Noah's Original Features vs Data-Driven</h3>
-            <img src="{original_vs_data}" alt="Original Features vs Data Driven">
-            <p style="font-size: 0.9rem; color: #666; margin-top: 10px;">
-            <strong>Note:</strong> Noah's original features (31) include PDB-derived structural features 
-            (RSA, C-beta density, B-factor) that were the top-3 most important features in his thesis. 
-            These are compared against pure sequence-based data-driven approaches to assess whether 
-            3D structural information justifies the additional complexity.
-            </p>
-            
-            <div class="key-finding">
-                <h4>📊 Encoding Insights</h4>
-                <p>Data-driven encodings (particularly one-hot and ordinal) achieve competitive or slightly better 
-                performance compared to domain-driven engineered features when paired with flexible models like 
-                ensemble methods. However, engineered features show more consistent performance across different 
-                models and may offer better interpretability.</p>
-            </div>
-        </section>
-        ''' if has_standard_data else ''}
+        {standard_encoding_section}
         
         <!-- Statistical Analysis -->
-        {f'''
-        <section class="section">
-            <h2>📊 Statistical Analysis</h2>
-            
-            <h3>Comprehensive Feature Engineering Comparison</h3>
-            <p>Complete statistical analysis comparing all three feature engineering approaches:</p>
-            <ul style="margin-left: 20px; font-size: 0.95rem;">
-                <li><strong>Pairwise Comparisons:</strong> Paired t-tests for each pair of approaches</li>
-                <li><strong>Three-Way ANOVA:</strong> Overall test to determine if there are significant differences among all three approaches</li>
-            </ul>
-            {stats_table}
-            <p style="font-size: 0.9rem; color: #666; margin-top: 10px;">
-            <strong>Interpretation:</strong> 
-            <ul style="margin-left: 20px; font-size: 0.9rem; color: #666;">
-                <li>Pairwise comparisons show Cohen's d effect sizes: small (0.2), medium (0.5), large (0.8+)</li>
-                <li>Three-way ANOVA F-statistic tests if any approach is significantly different from others</li>
-                <li>"Best Approach" shows which has highest mean F1 score across all models</li>
-            </ul>
-            </p>
-            
-            <h3>Dataset Size Effect</h3>
-            <p>Performance improvement when using the larger cleaned dataset compared to 
-            Noah's original dataset.</p>
-            <img src="{improvement_chart}" alt="Dataset Improvement">
-            
-            <div class="key-finding">
-                <h4>📈 Statistical Insights</h4>
-                <p>The larger dataset consistently improves performance with an average improvement of 
-                <strong>+{stats_results['dataset_effects']['improvement'].mean():.3f}</strong> F1 points 
-                across all model-encoding combinations. This demonstrates that <strong>data quantity matters</strong> 
-                for variant effect prediction, and collecting more validated mutation data can significantly improve 
-                model accuracy.</p>
-            </div>
-        </section>
+        {standard_stats_section}
         
         {"" if not has_species_transfer else f'''
         <!-- Species Transfer Analysis -->
