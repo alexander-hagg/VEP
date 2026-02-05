@@ -305,8 +305,8 @@ def create_species_transfer_comparison_plot(df: pd.DataFrame) -> tuple[str, str]
     if len(df) == 0:
         return "", ""
     
-    # Get unique datasets (sorted to ensure consistent order)
-    datasets = sorted(df['dataset'].unique())
+    # Get unique datasets (reverse sorted so noah comes before cleaned_nodup)
+    datasets = sorted(df['dataset'].unique(), reverse=True)
     n_datasets = len(datasets)
     
     # Create abbreviated labels mapping
@@ -386,7 +386,8 @@ def create_species_transfer_comparison_plot(df: pd.DataFrame) -> tuple[str, str]
     
     for idx, dataset in enumerate(datasets):
         ax = axes2[idx]
-        df_dataset = df[df['dataset'] == dataset].sort_values(['encoding', 'model']).reset_index(drop=True)
+        # Sort by mixed F1 score (descending) to show best performers first
+        df_dataset = df[df['dataset'] == dataset].sort_values('mixed_f1', ascending=False).reset_index(drop=True)
         
         x = np.arange(len(df_dataset))
         width = 0.25
