@@ -1592,17 +1592,17 @@ def create_statistical_table(stats_results: dict) -> str:
     
     table_html = f"""
     <h4>Pairwise Comparisons</h4>
-    <table class="stats-table">
+    <table id="pairwiseTable" class="stats-table">
         <thead>
             <tr>
-                <th>Dataset</th>
-                <th>Comparison</th>
-                <th>Approach 1</th>
-                <th>Approach 2</th>
-                <th>t-statistic</th>
-                <th>p-value</th>
-                <th>Cohen's d</th>
-                <th>Sig. (α=0.05)</th>
+                <th onclick="sortTable('pairwiseTable', 0)">Dataset ↕</th>
+                <th onclick="sortTable('pairwiseTable', 1)">Comparison ↕</th>
+                <th onclick="sortTable('pairwiseTable', 2)">Approach 1 ↕</th>
+                <th onclick="sortTable('pairwiseTable', 3)">Approach 2 ↕</th>
+                <th onclick="sortTable('pairwiseTable', 4)">t-statistic ↕</th>
+                <th onclick="sortTable('pairwiseTable', 5)">p-value ↕</th>
+                <th onclick="sortTable('pairwiseTable', 6)">Cohen's d ↕</th>
+                <th onclick="sortTable('pairwiseTable', 7)">Sig. (α=0.05) ↕</th>
             </tr>
         </thead>
         <tbody>
@@ -1611,17 +1611,17 @@ def create_statistical_table(stats_results: dict) -> str:
     </table>
     
     <h4>Three-Way Comparison (ANOVA)</h4>
-    <table class="stats-table">
+    <table id="threewayTable" class="stats-table">
         <thead>
             <tr>
-                <th>Dataset</th>
-                <th>Engineered (37)</th>
-                <th>Noah's Original (31)</th>
-                <th>Data-Driven (Best)</th>
-                <th>F-statistic</th>
-                <th>ANOVA p-value</th>
-                <th>Sig. (α=0.05)</th>
-                <th>Best Approach</th>
+                <th onclick="sortTable('threewayTable', 0)">Dataset ↕</th>
+                <th onclick="sortTable('threewayTable', 1)">Engineered (37) ↕</th>
+                <th onclick="sortTable('threewayTable', 2)">Noah's Original (31) ↕</th>
+                <th onclick="sortTable('threewayTable', 3)">Data-Driven (Best) ↕</th>
+                <th onclick="sortTable('threewayTable', 4)">F-statistic ↕</th>
+                <th onclick="sortTable('threewayTable', 5)">ANOVA p-value ↕</th>
+                <th onclick="sortTable('threewayTable', 6)">Sig. (α=0.05) ↕</th>
+                <th onclick="sortTable('threewayTable', 7)">Best Approach ↕</th>
             </tr>
         </thead>
         <tbody>
@@ -1654,13 +1654,13 @@ def create_full_results_table(summary_df: pd.DataFrame) -> str:
     <table class="results-table" id="resultsTable">
         <thead>
             <tr>
-                <th onclick="sortTable(0)">Dataset ↕</th>
-                <th onclick="sortTable(1)">Model ↕</th>
-                <th onclick="sortTable(2)">Encoding ↕</th>
-                <th onclick="sortTable(3)">Mean F1 ↕</th>
+                <th onclick="sortTable('resultsTable', 0)">Dataset ↕</th>
+                <th onclick="sortTable('resultsTable', 1)">Model ↕</th>
+                <th onclick="sortTable('resultsTable', 2)">Encoding ↕</th>
+                <th onclick="sortTable('resultsTable', 3)">Mean F1 ↕</th>
                 <th>Std F1</th>
-                <th onclick="sortTable(5)">Features ↕</th>
-                <th onclick="sortTable(6)">Samples ↕</th>
+                <th onclick="sortTable('resultsTable', 5)">Features ↕</th>
+                <th onclick="sortTable('resultsTable', 6)">Samples ↕</th>
             </tr>
         </thead>
         <tbody>
@@ -3343,9 +3343,11 @@ def generate_html_report(
     </div>
     
     <script>
-        // Table sorting
-        function sortTable(n) {{
-            var table = document.getElementById("resultsTable");
+        // Table sorting - generic function that accepts table ID
+        function sortTable(tableId, n) {{
+            var table = document.getElementById(tableId);
+            if (!table) return;
+            
             var rows, switching, i, x, y, shouldSwitch, dir, switchcount = 0;
             switching = true;
             dir = "asc";
@@ -3359,8 +3361,14 @@ def generate_html_report(
                     x = rows[i].getElementsByTagName("TD")[n];
                     y = rows[i + 1].getElementsByTagName("TD")[n];
                     
-                    var xVal = x.innerText.replace('± ', '');
-                    var yVal = y.innerText.replace('± ', '');
+                    if (!x || !y) continue;
+                    
+                    var xVal = x.innerText.replace('± ', '').trim();
+                    var yVal = y.innerText.replace('± ', '').trim();
+                    
+                    // Remove parenthetical content for Cohen's d
+                    xVal = xVal.replace(/\s*\([^)]*\)/, '');
+                    yVal = yVal.replace(/\s*\([^)]*\)/, '');
                     
                     // Check if numeric
                     if (!isNaN(parseFloat(xVal)) && !isNaN(parseFloat(yVal))) {{
