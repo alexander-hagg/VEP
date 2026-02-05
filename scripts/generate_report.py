@@ -386,8 +386,11 @@ def create_species_transfer_comparison_plot(df: pd.DataFrame) -> tuple[str, str]
     
     for idx, dataset in enumerate(datasets):
         ax = axes2[idx]
-        # Sort by mixed F1 score (descending) to show best performers first
-        df_dataset = df[df['dataset'] == dataset].sort_values('mixed_f1', ascending=False).reset_index(drop=True)
+        # Sort by all three training conditions (human, mouse, mixed) in descending order
+        df_dataset = df[df['dataset'] == dataset].sort_values(
+            ['human_only_f1', 'mouse_only_f1', 'mixed_f1'], 
+            ascending=False
+        ).reset_index(drop=True)
         
         x = np.arange(len(df_dataset))
         width = 0.25
