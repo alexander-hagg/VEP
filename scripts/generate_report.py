@@ -2293,6 +2293,22 @@ def generate_html_report(
         best_dataset_text = "N/A"
         best_f1_text = "N/A"
     
+    # Pre-compute species transfer values for template
+    if has_species_transfer and species_transfer_stats and "summary" in species_transfer_stats:
+        st_avg_mixed_vs_human = f"{species_transfer_stats['summary']['avg_mixed_vs_human']:+.4f}"
+        st_avg_cross_species_gap = f"{species_transfer_stats['summary']['avg_cross_species_gap']:+.4f}"
+        st_n_human = species_transfer_df["n_human"].iloc[0] if len(species_transfer_df) > 0 else "N/A"
+        st_n_mouse = species_transfer_df["n_mouse"].iloc[0] if len(species_transfer_df) > 0 else "N/A"
+        st_n_seeds = species_transfer_df["n_seeds"].iloc[0] if len(species_transfer_df) > 0 else "N/A"
+        st_improvement_positive = species_transfer_stats.get("summary", {}).get("avg_mixed_vs_human", 0) > 0
+    else:
+        st_avg_mixed_vs_human = "N/A"
+        st_avg_cross_species_gap = "N/A"
+        st_n_human = "N/A"
+        st_n_mouse = "N/A"
+        st_n_seeds = "N/A"
+        st_improvement_positive = False
+    
     # HTML template
     html_content = f"""
 <!DOCTYPE html>
@@ -3005,8 +3021,8 @@ def generate_html_report(
             <h3>Experimental Design</h3>
             <p>Three training conditions compared on <strong>identical human test folds</strong>:</p>
             <ul style="margin-left: 20px; font-size: 0.95rem; margin-bottom: 20px;">
-                <li><span style="color: #2ecc71; font-weight: bold;">● Human-only:</span> Baseline - train on human data only (~{species_transfer_df["n_human"].iloc[0] if len(species_transfer_df) > 0 else "N/A"} samples)</li>
-                <li><span style="color: #e74c3c; font-weight: bold;">● Mouse-only:</span> Cross-species transfer - train on mouse data only (~{species_transfer_df["n_mouse"].iloc[0] if len(species_transfer_df) > 0 else "N/A"} samples)</li>
+                <li><span style="color: #2ecc71; font-weight: bold;">● Human-only:</span> Baseline - train on human data only (~{st_n_human} samples)</li>
+                <li><span style="color: #e74c3c; font-weight: bold;">● Mouse-only:</span> Cross-species transfer - train on mouse data only (~{st_n_mouse} samples)</li>
                 <li><span style="color: #3498db; font-weight: bold;">● Mixed:</span> Augmentation - train on human + all mouse data</li>
             </ul>
             
@@ -3019,12 +3035,12 @@ def generate_html_report(
             <div class="key-finding">
                 <h4>🔬 Species Transfer Findings</h4>
                 <p><strong>Average improvement from adding mouse data:</strong> 
-                {species_transfer_stats["summary"]["avg_mixed_vs_human"]:+.4f if species_transfer_stats and "summary" in species_transfer_stats else "N/A"} F1 points</p>
+                {st_avg_mixed_vs_human} F1 points</p>
                 <p><strong>Cross-species transfer gap:</strong> 
-                {species_transfer_stats["summary"]["avg_cross_species_gap"]:+.4f if species_transfer_stats and "summary" in species_transfer_stats else "N/A"} F1 points (Human-only vs Mouse-only)</p>
+                {st_avg_cross_species_gap} F1 points (Human-only vs Mouse-only)</p>
                 <p style="margin-top: 10px;"><strong>Interpretation:</strong> 
                 {"Positive improvement suggests mouse data provides complementary signal that helps predict human mutations." 
-                 if species_transfer_stats and species_transfer_stats.get("summary", {}).get("avg_mixed_vs_human", 0) > 0 
+                 if st_improvement_positive 
                  else "The results suggest mouse data may not directly improve human prediction, possibly due to species-specific effects."}</p>
             </div>
             
@@ -3058,7 +3074,7 @@ def generate_html_report(
                 </tbody>
             </table>
             <p style="font-size: 0.85rem; color: #666; margin-top: 10px;">
-            * indicates statistical significance at p < 0.05 (Wilcoxon signed-rank test, paired across {species_transfer_df["n_seeds"].iloc[0] if len(species_transfer_df) > 0 else "N/A"} seeds)
+            * indicates statistical significance at p < 0.05 (Wilcoxon signed-rank test, paired across {st_n_seeds} seeds)
             </p>
         </section>
         '''}
