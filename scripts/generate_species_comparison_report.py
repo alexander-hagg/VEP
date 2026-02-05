@@ -862,6 +862,97 @@ def generate_html_report(
         <p style="font-size: 0.9rem; opacity: 0.8;">Generated: {datetime.now().strftime('%Y-%m-%d %H:%M')}</p>
     </header>
     
+    <!-- Biology Background for ML Experts -->
+    <section>
+        <h2>📚 Background: Understanding Proteins for ML Experts</h2>
+        
+        <div class="key-finding">
+            <h4>🧬 What is ENaC?</h4>
+            <p><strong>ENaC (Epithelial Sodium Channel)</strong> is a protein "gate" in cell membranes that controls 
+            how much sodium (Na⁺) enters cells. Think of it like a smart valve in your kidney and lungs.</p>
+            <ul>
+                <li><strong>Function:</strong> Controls blood pressure and fluid balance by regulating sodium absorption</li>
+                <li><strong>Structure:</strong> Made of 3 protein chains (subunits): <strong>Alpha (α)</strong>, <strong>Beta (β)</strong>, and <strong>Gamma (γ)</strong></li>
+                <li><strong>Pathology:</strong> Mutations can cause the valve to be "stuck open" (<em>gain-of-function</em> → hypertension) 
+                    or "stuck closed" (<em>loss-of-function</em> → hypotension)</li>
+            </ul>
+        </div>
+        
+        <div class="key-finding">
+            <h4>🔤 What is a Protein Sequence?</h4>
+            <p>Proteins are chains of <strong>amino acids</strong> (like letters in a word). There are 20 different 
+            amino acids, each represented by a single letter (A, C, D, E, F, G, H, I, K, L, M, N, P, Q, R, S, T, V, W, Y).</p>
+            <ul>
+                <li><strong>Sequence:</strong> A string like "MGSV<span style="color:red;">R</span>KLPV..." where each letter is one amino acid</li>
+                <li><strong>Position:</strong> Where in the chain the amino acid sits (position 1, 2, 3, ...)</li>
+                <li><strong>Mutation:</strong> When one amino acid is replaced by another at a specific position (e.g., R→K at position 5)</li>
+                <li><strong>Wildtype (WT):</strong> The "normal" or reference version of the sequence (before mutation)</li>
+            </ul>
+            <p><em>ML Analogy:</em> Think of a protein sequence as a 1D input where each token is one of 20 possible amino acids.</p>
+        </div>
+        
+        <div class="key-finding">
+            <h4>🔀 What is Sequence Alignment (MSA)?</h4>
+            <p><strong>Multiple Sequence Alignment (MSA)</strong> is like finding the best way to line up two or more 
+            sentences that evolved from a common ancestor. We use a tool called <strong>Clustal Omega</strong> to do this.</p>
+            
+            <div style="background: #f8f9fa; padding: 15px; border-radius: 5px; font-family: monospace; margin: 10px 0;">
+                <strong>Alignment Example:</strong><br>
+                Human: M--GSVRK<br>
+                Mouse: MLLGSVRK<br>
+                &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;*  *****  (stars = identical)
+            </div>
+            
+            <ul>
+                <li><strong>Gap (-):</strong> Indicates an insertion or deletion during evolution. Mouse has "LL" that human doesn't have.</li>
+                <li><strong>Aligned Position:</strong> Column number in the alignment (both "G"s are at aligned position 4)</li>
+                <li><strong>Why align?</strong> To find <em>equivalent positions</em> between species. Mouse position 4 (L) has NO human equivalent (it's a gap).</li>
+            </ul>
+            <p><em>ML Analogy:</em> Alignment is like tokenization that handles variable-length inputs by adding padding tokens (gaps).</p>
+        </div>
+        
+        <div class="key-finding">
+            <h4>🔄 Position Mapping: The Key to Transfer Learning</h4>
+            <p>Because sequences have different lengths, we can't directly compare "position 100 in human" with "position 100 in mouse."
+            Instead, we use the alignment to <strong>map positions</strong>:</p>
+            
+            <div style="background: #f8f9fa; padding: 15px; border-radius: 5px; margin: 10px 0;">
+                <strong>Mapping Process:</strong><br>
+                1. Find mutation at <em>mouse position 105</em><br>
+                2. Look up which alignment column contains mouse position 105 → <em>column 135</em><br>
+                3. Find which human position is in column 135 → <em>human position 103</em><br>
+                4. Now we can compare mouse mutation at 105 with human mutations at equivalent position 103!
+            </div>
+            
+            <p><em>ML Implication:</em> When encoding position as a feature, use <strong>aligned position</strong> (column number) 
+            instead of raw position. This creates comparable features across species.</p>
+        </div>
+        
+        <div class="key-finding">
+            <h4>🎯 What is Conservation?</h4>
+            <p><strong>Conservation</strong> means the amino acid is the <em>same</em> in both species at an aligned position.
+            Evolution preserved it because it's important for function.</p>
+            <ul>
+                <li><strong>Conserved position:</strong> Human has Arginine (R), Mouse also has R → Same effect expected from mutations</li>
+                <li><strong>Divergent position:</strong> Human has R, Mouse has Lysine (K) → Effects might differ</li>
+                <li><strong>Gap position:</strong> One species has an amino acid, the other has a deletion → No comparison possible</li>
+            </ul>
+            <p><em>ML Implication:</em> Mutations at <strong>conserved positions</strong> should have the most transferable labels between species.</p>
+        </div>
+        
+        <div class="implication">
+            <h4>🤖 Why This Matters for Your ML Model</h4>
+            <p>You're trying to predict whether a mutation causes gain-of-function, loss-of-function, or no effect.
+            With only <strong>85 human samples</strong> (your target), you want to leverage <strong>238 mouse samples</strong> 
+            to improve generalization. This report analyzes whether mouse data can help by examining:</p>
+            <ol>
+                <li>How similar are human and mouse ENaC sequences? (High identity = similar patterns)</li>
+                <li>Do mutations occur at equivalent positions? (Can mouse data inform human positions?)</li>
+                <li>Are mutation sites conserved? (Same wildtype = most transferable labels)</li>
+            </ol>
+        </div>
+    </section>
+    
     <!-- Executive Summary -->
     <div class="summary-cards">
         <div class="card human">
@@ -1054,6 +1145,92 @@ def generate_html_report(
             <p>The gamma subunit has very different coverage between species (few human, many mouse).
             Consider subunit-specific models or careful handling of this imbalance.</p>
         </div>
+    </section>
+    
+    <!-- Glossary -->
+    <section>
+        <h2>📖 Quick Reference Glossary</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th style="width: 25%;">Term</th>
+                    <th>Definition</th>
+                    <th style="width: 30%;">ML Analogy</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td><strong>Amino Acid (AA)</strong></td>
+                    <td>Building block of proteins. 20 types, each with a 1-letter code (A-Y).</td>
+                    <td>Token in a vocabulary of size 20</td>
+                </tr>
+                <tr>
+                    <td><strong>Sequence</strong></td>
+                    <td>Chain of amino acids that forms a protein. E.g., "MGSVR..."</td>
+                    <td>1D input tensor of categorical tokens</td>
+                </tr>
+                <tr>
+                    <td><strong>Position</strong></td>
+                    <td>Location of an amino acid in the sequence (1-indexed).</td>
+                    <td>Token index in sequence</td>
+                </tr>
+                <tr>
+                    <td><strong>Wildtype (WT)</strong></td>
+                    <td>The "normal" reference sequence before any mutation.</td>
+                    <td>Original input before perturbation</td>
+                </tr>
+                <tr>
+                    <td><strong>Mutation</strong></td>
+                    <td>Change of one amino acid to another (e.g., R→K at position 100).</td>
+                    <td>Token replacement in sequence</td>
+                </tr>
+                <tr>
+                    <td><strong>Subunit</strong></td>
+                    <td>One protein chain in a multi-chain complex. ENaC has α, β, γ.</td>
+                    <td>Different feature groups or modalities</td>
+                </tr>
+                <tr>
+                    <td><strong>MSA (Multiple Sequence Alignment)</strong></td>
+                    <td>Alignment of sequences from different species to find equivalent positions.</td>
+                    <td>Tokenization with padding for variable-length inputs</td>
+                </tr>
+                <tr>
+                    <td><strong>Gap (-)</strong></td>
+                    <td>Placeholder for an insertion/deletion during evolution.</td>
+                    <td>Padding token</td>
+                </tr>
+                <tr>
+                    <td><strong>Aligned Position</strong></td>
+                    <td>Column number in the alignment (same across species).</td>
+                    <td>Normalized position feature</td>
+                </tr>
+                <tr>
+                    <td><strong>Conservation</strong></td>
+                    <td>Same amino acid at an aligned position across species.</td>
+                    <td>Feature stability across domains</td>
+                </tr>
+                <tr>
+                    <td><strong>Sequence Identity</strong></td>
+                    <td>Percentage of positions with the same amino acid in both species.</td>
+                    <td>Similarity metric between datasets</td>
+                </tr>
+                <tr>
+                    <td><strong>Gain-of-Function</strong></td>
+                    <td>Mutation that increases channel activity (→ hypertension).</td>
+                    <td>Class label = 2</td>
+                </tr>
+                <tr>
+                    <td><strong>Loss-of-Function</strong></td>
+                    <td>Mutation that decreases channel activity (→ hypotension).</td>
+                    <td>Class label = 0</td>
+                </tr>
+                <tr>
+                    <td><strong>No-Net-Effect</strong></td>
+                    <td>Mutation with no significant functional impact.</td>
+                    <td>Class label = 1</td>
+                </tr>
+            </tbody>
+        </table>
     </section>
     
     <footer>
