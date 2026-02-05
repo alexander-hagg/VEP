@@ -26,7 +26,7 @@ except ImportError:
     XGBOOST_AVAILABLE = False
 
 try:
-    from catboost import CatBoostClassifier
+    from catboost import CatBoostClassifier as _CatBoostClassifier
     CATBOOST_AVAILABLE = True
 except ImportError:
     CATBOOST_AVAILABLE = False
@@ -36,6 +36,129 @@ try:
     OPTUNA_AVAILABLE = True
 except ImportError:
     OPTUNA_AVAILABLE = False
+
+
+# =============================================================================
+# SKLEARN COMPATIBILITY WRAPPERS
+# =============================================================================
+
+if CATBOOST_AVAILABLE:
+    from sklearn.base import BaseEstimator, ClassifierMixin
+    
+    class CatBoostClassifier(BaseEstimator, ClassifierMixin):
+        """
+        CatBoost wrapper for sklearn 1.6+ compatibility.
+        
+        sklearn 1.6+ requires __sklearn_tags__ method which CatBoost doesn't
+        implement. This wrapper uses composition instead of inheritance to
+        avoid MRO issues with get_params().
+        
+        Uses sklearn convention (random_state) and converts to CatBoost's
+        native parameter (random_seed) internally.
+        
+        Parameters commonly used in hyperparameter tuning are exposed as
+        explicit arguments; additional parameters can be passed via **kwargs.
+        """
+        
+        def __init__(
+            self,
+            iterations: int = 1000,
+            learning_rate: float | None = None,
+            depth: int = 6,
+            l2_leaf_reg: float = 3.0,
+            bagging_temperature: float | None = None,
+            random_strength: float | None = None,
+            border_count: int | None = None,
+            auto_class_weights: str | None = None,
+            random_state: int = 42,  # sklearn convention
+            verbose: bool = False,
+            thread_count: int = -1,
+        ):
+            # Store all parameters as instance attributes for get_params()
+            self.iterations = iterations
+            self.learning_rate = learning_rate
+            self.depth = depth
+            self.l2_leaf_reg = l2_leaf_reg
+            self.bagging_temperature = bagging_temperature
+            self.random_strength = random_strength
+            self.border_count = border_count
+            self.auto_class_weights = auto_class_weights
+            self.random_state = random_state
+            self.verbose = verbose
+            self.thread_count = thread_count
+            
+            # Internal CatBoost model (created on fit)
+            self._model = None
+        
+        def _get_catboost_params(self) -> dict:
+            """Build parameter dict for CatBoost."""
+            params = {
+                'iterations': self.iterations,
+                'depth': self.depth,
+                'l2_leaf_reg': self.l2_leaf_reg,
+                'random_seed': self.random_state,  # Convert to CatBoost's name
+                'verbose': self.verbose,
+                'thread_count': self.thread_count,
+            }
+            # Add optional parameters if set
+            if self.learning_rate is not None:
+                params['learning_rate'] = self.learning_rate
+            if self.bagging_temperature is not None:
+                params['bagging_temperature'] = self.bagging_temperature
+            if self.random_strength is not None:
+                params['random_strength'] = self.random_strength
+            if self.border_count is not None:
+                params['border_count'] = self.border_count
+            if self.auto_class_weights is not None:
+                params['auto_class_weights'] = self.auto_class_weights
+            
+            return params
+        
+        def fit(self, X, y, **kwargs):
+            """Fit the model."""
+            self._model = _CatBoostClassifier(**self._get_catboost_params())
+            self._model.fit(X, y, **kwargs)
+            return self
+        
+        def predict(self, X, **kwargs):
+            """Predict class labels."""
+            return self._model.predict(X, **kwargs).ravel()
+        
+        def predict_proba(self, X, **kwargs):
+            """Predict class probabilities."""
+            return self._model.predict_proba(X, **kwargs)
+        
+        @property
+        def classes_(self):
+            """Return classes from fitted model."""
+            if self._model is None:
+                raise AttributeError("Model not fitted yet.")
+            return self._model.classes_
+        
+        def get_params(self, deep=True):
+            """Get parameters for this estimator."""
+            return {
+                'iterations': self.iterations,
+                'learning_rate': self.learning_rate,
+                'depth': self.depth,
+                'l2_leaf_reg': self.l2_leaf_reg,
+                'bagging_temperature': self.bagging_temperature,
+                'random_strength': self.random_strength,
+                'border_count': self.border_count,
+                'auto_class_weights': self.auto_class_weights,
+                'random_state': self.random_state,
+                'verbose': self.verbose,
+                'thread_count': self.thread_count,
+            }
+        
+        def set_params(self, **params):
+            """Set parameters for this estimator."""
+            for key, value in params.items():
+                if hasattr(self, key):
+                    setattr(self, key, value)
+                else:
+                    raise ValueError(f"Unknown parameter: {key}")
+            return self
 
 
 # =============================================================================
