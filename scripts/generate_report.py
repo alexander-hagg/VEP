@@ -3128,16 +3128,16 @@ def generate_html_report(
             </div>
             
             <h3>Statistical Tests</h3>
-            <table>
+            <table id="speciesTransferTable">
                 <thead>
                     <tr>
-                        <th>Model</th>
-                        <th>Encoding</th>
-                        <th>Human-only F1</th>
-                        <th>Mouse-only F1</th>
-                        <th>Mixed F1</th>
-                        <th>Δ (Mixed - Human)</th>
-                        <th>p-value</th>
+                        <th onclick="sortTable('speciesTransferTable', 0)">Model ↕</th>
+                        <th onclick="sortTable('speciesTransferTable', 1)">Encoding ↕</th>
+                        <th onclick="sortTable('speciesTransferTable', 2)">Human-only F1 ↕</th>
+                        <th onclick="sortTable('speciesTransferTable', 3)">Mouse-only F1 ↕</th>
+                        <th onclick="sortTable('speciesTransferTable', 4)">Mixed F1 ↕</th>
+                        <th onclick="sortTable('speciesTransferTable', 5)">Δ (Mixed - Human) ↕</th>
+                        <th onclick="sortTable('speciesTransferTable', 6)">p-value ↕</th>
                     </tr>
                 </thead>
                 <tbody>
