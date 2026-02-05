@@ -299,7 +299,11 @@ def create_species_transfer_comparison_plot(df: pd.DataFrame) -> str:
     if len(df) == 0:
         return ""
     
-    fig, axes = plt.subplots(1, 2, figsize=(14, 6))
+    # Dynamic height based on number of experiments (minimum 8 inches)
+    n_experiments = len(df)
+    bar_plot_height = max(8, n_experiments * 0.35)
+    
+    fig, axes = plt.subplots(1, 2, figsize=(14, max(8, bar_plot_height * 0.5)))
     
     # Prepare data for plotting
     models = df['model'].unique()
@@ -361,11 +365,14 @@ def create_species_transfer_comparison_plot(df: pd.DataFrame) -> str:
     
     labels = [f"{row['model']}\n{row['encoding']}" for _, row in df.iterrows()]
     ax.set_xticks(x)
-    ax.set_xticklabels(labels, fontsize=8, rotation=45, ha='right')
+    ax.set_xticklabels(labels, fontsize=7, rotation=90, ha='center')
     ax.set_ylabel('Macro F1 Score', fontsize=11)
     ax.set_title('Species Transfer: Per-Experiment Comparison', fontsize=12)
     ax.legend(loc='upper right', fontsize=9)
     ax.grid(axis='y', alpha=0.3)
+    
+    # Add more space at bottom for rotated labels
+    plt.subplots_adjust(bottom=0.15)
     
     plt.tight_layout()
     return fig_to_base64(fig)
@@ -376,7 +383,11 @@ def create_species_transfer_improvement_plot(df: pd.DataFrame, stats: dict) -> s
     if len(df) == 0:
         return ""
     
-    fig, ax = plt.subplots(figsize=(10, 6))
+    # Dynamic height based on number of experiments
+    n_experiments = len(df)
+    fig_height = max(8, n_experiments * 0.35)  # At least 8 inches, or 0.35 inch per experiment
+    
+    fig, ax = plt.subplots(figsize=(12, fig_height))
     
     # Calculate improvement for each experiment
     improvements = df['mixed_vs_human'].values
@@ -390,10 +401,10 @@ def create_species_transfer_improvement_plot(df: pd.DataFrame, stats: dict) -> s
         label = f'{imp:+.4f}'
         x_pos = imp + 0.002 if imp > 0 else imp - 0.002
         ha = 'left' if imp > 0 else 'right'
-        ax.annotate(label, (x_pos, i), va='center', ha=ha, fontsize=9)
+        ax.annotate(label, (x_pos, i), va='center', ha=ha, fontsize=8)
     
     ax.set_yticks(range(len(improvements)))
-    ax.set_yticklabels(labels, fontsize=9)
+    ax.set_yticklabels(labels, fontsize=8)
     ax.axvline(x=0, color='black', linestyle='-', linewidth=1)
     ax.set_xlabel('F1 Score Change (Mixed - Human-only)', fontsize=11)
     ax.set_title('Impact of Adding Mouse Data to Human Training\n(Positive = Mouse data helps)', fontsize=12)
