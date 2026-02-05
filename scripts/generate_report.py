@@ -162,7 +162,11 @@ def load_species_transfer_data(results_dir: Path) -> tuple[pd.DataFrame, list[di
     if not isinstance(results_dir, Path):
         results_dir = Path(results_dir)
     
-    species_transfer_dir = results_dir / 'species_transfer'
+    # Handle both cases: results_dir is parent dir or species_transfer dir itself
+    if results_dir.name == 'species_transfer':
+        species_transfer_dir = results_dir
+    else:
+        species_transfer_dir = results_dir / 'species_transfer'
     
     if not species_transfer_dir.exists():
         return pd.DataFrame(), []
@@ -3280,6 +3284,13 @@ def parse_args() -> argparse.Namespace:
         default='results/comparison/vep_comparison_report.html',
         help='Output HTML path',
     )
+    parser.add_argument(
+        '--report-type',
+        type=str,
+        choices=['standard', 'species-transfer', 'auto'],
+        default='auto',
+        help='Type of report to generate (auto-detects from results-dir if not specified)',
+    )
     return parser.parse_args()
 
 
@@ -3289,34 +3300,91 @@ def main() -> None:
     summary_csv = Path(args.summary_csv)
     results_dir = Path(args.results_dir)
     output_path = Path(args.output)
+    report_type = args.report_type
     
-    print("📊 Loading data...")
-    summary_df = load_summary_data(summary_csv)
-    seed_df = load_per_seed_data(results_dir)
+    # Auto-detect report type if not specified
+    if report_type == 'auto':
+        # Check if results_dir contains species_transfer subdirectory or is itself species_transfer
+        is_species_transfer_dir = (
+            results_dir.name == 'species_transfer' or
+            (results_dir / 'species_transfer').exists()
+        )
+        # Check if summary CSV exists and has standard format
+        has_standard_csv = summary_csv.exists()
+        if has_standard_csv:
+            try:
+                test_df = pd.read_csv(summary_csv, nrows=1)
+                has_dataset_col = 'dataset' in test_df.columns
+            except:
+                has_dataset_col = False
+        else:
+            has_dataset_col = False
+        
+        if is_species_transfer_dir and not has_dataset_col:
+            report_type = 'species-transfer'
+            print("🔬 Auto-detected: Species transfer report")
+        else:
+            report_type = 'standard'
+            print("📊 Auto-detected: Standard comparison report")
     
-    print("📈 Running statistical analysis...")
-    stats_results = run_statistical_tests(seed_df, summary_df)
-    
-    # Load species transfer data if available
-    print("🧬 Loading species transfer data...")
-    species_transfer_df, _ = load_species_transfer_data(results_dir)
-    species_transfer_stats = None
-    
-    if len(species_transfer_df) > 0:
+    if report_type == 'species-transfer':
+        # Species transfer-only report
+        print("📊 Loading species transfer data...")
+        species_transfer_df, _ = load_species_transfer_data(results_dir)
+        
+        if len(species_transfer_df) == 0:
+            raise ValueError("No species transfer data found in results directory")
+        
         print(f"   Found {len(species_transfer_df)} species transfer experiments")
+        
+        print("📈 Running statistical analysis...")
         species_transfer_stats = run_species_transfer_statistical_tests(species_transfer_df)
+        
+        print("🎨 Generating species transfer report...")
+        # Create empty dataframes for standard comparison (not used but needed by template)
+        from io import StringIO
+        empty_csv = "model,encoding,dataset,mean_f1,std_f1,mean_accuracy,std_accuracy,mean_precision,std_precision,mean_recall,std_recall\n"
+        summary_df = pd.read_csv(StringIO(empty_csv))
+        seed_df = pd.DataFrame()
+        stats_results = {}
+        
+        generate_html_report(
+            summary_df, 
+            seed_df, 
+            stats_results, 
+            output_path,
+            species_transfer_df=species_transfer_df,
+            species_transfer_stats=species_transfer_stats,
+        )
     else:
-        print("   No species transfer experiments found (run with --species-transfer to generate)")
-    
-    print("🎨 Generating report...")
-    generate_html_report(
-        summary_df, 
-        seed_df, 
-        stats_results, 
-        output_path,
-        species_transfer_df=species_transfer_df if len(species_transfer_df) > 0 else None,
-        species_transfer_stats=species_transfer_stats,
-    )
+        # Standard comparison report (with optional species transfer section)
+        print("📊 Loading data...")
+        summary_df = load_summary_data(summary_csv)
+        seed_df = load_per_seed_data(results_dir)
+        
+        print("📈 Running statistical analysis...")
+        stats_results = run_statistical_tests(seed_df, summary_df)
+        
+        # Load species transfer data if available
+        print("🧬 Loading species transfer data...")
+        species_transfer_df, _ = load_species_transfer_data(results_dir)
+        species_transfer_stats = None
+        
+        if len(species_transfer_df) > 0:
+            print(f"   Found {len(species_transfer_df)} species transfer experiments")
+            species_transfer_stats = run_species_transfer_statistical_tests(species_transfer_df)
+        else:
+            print("   No species transfer experiments found (run with --species-transfer to generate)")
+        
+        print("🎨 Generating report...")
+        generate_html_report(
+            summary_df, 
+            seed_df, 
+            stats_results, 
+            output_path,
+            species_transfer_df=species_transfer_df if len(species_transfer_df) > 0 else None,
+            species_transfer_stats=species_transfer_stats,
+        )
     
     print(f"\n🎉 Done! Open the report in your browser:")
     print(f"   {output_path.absolute()}")
