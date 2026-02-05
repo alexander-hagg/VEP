@@ -3348,15 +3348,18 @@ def generate_html_report(
             var table = document.getElementById(tableId);
             if (!table) return;
             
+            var tbody = table.getElementsByTagName("tbody")[0];
+            if (!tbody) return;
+            
             var rows, switching, i, x, y, shouldSwitch, dir, switchcount = 0;
             switching = true;
             dir = "asc";
             
             while (switching) {{
                 switching = false;
-                rows = table.rows;
+                rows = tbody.rows;
                 
-                for (i = 1; i < (rows.length - 1); i++) {{
+                for (i = 0; i < (rows.length - 1); i++) {{
                     shouldSwitch = false;
                     x = rows[i].getElementsByTagName("TD")[n];
                     y = rows[i + 1].getElementsByTagName("TD")[n];
