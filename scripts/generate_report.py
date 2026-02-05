@@ -299,12 +299,14 @@ def create_species_transfer_comparison_plot(df: pd.DataFrame) -> str:
     if len(df) == 0:
         return ""
     
-    # Dynamic dimensions based on number of experiments
-    n_experiments = len(df)
-    bar_plot_width = max(16, n_experiments * 0.25)  # Scale width with experiments
-    bar_plot_height = 8
+    # Get unique datasets
+    datasets = sorted(df['dataset'].unique())
+    n_datasets = len(datasets)
     
-    fig, axes = plt.subplots(1, 2, figsize=(bar_plot_width + 8, bar_plot_height))
+    # Create figure with 1 + n_datasets subplots (overall + one per dataset)
+    fig, axes = plt.subplots(1, n_datasets + 1, figsize=(8 + n_datasets * 10, 8))
+    if n_datasets == 1:
+        axes = [axes[0], axes[1]]
     
     # Prepare data for plotting
     models = df['model'].unique()
@@ -346,25 +348,7 @@ def create_species_transfer_comparison_plot(df: pd.DataFrame) -> str:
     ax.set_title('Species Transfer: Overall Comparison\n(All Models & Encodings)', fontsize=12)
     ax.grid(axis='y', alpha=0.3)
     
-    # Plot 2: Per-model comparison
-    ax = axes[1]
-    x = np.arange(len(df))
-    width = 0.25
-    
-    human_means = df['human_only_f1'].values
-    mouse_means = df['mouse_only_f1'].values
-    mixed_means = df['mixed_f1'].values
-    
-    ax.bar(x - width, human_means, width, label='Human-only', color='#2ecc71', alpha=0.8)
-    ax.bar(x, mouse_means, width, label='Mouse-only', color='#e74c3c', alpha=0.8)
-    ax.bar(x + width, mixed_means, width, label='Mixed', color='#3498db', alpha=0.8)
-    
-    # Error bars
-    ax.errorbar(x - width, human_means, yerr=df['human_only_std'], fmt='none', color='black', capsize=3)
-    ax.errorbar(x, mouse_means, yerr=df['mouse_only_std'], fmt='none', color='black', capsize=3)
-    ax.errorbar(x + width, mixed_means, yerr=df['mixed_std'], fmt='none', color='black', capsize=3)
-    
-    # Create abbreviated labels
+    # Create abbreviated labels mapping
     model_abbrev = {
         'random_forest': 'RF',
         'lightgbm': 'LGBM',
@@ -382,62 +366,94 @@ def create_species_transfer_comparison_plot(df: pd.DataFrame) -> str:
         'fullseq': 'FullSeq'
     }
     
-    labels = [f"{model_abbrev.get(row['model'], row['model'])}\n{encoding_abbrev.get(row['encoding'], row['encoding'])}" 
-              for _, row in df.iterrows()]
-    ax.set_xticks(x)
-    ax.set_xticklabels(labels, fontsize=6, rotation=90, ha='center')
-    ax.set_ylabel('Macro F1 Score', fontsize=11)
-    ax.set_title('Species Transfer: Per-Experiment Comparison', fontsize=12)
-    ax.legend(loc='upper right', fontsize=9)
-    ax.grid(axis='y', alpha=0.3)
+    # Plots 2+: Per-dataset comparison (sorted by encoding)
+    for idx, dataset in enumerate(datasets):
+        ax = axes[idx + 1]
+        df_dataset = df[df['dataset'] == dataset].sort_values(['encoding', 'model']).reset_index(drop=True)
+        
+        x = np.arange(len(df_dataset))
+        width = 0.25
+        
+        human_means = df_dataset['human_only_f1'].values
+        mouse_means = df_dataset['mouse_only_f1'].values
+        mixed_means = df_dataset['mixed_f1'].values
+        
+        ax.bar(x - width, human_means, width, label='Human-only', color='#2ecc71', alpha=0.8)
+        ax.bar(x, mouse_means, width, label='Mouse-only', color='#e74c3c', alpha=0.8)
+        ax.bar(x + width, mixed_means, width, label='Mixed', color='#3498db', alpha=0.8)
+        
+        # Error bars
+        ax.errorbar(x - width, human_means, yerr=df_dataset['human_only_std'], fmt='none', color='black', capsize=3)
+        ax.errorbar(x, mouse_means, yerr=df_dataset['mouse_only_std'], fmt='none', color='black', capsize=3)
+        ax.errorbar(x + width, mixed_means, yerr=df_dataset['mixed_std'], fmt='none', color='black', capsize=3)
+        
+        plot_labels = [f"{model_abbrev.get(row['model'], row['model'])}\n{encoding_abbrev.get(row['encoding'], row['encoding'])}" 
+                  for _, row in df_dataset.iterrows()]
+        ax.set_xticks(x)
+        ax.set_xticklabels(plot_labels, fontsize=6, rotation=90, ha='center')
+        ax.set_ylabel('Macro F1 Score', fontsize=11)
+        ax.set_title(f'Dataset: {dataset}', fontsize=12)
+        if idx == 0:
+            ax.legend(loc='upper right', fontsize=9)
+        ax.grid(axis='y', alpha=0.3)
     
     # Add more space at bottom for rotated labels
-    plt.subplots_adjust(bottom=0.12, wspace=0.25)
+    plt.subplots_adjust(bottom=0.12, wspace=0.3)
     
     return fig_to_base64(fig)
 
 
 def create_species_transfer_improvement_plot(df: pd.DataFrame, stats: dict) -> str:
-    """Create plot showing improvement from adding mouse data."""
+    """Create plot showing improvement from adding mouse data, split by dataset."""
     if len(df) == 0:
         return ""
     
-    # Sort by encoding then model for better grouping
-    df_sorted = df.sort_values(['encoding', 'model']).reset_index(drop=True)
+    # Get unique datasets
+    datasets = sorted(df['dataset'].unique())
+    n_datasets = len(datasets)
     
-    # Dynamic height based on number of experiments
-    n_experiments = len(df_sorted)
-    fig_height = max(8, n_experiments * 0.35)  # At least 8 inches, or 0.35 inch per experiment
+    # Calculate figure dimensions
+    max_experiments = max(len(df[df['dataset'] == ds]) for ds in datasets)
+    fig_height = max(8, max_experiments * 0.35)
+    fig_width = 10 * n_datasets
     
-    fig, ax = plt.subplots(figsize=(12, fig_height))
+    fig, axes = plt.subplots(1, n_datasets, figsize=(fig_width, fig_height), squeeze=False)
+    axes = axes[0]  # Get the row of axes
     
-    # Calculate improvement for each experiment
-    improvements = df_sorted['mixed_vs_human'].values
-    labels = [f"{row['model']}\n{row['encoding']}" for _, row in df_sorted.iterrows()]
-    colors = ['#2ecc71' if imp > 0 else '#e74c3c' for imp in improvements]
-    
-    bars = ax.barh(range(len(improvements)), improvements, color=colors, alpha=0.8)
-    
-    # Add value labels
-    for i, (bar, imp) in enumerate(zip(bars, improvements)):
-        label = f'{imp:+.4f}'
-        x_pos = imp + 0.002 if imp > 0 else imp - 0.002
-        ha = 'left' if imp > 0 else 'right'
-        ax.annotate(label, (x_pos, i), va='center', ha=ha, fontsize=8)
-    
-    ax.set_yticks(range(len(improvements)))
-    ax.set_yticklabels(labels, fontsize=8)
-    ax.axvline(x=0, color='black', linestyle='-', linewidth=1)
-    ax.set_xlabel('F1 Score Change (Mixed - Human-only)', fontsize=11)
-    ax.set_title('Impact of Adding Mouse Data to Human Training\n(Positive = Mouse data helps)', fontsize=12)
-    ax.grid(axis='x', alpha=0.3)
-    
-    # Add summary annotation
-    avg_improvement = np.mean(improvements)
-    ax.annotate(f'Average: {avg_improvement:+.4f}', 
-                xy=(0.98, 0.02), xycoords='axes fraction',
-                ha='right', va='bottom', fontsize=10, fontweight='bold',
-                bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.5))
+    # Process each dataset
+    for idx, dataset in enumerate(datasets):
+        ax = axes[idx]
+        
+        # Sort by encoding then model for better grouping
+        df_dataset = df[df['dataset'] == dataset].sort_values(['encoding', 'model']).reset_index(drop=True)
+        
+        # Calculate improvement for each experiment
+        improvements = df_dataset['mixed_vs_human'].values
+        labels = [f"{row['model']}\n{row['encoding']}" for _, row in df_dataset.iterrows()]
+        colors = ['#2ecc71' if imp > 0 else '#e74c3c' for imp in improvements]
+        
+        bars = ax.barh(range(len(improvements)), improvements, color=colors, alpha=0.8)
+        
+        # Add value labels
+        for i, (bar, imp) in enumerate(zip(bars, improvements)):
+            label = f'{imp:+.4f}'
+            x_pos = imp + 0.002 if imp > 0 else imp - 0.002
+            ha = 'left' if imp > 0 else 'right'
+            ax.annotate(label, (x_pos, i), va='center', ha=ha, fontsize=7)
+        
+        ax.set_yticks(range(len(improvements)))
+        ax.set_yticklabels(labels, fontsize=7)
+        ax.axvline(x=0, color='black', linestyle='-', linewidth=1)
+        ax.set_xlabel('F1 Score Change (Mixed - Human-only)', fontsize=10)
+        ax.set_title(f'Dataset: {dataset}\n(Positive = Mouse data helps)', fontsize=11)
+        ax.grid(axis='x', alpha=0.3)
+        
+        # Add summary annotation
+        avg_improvement = np.mean(improvements)
+        ax.annotate(f'Avg: {avg_improvement:+.4f}', 
+                    xy=(0.98, 0.02), xycoords='axes fraction',
+                    ha='right', va='bottom', fontsize=9, fontweight='bold',
+                    bbox=dict(boxstyle='round', facecolor='wheat', alpha=0.5))
     
     plt.tight_layout()
     return fig_to_base64(fig)
