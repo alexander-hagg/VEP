@@ -182,6 +182,70 @@ def load_per_seed_data(results_dir: Path) -> pd.DataFrame:
 
 
 # =============================================================================
+# FEATURE IMPORTANCE DATA LOADING
+# =============================================================================
+
+# Encodings with meaningful, interpretable feature names
+_INTERPRETABLE_ENCODINGS = {'engineered', 'engineered_original', 'combined'}
+
+IMPORTANCE_METHOD_LABELS = {
+    'shap': 'SHAP',
+    'coefficient': 'Coefficient',
+    'permutation': 'Permutation',
+    'builtin': 'Built-in',
+}
+
+
+def load_feature_importance_data(
+    results_dir: Path,
+    filter_interpretable: bool = True,
+) -> list[dict]:
+    """
+    Load feature importance JSON files from the results directory.
+
+    Parameters
+    ----------
+    results_dir : Path
+        Directory containing ``*_importance.json`` files.
+    filter_interpretable : bool
+        If True, only return results for encodings with named features
+        (engineered, engineered_original, combined).
+
+    Returns
+    -------
+    list[dict]
+        Each dict has keys: model_name, encoding, method, n_folds,
+        feature_names, importance_mean, importance_std.
+    """
+    if not isinstance(results_dir, Path):
+        raise TypeError(f"results_dir must be Path, got {type(results_dir)}")
+
+    records: list[dict] = []
+    for json_file in sorted(results_dir.glob('*_importance.json')):
+        # Skip species-transfer importance files (handled separately)
+        if json_file.name.startswith('species_transfer_'):
+            continue
+        with open(json_file, 'r') as f:
+            data = json.load(f)
+
+        encoding = data.get('encoding', '')
+        if filter_interpretable and encoding not in _INTERPRETABLE_ENCODINGS:
+            continue
+
+        records.append({
+            'model_name': data['model_name'],
+            'encoding': encoding,
+            'method': data.get('method', 'unknown'),
+            'n_folds': data.get('n_folds', 0),
+            'feature_names': data['feature_names'],
+            'importance_mean': np.array(data['importance_mean']),
+            'importance_std': np.array(data['importance_std']),
+        })
+
+    return records
+
+
+# =============================================================================
 # SPECIES TRANSFER DATA LOADING
 # =============================================================================
 
@@ -1039,6 +1103,341 @@ def run_statistical_tests(seed_df: pd.DataFrame, summary_df: pd.DataFrame) -> di
 
 
 # =============================================================================
+# FEATURE IMPORTANCE PLOTS & TABLES
+# =============================================================================
+
+def _group_importance_by_encoding(
+    importance_records: list[dict],
+) -> tuple[dict[str, list[dict]], list[str]]:
+    """Group importance records by encoding and return sorted encoding keys."""
+    by_encoding: dict[str, list[dict]] = {}
+    for rec in importance_records:
+        by_encoding.setdefault(rec['encoding'], []).append(rec)
+    encoding_order = _sorted_keys(list(by_encoding.keys()), ENCODING_ORDER)
+    return by_encoding, encoding_order
+
+
+def _per_model_ranks(
+    recs: list[dict],
+) -> tuple[list[str], dict[str, dict[str, int]], int]:
+    """
+    For a list of importance records (single encoding), compute per-model
+    feature ranks (1 = most important).
+
+    Returns
+    -------
+    model_names : list[str]
+        Sorted model names.
+    ranks : dict[model_name, dict[feature_name, rank]]
+        Per-model feature rankings.
+    n_features : int
+        Total number of unique features across models.
+    """
+    model_names = _sorted_keys([r['model_name'] for r in recs], MODEL_ORDER)
+    ranks: dict[str, dict[str, int]] = {}
+    all_features: set[str] = set()
+    for rec in recs:
+        sorted_idx = np.argsort(-rec['importance_mean'])  # descending
+        model_ranks = {}
+        for rank, fi in enumerate(sorted_idx, start=1):
+            model_ranks[rec['feature_names'][fi]] = rank
+        ranks[rec['model_name']] = model_ranks
+        all_features.update(rec['feature_names'])
+    return model_names, ranks, len(all_features)
+
+
+def create_importance_heatmap(importance_records: list[dict]) -> str:
+    """
+    Create a **rank-based** heatmap of feature importance.
+
+    Each cell shows the feature's rank (1 = most important) within that model.
+    This makes columns directly comparable despite different importance scales
+    (SHAP vs coefficients vs permutation).
+
+    Parameters
+    ----------
+    importance_records : list[dict]
+        Records from :func:`load_feature_importance_data`.
+
+    Returns
+    -------
+    str
+        Base64-encoded PNG image string, or empty string if no data.
+    """
+    if not importance_records:
+        return ""
+
+    by_encoding, encoding_order = _group_importance_by_encoding(importance_records)
+    n_enc = len(encoding_order)
+    if n_enc == 0:
+        return ""
+
+    top_n = 15  # features to show per encoding
+
+    fig, axes = plt.subplots(1, n_enc, figsize=(7 * n_enc, max(6, top_n * 0.45)),
+                             squeeze=False)
+    axes = axes[0]
+
+    for idx, enc in enumerate(encoding_order):
+        ax = axes[idx]
+        recs = by_encoding[enc]
+        model_names, ranks, n_total = _per_model_ranks(recs)
+
+        # Compute mean rank per feature and pick top-N (lowest mean rank)
+        all_features: set[str] = set()
+        for r in ranks.values():
+            all_features.update(r.keys())
+
+        mean_rank = {
+            f: np.mean([ranks[m].get(f, n_total) for m in model_names])
+            for f in all_features
+        }
+        top_features = sorted(mean_rank, key=mean_rank.get)[:top_n]
+
+        # Build matrix: rows=features, cols=models (values are ranks)
+        matrix = np.zeros((len(top_features), len(model_names)))
+        for i, feat in enumerate(top_features):
+            for j, model in enumerate(model_names):
+                matrix[i, j] = ranks[model].get(feat, n_total)
+
+        # Reversed colormap: low rank (1) = dark/important, high rank = light
+        im = ax.imshow(matrix, cmap='YlOrRd_r', aspect='auto',
+                       vmin=1, vmax=max(top_n, matrix.max()))
+
+        ax.set_xticks(np.arange(len(model_names)))
+        ax.set_xticklabels(
+            [MODEL_ABBREV.get(m, m) for m in model_names],
+            rotation=45, ha='right',
+        )
+        ax.set_yticks(np.arange(len(top_features)))
+        ax.set_yticklabels(top_features, fontsize=8)
+        ax.set_title(ENCODING_LABELS.get(enc, enc), fontsize=12, fontweight='bold')
+
+        # Annotate cells with rank number
+        for i in range(len(top_features)):
+            for j in range(len(model_names)):
+                rank_val = int(matrix[i, j])
+                text_color = 'white' if rank_val <= 5 else 'black'
+                ax.text(j, i, str(rank_val), ha='center', va='center',
+                        fontsize=8, fontweight='bold', color=text_color)
+
+        # Collect methods for subtitle
+        methods = sorted({r['method'] for r in recs})
+        method_labels = [IMPORTANCE_METHOD_LABELS.get(m, m) for m in methods]
+        ax.set_xlabel(f'Methods: {", ".join(method_labels)}', fontsize=9, color='#666')
+
+    fig.suptitle('Feature Importance Ranks: Top Features × Models\n'
+                 '(1 = most important within each model)',
+                 fontsize=14, fontweight='bold')
+    plt.tight_layout(rect=[0, 0, 1, 0.93])
+    return fig_to_base64(fig)
+
+
+def create_importance_bump_chart(importance_records: list[dict], top_n: int = 10) -> str:
+    """
+    Create a bump chart showing how top features' ranks change across models.
+
+    Each line represents a feature; the x-axis shows models and the y-axis
+    shows rank (1 at top).  Flat lines = consistent importance; steep lines =
+    model-specific importance.
+
+    Parameters
+    ----------
+    importance_records : list[dict]
+        Records from :func:`load_feature_importance_data`.
+    top_n : int
+        Number of top features to show per encoding.
+
+    Returns
+    -------
+    str
+        Base64-encoded PNG image string, or empty string if no data.
+    """
+    if not importance_records:
+        return ""
+
+    by_encoding, encoding_order = _group_importance_by_encoding(importance_records)
+    n_enc = len(encoding_order)
+    if n_enc == 0:
+        return ""
+
+    fig, axes = plt.subplots(1, n_enc, figsize=(6 * n_enc, max(5, top_n * 0.5)),
+                             squeeze=False)
+    axes = axes[0]
+
+    # Use a colormap with enough distinct colours
+    cmap = plt.cm.get_cmap('tab10' if top_n <= 10 else 'tab20', top_n)
+
+    for idx, enc in enumerate(encoding_order):
+        ax = axes[idx]
+        recs = by_encoding[enc]
+        model_names, ranks, n_total = _per_model_ranks(recs)
+
+        # Compute mean rank to select top-N features
+        all_features: set[str] = set()
+        for r in ranks.values():
+            all_features.update(r.keys())
+
+        mean_rank = {
+            f: np.mean([ranks[m].get(f, n_total) for m in model_names])
+            for f in all_features
+        }
+        top_features = sorted(mean_rank, key=mean_rank.get)[:top_n]
+
+        x = np.arange(len(model_names))
+
+        for fi, feat in enumerate(top_features):
+            y = [ranks[m].get(feat, n_total) for m in model_names]
+            color = cmap(fi)
+            ax.plot(x, y, marker='o', linewidth=2, markersize=6,
+                    color=color, label=feat, alpha=0.85, zorder=3)
+            # Label the rightmost point
+            ax.annotate(feat, xy=(x[-1], y[-1]),
+                        xytext=(6, 0), textcoords='offset points',
+                        fontsize=7, va='center', color=color,
+                        fontweight='bold')
+
+        ax.set_xticks(x)
+        ax.set_xticklabels(
+            [MODEL_ABBREV.get(m, m) for m in model_names],
+            rotation=45, ha='right', fontsize=10,
+        )
+        ax.set_ylabel('Rank (1 = most important)', fontsize=10)
+        ax.set_title(ENCODING_LABELS.get(enc, enc), fontsize=12, fontweight='bold')
+        ax.invert_yaxis()  # Rank 1 at top
+        ax.set_ylim(top_n + 1.5, 0.5)  # A little padding
+        ax.grid(axis='y', alpha=0.3, linestyle='--')
+        ax.set_xlim(-0.3, len(model_names) - 1 + 0.3)
+
+        # Expand right margin for labels
+        ax.margins(x=0.15)
+
+        # Methods subtitle
+        methods = sorted({r['method'] for r in recs})
+        method_labels = [IMPORTANCE_METHOD_LABELS.get(m, m) for m in methods]
+        ax.set_xlabel(f'Methods: {", ".join(method_labels)}', fontsize=9, color='#666')
+
+    fig.suptitle('Feature Rank Consistency Across Models\n'
+                 '(flat lines = robust importance across model types)',
+                 fontsize=14, fontweight='bold')
+    plt.tight_layout(rect=[0, 0, 0.88, 0.92])
+    return fig_to_base64(fig)
+
+
+def create_consensus_features_table(importance_records: list[dict], top_n: int = 10) -> str:
+    """
+    Create an HTML table showing consensus top features across models.
+
+    For each encoding, features are ranked per model, then a consensus score
+    (mean rank) is computed.  Features that appear in the top-10 for multiple
+    models are highlighted.
+
+    Parameters
+    ----------
+    importance_records : list[dict]
+        Records from :func:`load_feature_importance_data`.
+    top_n : int
+        Number of consensus features to show per encoding.
+
+    Returns
+    -------
+    str
+        HTML table string, or empty string if no data.
+    """
+    if not importance_records:
+        return ""
+
+    by_encoding: dict[str, list[dict]] = {}
+    for rec in importance_records:
+        by_encoding.setdefault(rec['encoding'], []).append(rec)
+
+    encoding_order = _sorted_keys(list(by_encoding.keys()), ENCODING_ORDER)
+    tables_html: list[str] = []
+
+    for enc in encoding_order:
+        recs = by_encoding[enc]
+        n_models = len(recs)
+
+        # For each model, rank features by importance (rank 1 = most important)
+        per_model_ranks: dict[str, dict[str, int]] = {}
+        for rec in recs:
+            sorted_idx = np.argsort(-rec['importance_mean'])  # descending
+            ranks = {}
+            for rank, fi in enumerate(sorted_idx, start=1):
+                ranks[rec['feature_names'][fi]] = rank
+            per_model_ranks[rec['model_name']] = ranks
+
+        # Gather all features
+        all_features = set()
+        for ranks in per_model_ranks.values():
+            all_features.update(ranks.keys())
+
+        # Compute consensus score = mean rank (lower = more important)
+        consensus: list[dict] = []
+        for feat in all_features:
+            ranks_list = [
+                per_model_ranks[m].get(feat, len(all_features))
+                for m in per_model_ranks
+            ]
+            top10_count = sum(1 for r in ranks_list if r <= 10)
+
+            # Also get mean importance for display
+            imp_vals = []
+            for rec in recs:
+                if feat in rec['feature_names']:
+                    fi = list(rec['feature_names']).index(feat)
+                    imp_vals.append(float(rec['importance_mean'][fi]))
+            mean_imp = np.mean(imp_vals) if imp_vals else 0.0
+
+            consensus.append({
+                'feature': feat,
+                'mean_rank': np.mean(ranks_list),
+                'top10_count': top10_count,
+                'mean_importance': mean_imp,
+            })
+
+        consensus.sort(key=lambda x: x['mean_rank'])
+        top = consensus[:top_n]
+
+        # Collect methods present
+        methods = sorted({r['method'] for r in recs})
+        method_labels = [IMPORTANCE_METHOD_LABELS.get(m, m) for m in methods]
+
+        rows = []
+        for i, item in enumerate(top, start=1):
+            highlight = ' style="background-color: #e8f5e9; font-weight: bold;"' if item['top10_count'] == n_models else ''
+            rows.append(
+                f'<tr{highlight}>'
+                f'<td>{i}</td>'
+                f'<td>{item["feature"]}</td>'
+                f'<td>{item["mean_rank"]:.1f}</td>'
+                f'<td>{item["top10_count"]}/{n_models}</td>'
+                f'<td>{item["mean_importance"]:.4f}</td>'
+                f'</tr>'
+            )
+
+        tables_html.append(f"""
+        <h4>{ENCODING_LABELS.get(enc, enc)} <span style="font-size: 0.8rem; color: #666; font-weight: normal;">({', '.join(method_labels)})</span></h4>
+        <table class="stats-table" style="margin-bottom: 20px;">
+            <thead>
+                <tr>
+                    <th>Rank</th>
+                    <th>Feature</th>
+                    <th>Mean Rank</th>
+                    <th>In Top-10</th>
+                    <th>Mean Importance</th>
+                </tr>
+            </thead>
+            <tbody>
+                {''.join(rows)}
+            </tbody>
+        </table>
+        """)
+
+    return '\n'.join(tables_html)
+
+
+# =============================================================================
 # MATPLOTLIB PLOTTING FUNCTIONS
 # =============================================================================
 
@@ -1159,6 +1558,13 @@ def create_box_plots(seed_df: pd.DataFrame, dataset: str) -> str:
     
     encodings = _sorted_keys(list(df['encoding'].unique()), ENCODING_ORDER)
     models = _sorted_keys(list(df['model'].unique()), MODEL_ORDER)
+    
+    if not models:
+        fig, ax = plt.subplots(figsize=(6, 2))
+        ax.text(0.5, 0.5, f'No data for {DATASET_LABELS.get(dataset, dataset)}',
+                ha='center', va='center', fontsize=12)
+        ax.axis('off')
+        return fig_to_base64(fig)
     
     n_cols = min(3, len(models))
     n_rows = max(1, -(-len(models) // n_cols))  # ceil division
@@ -1420,7 +1826,14 @@ def create_three_way_comparison_chart(summary_df: pd.DataFrame) -> str:
 
 def create_dataset_improvement_chart(stats_results: dict) -> str:
     """Create heatmap showing improvement from Noah to Cleaned dataset."""
-    effects_df = stats_results['dataset_effects']
+    effects_df = stats_results.get('dataset_effects', pd.DataFrame())
+    
+    if len(effects_df) == 0 or 'improvement' not in effects_df.columns:
+        fig, ax = plt.subplots(figsize=(6, 2))
+        ax.text(0.5, 0.5, 'Dataset improvement data not available\n(requires both Noah and Cleaned datasets)',
+                ha='center', va='center', fontsize=11)
+        ax.axis('off')
+        return fig_to_base64(fig)
     
     # Pivot for visualization
     pivot = effects_df.pivot(index='model', columns='encoding', values='improvement')
@@ -2171,6 +2584,7 @@ def generate_html_report(
     output_path: Path,
     species_transfer_df: Optional[pd.DataFrame] = None,
     species_transfer_stats: Optional[dict] = None,
+    importance_records: Optional[list[dict]] = None,
 ) -> None:
     """Generate the complete HTML report."""
     
@@ -2308,7 +2722,11 @@ def generate_html_report(
         </section>
         '''
         
-        avg_improvement = stats_results['dataset_effects']['improvement'].mean()
+        effects_df = stats_results.get('dataset_effects', pd.DataFrame())
+        if len(effects_df) > 0 and 'improvement' in effects_df.columns:
+            avg_improvement = effects_df['improvement'].mean()
+        else:
+            avg_improvement = 0.0
         standard_stats_section = f'''
         <section class="section">
             <h2>📊 Statistical Analysis</h2>
@@ -2341,6 +2759,89 @@ def generate_html_report(
                 across all model-encoding combinations. This demonstrates that <strong>data quantity matters</strong> 
                 for variant effect prediction, and collecting more validated mutation data can significantly improve 
                 model accuracy.</p>
+            </div>
+        </section>
+        '''
+    
+    # ---- Feature Importance section ----
+    feature_importance_section = ""
+    if importance_records:
+        print("Generating feature importance plots...")
+        importance_heatmap = create_importance_heatmap(importance_records)
+        importance_bump = create_importance_bump_chart(importance_records)
+        consensus_table = create_consensus_features_table(importance_records)
+        
+        # Pre-compute img tags (avoids nested f-string issues)
+        if importance_heatmap:
+            heatmap_img_tag = f'<img src="{importance_heatmap}" alt="Feature Importance Rank Heatmap">'
+        else:
+            heatmap_img_tag = '<p><em>No importance data available for heatmap.</em></p>'
+        if importance_bump:
+            bump_img_tag = f'<img src="{importance_bump}" alt="Feature Importance Bump Chart">'
+        else:
+            bump_img_tag = '<p><em>No importance data available for bump chart.</em></p>'
+        
+        # Build methods summary text
+        methods_found = sorted({r['method'] for r in importance_records})
+        methods_desc_parts = []
+        for m in methods_found:
+            if m == 'shap':
+                methods_desc_parts.append('<strong>SHAP</strong> (tree-based models: LightGBM, Random Forest)')
+            elif m == 'coefficient':
+                methods_desc_parts.append('<strong>Coefficient magnitude</strong> (linear models: Logistic Regression, SVM-Linear)')
+            elif m == 'permutation':
+                methods_desc_parts.append('<strong>Permutation importance</strong> (non-linear models without built-in importance: SVM-RBF, KNN)')
+            elif m == 'builtin':
+                methods_desc_parts.append('<strong>Built-in feature importance</strong> (tree-based models)')
+        methods_list_html = ''.join(f'<li>{p}</li>' for p in methods_desc_parts)
+        
+        n_models = len({r['model_name'] for r in importance_records})
+        n_encodings = len({r['encoding'] for r in importance_records})
+        encoding_list = ', '.join(
+            ENCODING_LABELS.get(e, e)
+            for e in _sorted_keys(list({r['encoding'] for r in importance_records}), ENCODING_ORDER)
+        )
+        
+        feature_importance_section = f'''
+        <section class="section">
+            <h2>🔍 Feature Importance Analysis</h2>
+            
+            <p>Feature importance was computed for <strong>{n_models} models</strong> across 
+            <strong>{n_encodings} interpretable encodings</strong> ({encoding_list}).
+            Different importance methods were used depending on the model type:</p>
+            <ul style="margin-left: 20px; font-size: 0.95rem; margin-bottom: 15px;">
+                {methods_list_html}
+            </ul>
+            <p style="font-size: 0.9rem; color: #666;">Note: Only encodings with named, interpretable features 
+            are shown. Sequence-based encodings (ordinal, one-hot, full-sequence) are omitted as their feature 
+            indices lack biological meaning.</p>
+            
+            <h3>Feature Rank Heatmap</h3>
+            <p>Each cell shows the feature's <strong>rank</strong> within that model (1 = most important).
+            Using ranks instead of raw importance values makes columns directly comparable despite different
+            importance scales across methods (SHAP, coefficients, permutation). Darker cells indicate higher importance.</p>
+            {heatmap_img_tag}
+            
+            <h3>Rank Consistency Across Models</h3>
+            <p>The bump chart below tracks how each feature's rank changes across models.
+            <strong>Flat lines</strong> indicate features that are consistently important regardless of model type —
+            these are the most robust predictors. <strong>Steep lines</strong> indicate features that are important
+            for specific model types only.</p>
+            {bump_img_tag}
+            
+            <h3>Consensus Top Features</h3>
+            <p>Features ranked by mean rank across all models for each encoding. 
+            <span style="background-color: #e8f5e9; padding: 2px 6px;">Highlighted rows</span> indicate 
+            features that appear in the top-10 for <em>all</em> models — these are the most robustly important 
+            features regardless of model choice.</p>
+            {consensus_table}
+            
+            <div class="key-finding">
+                <h4>🔍 Feature Importance Insights</h4>
+                <p>Features that consistently rank highly across different model types (SHAP for trees, 
+                coefficients for linear models, permutation for others) represent the most robust 
+                predictors of variant effects. Cross-model agreement strengthens confidence that 
+                these features capture genuine biological signal rather than model-specific artefacts.</p>
             </div>
         </section>
         '''
@@ -3171,6 +3672,9 @@ def generate_html_report(
         <!-- Statistical Analysis -->
         {standard_stats_section}
         
+        <!-- Feature Importance Analysis -->
+        {feature_importance_section}
+        
         {"" if not has_species_transfer else f'''
         <!-- Species Transfer Analysis -->
         <section class="section">
@@ -3575,6 +4079,14 @@ def main() -> None:
         seed_df = pd.DataFrame()
         stats_results = {}
         
+        # Load feature importance data if available
+        print("🔍 Loading feature importance data...")
+        importance_records = load_feature_importance_data(results_dir)
+        if importance_records:
+            print(f"   Found {len(importance_records)} importance results")
+        else:
+            print("   No feature importance data found")
+        
         generate_html_report(
             summary_df, 
             seed_df, 
@@ -3582,6 +4094,7 @@ def main() -> None:
             output_path,
             species_transfer_df=species_transfer_df,
             species_transfer_stats=species_transfer_stats,
+            importance_records=importance_records or None,
         )
     else:
         # Standard comparison report (with optional species transfer section)
@@ -3603,6 +4116,14 @@ def main() -> None:
         else:
             print("   No species transfer experiments found (run with --species-transfer to generate)")
         
+        # Load feature importance data if available
+        print("🔍 Loading feature importance data...")
+        importance_records = load_feature_importance_data(results_dir)
+        if importance_records:
+            print(f"   Found {len(importance_records)} importance results")
+        else:
+            print("   No feature importance data found")
+        
         print("🎨 Generating report...")
         generate_html_report(
             summary_df, 
@@ -3611,6 +4132,7 @@ def main() -> None:
             output_path,
             species_transfer_df=species_transfer_df if len(species_transfer_df) > 0 else None,
             species_transfer_stats=species_transfer_stats,
+            importance_records=importance_records or None,
         )
     
     print(f"\n🎉 Done! Open the report in your browser:")
