@@ -68,7 +68,9 @@ python scripts/run_comparison.py \
     --inner-folds 5 \
     --n-trials 50 \
     --n-jobs 64 \
-    --verbose 1
+    --verbose 1 \
+    --feature-importance \
+    --save-models
 
 EXIT_CODE=$?
 
