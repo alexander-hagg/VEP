@@ -33,6 +33,7 @@ from vep.training.cross_validation import (
     nested_cross_validation,
     simple_cross_validation,
     species_transfer_cv,
+    save_hyperparameters,
 )
 from vep.training.evaluation import compute_metrics, aggregate_results
 
@@ -46,28 +47,34 @@ def _encode_features(
     encoding: str,
     wt_sequences: dict,
     verbose: int = 0,
-) -> tuple[np.ndarray, np.ndarray, int]:
+) -> tuple[np.ndarray, np.ndarray, int, Optional[list[str]]]:
     """
     Encode features for a given encoding strategy.
     
     Returns
     -------
     tuple
-        (X, y, n_features)
+        (X, y, n_features, feature_names)
+        feature_names is None for sequence-based encodings.
     """
+    feature_names: Optional[list[str]] = None
+    
     if encoding == 'engineered':
         encoder = EngineeredFeatureEncoder()
         X = encoder.fit_transform(df)
+        feature_names = encoder.get_feature_names_out()
         if verbose:
             print(f"  Engineered features: {encoder.n_features_}")
     elif encoding == 'engineered_original':
         encoder = NoahOriginalFeatureEncoder()
         X = encoder.fit_transform(df)
+        feature_names = encoder.feature_names_
         if verbose:
             print(f"  Noah's original features: {encoder.n_features_}")
     elif encoding == 'combined':
         encoder = CombinedFeatureEncoder()
         X = encoder.fit_transform(df)
+        feature_names = encoder.get_feature_names_out()
         if verbose:
             print(f"  Combined features: {encoder.n_features_}")
     else:
@@ -77,7 +84,7 @@ def _encode_features(
     y = encoder.get_labels(df)
     n_features = X.shape[1]
     
-    return X, y, n_features
+    return X, y, n_features, feature_names
 
 
 def precompute_feature_cache(
@@ -85,7 +92,7 @@ def precompute_feature_cache(
     encodings: list[str],
     wt_sequences: dict,
     verbose: int = 0,
-) -> dict[str, tuple[np.ndarray, np.ndarray, int]]:
+) -> dict[str, tuple[np.ndarray, np.ndarray, int, Optional[list[str]]]]:
     """
     Pre-compute features for all encodings to avoid redundant extraction.
     
@@ -107,7 +114,7 @@ def precompute_feature_cache(
     Returns
     -------
     dict
-        Mapping from encoding name to (X, y, n_features) tuple
+        Mapping from encoding name to (X, y, n_features, feature_names) tuple
     """
     cache = {}
     
@@ -119,8 +126,8 @@ def precompute_feature_cache(
             print(f"  Computing {encoding}...", end=" ", flush=True)
         
         try:
-            X, y, n_features = _encode_features(df, encoding, wt_sequences, verbose=0)
-            cache[encoding] = (X, y, n_features)
+            X, y, n_features, feature_names = _encode_features(df, encoding, wt_sequences, verbose=0)
+            cache[encoding] = (X, y, n_features, feature_names)
             if verbose:
                 print(f"✓ ({n_features} features)")
         except Exception as e:
@@ -149,7 +156,9 @@ def run_experiment(
     output_dir: Optional[str | Path] = None,
     n_jobs: int = -1,
     verbose: int = 1,
-    _cached_features: Optional[tuple[np.ndarray, np.ndarray, int]] = None,
+    _cached_features: Optional[tuple[np.ndarray, np.ndarray, int, Optional[list[str]]]] = None,
+    save_models: bool = False,
+    compute_feature_importance: bool = False,
 ) -> dict:
     """
     Run a single experiment.
@@ -200,7 +209,7 @@ def run_experiment(
     
     # Use cached features if provided, otherwise compute them
     if _cached_features is not None:
-        X, y, n_features = _cached_features
+        X, y, n_features, feature_names = _cached_features
         if verbose:
             print(f"\n📦 Using cached features")
             print(f"  Encoding: {encoding}")
@@ -226,7 +235,7 @@ def run_experiment(
             print(f"  Encoding: {encoding}")
         
         wt_sequences = load_wildtype_sequences()
-        X, y, n_features = _encode_features(df, encoding, wt_sequences, verbose=verbose)
+        X, y, n_features, feature_names = _encode_features(df, encoding, wt_sequences, verbose=verbose)
         
         if verbose:
             print(f"  ✓ Feature matrix: {X.shape}")
@@ -239,7 +248,6 @@ def run_experiment(
             print(f"\n⏭️  SKIPPING - Result already exists")
             print(f"  File: {output_file.name}")
         # Load existing result
-        import json
         with open(output_file, 'r') as f:
             existing = json.load(f)
             if verbose:
@@ -257,7 +265,7 @@ def run_experiment(
         print(f"  HP trials: {n_trials}")
         print(f"  Total model fits: {len(seeds if seeds else DEFAULT_SEEDS) * n_outer_folds * (n_inner_folds * n_trials + 1)}")
     
-    result = nested_cross_validation(
+    result, importance_result = nested_cross_validation(
         X, y,
         model_name=model_name,
         encoding=encoding,
@@ -268,6 +276,10 @@ def run_experiment(
         n_trials=n_trials,
         n_jobs=n_jobs,
         verbose=verbose,
+        feature_names=feature_names,
+        compute_feature_importance=compute_feature_importance,
+        save_models=save_models,
+        output_dir=output_dir,
     )
     
     if verbose:
@@ -280,6 +292,38 @@ def run_experiment(
     
     if verbose:
         print(f"  💾 Saved: {output_file.name}")
+    
+    # Save hyperparameters
+    hp_file = output_dir / f'{encoding}_{model_name}_{data_source}_hyperparams.json'
+    save_hyperparameters(result, hp_file)
+    if verbose:
+        print(f"  💾 Hyperparameters: {hp_file.name}")
+    
+    # Save feature importance results
+    if importance_result is not None:
+        imp_file = output_dir / f'{encoding}_{model_name}_{data_source}_importance.json'
+        with open(imp_file, 'w') as f:
+            json.dump(importance_result.to_dict(), f, indent=2)
+        if verbose:
+            print(f"  💾 Feature importance: {imp_file.name}")
+        
+        # Save importance bar plot
+        try:
+            from vep.training.evaluation import plot_feature_importance
+            import matplotlib.pyplot as plt
+            fig = plot_feature_importance(importance_result, top_n=20)
+            if fig is not None:
+                fig_path = output_dir / f'{encoding}_{model_name}_{data_source}_importance.png'
+                fig.savefig(fig_path, dpi=150, bbox_inches='tight')
+                # Also save as PDF
+                pdf_path = fig_path.with_suffix('.pdf')
+                fig.savefig(pdf_path, dpi=150, bbox_inches='tight')
+                plt.close(fig)
+                if verbose:
+                    print(f"  📊 Importance plot: {fig_path.name} (+ PDF)")
+        except Exception as e:
+            if verbose:
+                print(f"  ⚠️  Could not save importance plot: {e}")
     
     return result.to_dict()
 
@@ -295,6 +339,8 @@ def run_comparison(
     output_dir: Optional[str | Path] = None,
     n_jobs: int = -1,
     verbose: int = 1,
+    save_models: bool = False,
+    compute_feature_importance: bool = False,
 ) -> pd.DataFrame:
     """
     Run full comparison experiment.
@@ -418,6 +464,8 @@ def run_comparison(
                 n_jobs=n_jobs,
                 verbose=verbose,
                 _cached_features=cached_data,  # Pass pre-computed features
+                save_models=save_models,
+                compute_feature_importance=compute_feature_importance,
             )
             exp_time = time.time() - exp_start
             if verbose:
@@ -489,18 +537,18 @@ def _encode_features_with_species(
     encoding: str,
     wt_sequences: dict,
     verbose: int = 0,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, int]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, int, Optional[list[str]]]:
     """
     Encode features and preserve species information.
     
     Returns
     -------
     tuple
-        (X, y, species, n_features)
+        (X, y, species, n_features, feature_names)
     """
-    X, y, n_features = _encode_features(df, encoding, wt_sequences, verbose=verbose)
+    X, y, n_features, feature_names = _encode_features(df, encoding, wt_sequences, verbose=verbose)
     species = df['species'].values
-    return X, y, species, n_features
+    return X, y, species, n_features, feature_names
 
 
 def run_species_transfer_experiment(
@@ -514,7 +562,9 @@ def run_species_transfer_experiment(
     output_dir: Optional[str | Path] = None,
     n_jobs: int = -1,
     verbose: int = 1,
-    _cached_features: Optional[tuple[np.ndarray, np.ndarray, np.ndarray, int]] = None,
+    _cached_features: Optional[tuple[np.ndarray, np.ndarray, np.ndarray, int, Optional[list[str]]]] = None,
+    save_models: bool = False,
+    compute_feature_importance: bool = False,
 ) -> dict:
     """
     Run species transfer experiment for a single model/encoding combination.
@@ -572,7 +622,7 @@ def run_species_transfer_experiment(
     
     # Use cached features if provided, otherwise compute them
     if _cached_features is not None:
-        X, y, species, n_features = _cached_features
+        X, y, species, n_features, feature_names = _cached_features
         if verbose:
             print(f"\n📦 Using cached features")
             print(f"  Encoding: {encoding}")
@@ -591,7 +641,7 @@ def run_species_transfer_experiment(
         
         # Encode features with species
         wt_sequences = load_wildtype_sequences()
-        X, y, species, n_features = _encode_features_with_species(
+        X, y, species, n_features, feature_names = _encode_features_with_species(
             df, encoding, wt_sequences, verbose=verbose
         )
     
@@ -601,7 +651,6 @@ def run_species_transfer_experiment(
         if verbose:
             print(f"\n⏭️  SKIPPING - Result already exists")
             print(f"  File: {output_file.name}")
-        import json
         with open(output_file, 'r') as f:
             existing = json.load(f)
             if verbose:
@@ -611,7 +660,7 @@ def run_species_transfer_experiment(
             return existing
     
     # Run species transfer CV
-    result = species_transfer_cv(
+    result, importance_dict = species_transfer_cv(
         X, y, species,
         model_name=model_name,
         encoding=encoding,
@@ -622,6 +671,10 @@ def run_species_transfer_experiment(
         n_trials=n_trials,
         n_jobs=n_jobs,
         verbose=verbose,
+        feature_names=feature_names,
+        compute_feature_importance=compute_feature_importance,
+        save_models=save_models,
+        output_dir=output_dir,
     )
     
     if verbose:
@@ -636,6 +689,38 @@ def run_species_transfer_experiment(
     if verbose:
         print(f"  💾 Saved: {output_file.name}")
     
+    # Save hyperparameters
+    hp_file = output_dir / f'species_transfer_{encoding}_{model_name}_{data_source}_hyperparams.json'
+    save_hyperparameters(result, hp_file)
+    if verbose:
+        print(f"  💾 Hyperparameters: {hp_file.name}")
+    
+    # Save feature importance results per condition
+    if importance_dict is not None:
+        for cond, imp_result in importance_dict.items():
+            imp_file = output_dir / f'species_transfer_{encoding}_{model_name}_{data_source}_{cond}_importance.json'
+            with open(imp_file, 'w') as f:
+                json.dump(imp_result.to_dict(), f, indent=2)
+            if verbose:
+                print(f"  💾 Feature importance ({cond}): {imp_file.name}")
+            
+            try:
+                from vep.training.evaluation import plot_feature_importance
+                import matplotlib.pyplot as plt
+                fig = plot_feature_importance(imp_result, top_n=20)
+                if fig is not None:
+                    fig_path = output_dir / f'species_transfer_{encoding}_{model_name}_{data_source}_{cond}_importance.png'
+                    fig.savefig(fig_path, dpi=150, bbox_inches='tight')
+                    # Also save as PDF
+                    pdf_path = fig_path.with_suffix('.pdf')
+                    fig.savefig(pdf_path, dpi=150, bbox_inches='tight')
+                    plt.close(fig)
+                    if verbose:
+                        print(f"  📊 Importance plot ({cond}): {fig_path.name} (+ PDF)")
+            except Exception as e:
+                if verbose:
+                    print(f"  ⚠️  Could not save importance plot for {cond}: {e}")
+    
     return result.to_dict()
 
 
@@ -644,14 +729,14 @@ def precompute_species_transfer_cache(
     encodings: list[str],
     wt_sequences: dict,
     verbose: int = 0,
-) -> dict[str, tuple[np.ndarray, np.ndarray, np.ndarray, int]]:
+) -> dict[str, tuple[np.ndarray, np.ndarray, np.ndarray, int, Optional[list[str]]]]:
     """
     Pre-compute features with species for species transfer experiments.
     
     Returns
     -------
     dict
-        Mapping from encoding name to (X, y, species, n_features) tuple
+        Mapping from encoding name to (X, y, species, n_features, feature_names) tuple
     """
     cache = {}
     
@@ -663,9 +748,9 @@ def precompute_species_transfer_cache(
             print(f"  Computing {encoding}...", end=" ", flush=True)
         
         try:
-            X, y, n_features = _encode_features(df, encoding, wt_sequences, verbose=0)
+            X, y, n_features, feature_names = _encode_features(df, encoding, wt_sequences, verbose=0)
             species = df['species'].values
-            cache[encoding] = (X, y, species, n_features)
+            cache[encoding] = (X, y, species, n_features, feature_names)
             if verbose:
                 print(f"✓ ({n_features} features)")
         except Exception as e:
@@ -689,6 +774,8 @@ def run_species_transfer_comparison(
     output_dir: Optional[str | Path] = None,
     n_jobs: int = -1,
     verbose: int = 1,
+    save_models: bool = False,
+    compute_feature_importance: bool = False,
 ) -> pd.DataFrame:
     """
     Run species transfer experiments across multiple models and encodings.
@@ -777,6 +864,8 @@ def run_species_transfer_comparison(
                 n_jobs=n_jobs,
                 verbose=verbose,
                 _cached_features=cached_data,
+                save_models=save_models,
+                compute_feature_importance=compute_feature_importance,
             )
             results.append(result)
         except Exception as e:

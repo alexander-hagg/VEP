@@ -239,6 +239,7 @@ class Config:
     results_dir: Path = field(default_factory=lambda: RESULTS_DIR)
     save_predictions: bool = True
     save_models: bool = False
+    compute_feature_importance: bool = False
     
     @classmethod
     def from_yaml(cls, path: str | Path) -> 'Config':
@@ -291,6 +292,7 @@ class Config:
             'results_dir': str(self.results_dir),
             'save_predictions': self.save_predictions,
             'save_models': self.save_models,
+            'compute_feature_importance': self.compute_feature_importance,
         }
 
 

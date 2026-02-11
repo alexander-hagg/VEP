@@ -273,6 +273,38 @@ def paired_comparison_test(
 # FEATURE IMPORTANCE ANALYSIS
 # =============================================================================
 
+# Tree-based model class names that support SHAP TreeExplainer
+_TREE_MODEL_CLASSES = (
+    'RandomForestClassifier',
+    'LGBMClassifier',
+    'GradientBoostingClassifier',
+    'XGBClassifier',
+    'CatBoostClassifier',
+)
+
+
+def is_tree_model(model_name_or_obj) -> bool:
+    """
+    Check whether a model (name or object) is tree-based.
+
+    Parameters
+    ----------
+    model_name_or_obj : str or object
+        Either a model registry name (e.g. ``'random_forest'``) or a
+        fitted model instance.
+
+    Returns
+    -------
+    bool
+    """
+    if isinstance(model_name_or_obj, str):
+        return model_name_or_obj in (
+            'random_forest', 'lightgbm', 'xgboost', 'catboost',
+            'gradient_boosting',
+        )
+    return model_name_or_obj.__class__.__name__ in _TREE_MODEL_CLASSES
+
+
 @dataclass
 class FeatureImportanceResult:
     """Results from feature importance analysis."""
@@ -341,19 +373,14 @@ class FeatureImportanceAnalyzer:
     
     def is_tree_model(self, model) -> bool:
         """Check if model is tree-based (supports SHAP TreeExplainer)."""
-        tree_classes = (
-            'RandomForestClassifier',
-            'LGBMClassifier',
-            'GradientBoostingClassifier',
-            'XGBClassifier',
-        )
-        return model.__class__.__name__ in tree_classes
+        return model.__class__.__name__ in _TREE_MODEL_CLASSES
     
     def compute_importance(
         self,
         model,
         X: np.ndarray,
         feature_names: Optional[list[str]] = None,
+        y: Optional[np.ndarray] = None,
     ) -> np.ndarray:
         """
         Compute feature importance for a single trained model.
@@ -361,16 +388,18 @@ class FeatureImportanceAnalyzer:
         Parameters
         ----------
         model : fitted sklearn/lightgbm model
-            Trained tree-based model
+            Trained model
         X : np.ndarray
             Data to explain (typically test set or sample)
         feature_names : list[str], optional
             Names of features
+        y : np.ndarray, optional
+            True labels, required for permutation importance
         
         Returns
         -------
         np.ndarray
-            Feature importance scores (mean absolute SHAP values)
+            Feature importance scores
         """
         if self._feature_names is None and feature_names is not None:
             self._feature_names = feature_names
@@ -378,40 +407,70 @@ class FeatureImportanceAnalyzer:
         if self.method == 'shap':
             return self._compute_shap_importance(model, X)
         else:
-            return self._compute_permutation_importance(model, X)
+            return self._compute_builtin_importance(model, X, y)
     
     def _compute_shap_importance(self, model, X: np.ndarray) -> np.ndarray:
         """Compute SHAP-based feature importance."""
+        # For CatBoost wrapper, unwrap to the inner model
+        shap_model = getattr(model, '_model', model)
         # Use TreeExplainer for tree-based models
-        explainer = shap.TreeExplainer(model)
+        explainer = shap.TreeExplainer(shap_model)
         shap_values = explainer.shap_values(X)
         
         # Handle different SHAP output formats
         if isinstance(shap_values, list):
-            # Multi-class: list of (n_samples, n_features) arrays
-            # Take mean absolute value across all classes
+            # Legacy SHAP: list of (n_samples, n_features) arrays per class
             shap_values = np.array(shap_values)  # (n_classes, n_samples, n_features)
             importance = np.mean(np.abs(shap_values), axis=(0, 1))  # (n_features,)
-            # Store for later visualization
+            self._fold_shap_values.append(shap_values)
+        elif isinstance(shap_values, np.ndarray) and shap_values.ndim == 3:
+            # SHAP >=0.50: single array (n_samples, n_features, n_classes)
+            importance = np.mean(np.abs(shap_values), axis=(0, 2))  # (n_features,)
             self._fold_shap_values.append(shap_values)
         else:
-            # Binary or single output
+            # Binary or single output: (n_samples, n_features)
             importance = np.mean(np.abs(shap_values), axis=0)
             self._fold_shap_values.append(shap_values)
         
         self._fold_importances.append(importance)
         return importance
     
-    def _compute_permutation_importance(self, model, X: np.ndarray) -> np.ndarray:
-        """Compute permutation-based feature importance (fallback)."""
-        from sklearn.inspection import permutation_importance
-        
-        # This requires y_test which we don't have here
-        # Return model's built-in feature importance instead
+    def _compute_builtin_importance(
+        self,
+        model,
+        X: np.ndarray,
+        y: Optional[np.ndarray] = None,
+    ) -> np.ndarray:
+        """Compute feature importance using the best available method.
+
+        Priority order:
+        1. ``feature_importances_`` — tree-based models
+        2. ``coef_`` — linear models (LogReg, linear SVM)
+        3. Permutation importance — any model (requires *y*)
+        4. Zero vector — last resort
+        """
         if hasattr(model, 'feature_importances_'):
             importance = model.feature_importances_
+            self.method = 'builtin'
+        elif hasattr(model, 'coef_'):
+            coef = model.coef_  # shape: (n_classes, n_features) or (1, n_features)
+            importance = np.mean(np.abs(coef), axis=0)
+            self.method = 'coefficient'
+        elif y is not None:
+            # Permutation importance (sklearn) — works for any estimator
+            from sklearn.inspection import permutation_importance
+            perm = permutation_importance(
+                model, X, y,
+                n_repeats=10,
+                random_state=0,
+                scoring='f1_macro',
+                n_jobs=1,
+            )
+            importance = perm.importances_mean
+            self.method = 'permutation'
         else:
             importance = np.zeros(X.shape[1])
+            self.method = 'none'
         
         self._fold_importances.append(importance)
         return importance
@@ -421,6 +480,7 @@ class FeatureImportanceAnalyzer:
         model,
         X_test: np.ndarray,
         feature_names: Optional[list[str]] = None,
+        y_test: Optional[np.ndarray] = None,
     ) -> None:
         """
         Add results from one CV fold.
@@ -433,8 +493,10 @@ class FeatureImportanceAnalyzer:
             Test data for this fold
         feature_names : list[str], optional
             Feature names
+        y_test : np.ndarray, optional
+            True labels for test data (needed for permutation importance)
         """
-        self.compute_importance(model, X_test, feature_names)
+        self.compute_importance(model, X_test, feature_names, y=y_test)
     
     def aggregate(
         self,
@@ -454,11 +516,21 @@ class FeatureImportanceAnalyzer:
         
         importances = np.array(self._fold_importances)  # (n_folds, n_features)
         
+        # Try to concatenate SHAP values across folds along the sample axis
+        aggregated_shap = None
+        if self._fold_shap_values:
+            try:
+                aggregated_shap = np.concatenate(self._fold_shap_values, axis=0)
+            except (ValueError, IndexError):
+                # Shapes are incompatible — store None; importance_mean/std are
+                # still valid since they are per-feature scalars
+                aggregated_shap = None
+        
         return FeatureImportanceResult(
             feature_names=self._feature_names or [f'feature_{i}' for i in range(importances.shape[1])],
             importance_mean=np.mean(importances, axis=0),
             importance_std=np.std(importances, axis=0),
-            shap_values=np.concatenate(self._fold_shap_values, axis=1) if self._fold_shap_values else None,
+            shap_values=aggregated_shap,
             model_name=model_name,
             encoding=encoding,
             n_folds=len(self._fold_importances),
@@ -522,7 +594,13 @@ def plot_feature_importance(
     ax.set_yticks(y_pos)
     ax.set_yticklabels(df['feature'])
     ax.invert_yaxis()  # Top feature at top
-    ax.set_xlabel('Mean |SHAP value|' if result.method == 'shap' else 'Importance')
+    _xlabel_map = {
+        'shap': 'Mean |SHAP value|',
+        'coefficient': 'Mean |Coefficient|',
+        'permutation': 'Permutation Importance (F1 drop)',
+        'builtin': 'Feature Importance',
+    }
+    ax.set_xlabel(_xlabel_map.get(result.method, 'Importance'))
     
     if title:
         ax.set_title(title)
@@ -535,6 +613,9 @@ def plot_feature_importance(
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
         fig.savefig(output_path, dpi=150, bbox_inches='tight')
+        # Also save as PDF
+        pdf_path = output_path.with_suffix('.pdf')
+        fig.savefig(pdf_path, dpi=150, bbox_inches='tight')
         plt.close(fig)
         return None
     
@@ -597,6 +678,9 @@ def plot_shap_summary(
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
         plt.savefig(output_path, dpi=150, bbox_inches='tight')
+        # Also save as PDF
+        pdf_path = output_path.with_suffix('.pdf')
+        plt.savefig(pdf_path, dpi=150, bbox_inches='tight')
         plt.close()
     else:
         plt.show()
@@ -669,6 +753,9 @@ def plot_species_transfer_comparison(
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
         fig.savefig(output_path, dpi=150, bbox_inches='tight')
+        # Also save as PDF
+        pdf_path = output_path.with_suffix('.pdf')
+        fig.savefig(pdf_path, dpi=150, bbox_inches='tight')
         plt.close(fig)
         return None
     

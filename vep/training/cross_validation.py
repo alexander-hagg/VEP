@@ -20,11 +20,16 @@ from sklearn.model_selection import StratifiedKFold, cross_val_score
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler, RobustScaler
 from sklearn.metrics import f1_score, classification_report, confusion_matrix
-from joblib import Parallel, delayed
+from joblib import Parallel, delayed, dump as joblib_dump
 from tqdm import tqdm
 
 from vep.config import DEFAULT_SEEDS, PRIMARY_SEED, SPECIES_TRANSFER_SEEDS
 from vep.models.registry import get_model, get_hyperparameter_space, AVAILABLE_MODELS
+from vep.training.evaluation import (
+    FeatureImportanceAnalyzer,
+    FeatureImportanceResult,
+    is_tree_model,
+)
 
 try:
     import optuna
@@ -53,6 +58,7 @@ class FoldResult:
     f1_score: float
     best_params: Optional[dict] = None
     cv_score: Optional[float] = None  # Inner CV score
+    model_path: Optional[str] = None  # Path to saved model file
 
 
 @dataclass
@@ -82,6 +88,7 @@ class ConditionFoldResult:
     f1_score: float
     best_params: Optional[dict] = None
     n_train_samples: int = 0
+    model_path: Optional[str] = None  # Path to saved model file
 
 
 @dataclass
@@ -276,7 +283,11 @@ def nested_cross_validation(
     n_jobs: int = 1,
     verbose: int = 1,
     save_predictions: bool = True,
-) -> NestedCVResult:
+    feature_names: Optional[list[str]] = None,
+    compute_feature_importance: bool = False,
+    save_models: bool = False,
+    output_dir: Optional[str | Path] = None,
+) -> tuple['NestedCVResult', Optional['FeatureImportanceResult']]:
     """
     Perform nested cross-validation with hyperparameter optimization.
     
@@ -310,11 +321,20 @@ def nested_cross_validation(
         Verbosity level
     save_predictions : bool
         Whether to save all predictions
+    feature_names : list[str], optional
+        Names of features in X (needed for feature importance analysis)
+    compute_feature_importance : bool
+        Whether to compute SHAP / built-in feature importance for tree models
+    save_models : bool
+        Whether to persist each outer-fold model to disk via joblib
+    output_dir : str or Path, optional
+        Base directory for saved models (required when save_models=True)
     
     Returns
     -------
-    NestedCVResult
-        Complete results including all folds and seeds
+    tuple[NestedCVResult, FeatureImportanceResult or None]
+        Complete results including all folds and seeds, plus optional
+        feature importance aggregated across all folds.
     """
     if seeds is None:
         seeds = DEFAULT_SEEDS
@@ -329,6 +349,25 @@ def nested_cross_validation(
     # Determine if model needs scaling
     model_config = AVAILABLE_MODELS.get(model_name)
     needs_scaling = model_config.requires_scaling if model_config else True
+    
+    # Prepare feature importance analyzer (if requested and model is tree-based)
+    importance_analyzer: Optional[FeatureImportanceAnalyzer] = None
+    if compute_feature_importance:
+        if is_tree_model(model_name):
+            try:
+                importance_analyzer = FeatureImportanceAnalyzer(method='shap')
+            except ImportError:
+                importance_analyzer = FeatureImportanceAnalyzer(method='builtin')
+        else:
+            importance_analyzer = FeatureImportanceAnalyzer(method='builtin')
+    
+    # Prepare model saving directory
+    model_save_dir: Optional[Path] = None
+    if save_models:
+        if output_dir is None:
+            raise ValueError("output_dir is required when save_models=True")
+        model_save_dir = Path(output_dir) / 'models' / f'{encoding}_{model_name}_{dataset_name}'
+        model_save_dir.mkdir(parents=True, exist_ok=True)
     
     for seed in (tqdm(seeds, desc="Seeds") if verbose else seeds):
         fold_results = []
@@ -370,6 +409,21 @@ def nested_cross_validation(
             y_pred = model.predict(X_test)
             fold_f1 = f1_score(y_test, y_pred, average='macro')
             
+            # Optional: save model to disk
+            saved_model_path: Optional[str] = None
+            if save_models and model_save_dir is not None:
+                model_file = model_save_dir / f'seed{seed}_fold{fold_idx}.joblib'
+                joblib_dump(model, model_file)
+                saved_model_path = str(model_file)
+            
+            # Optional: compute feature importance
+            if importance_analyzer is not None:
+                try:
+                    importance_analyzer.add_fold_result(model, X_test, feature_names, y_test=y_test)
+                except Exception as e:
+                    if verbose:
+                        print(f"  Warning: feature importance failed for fold {fold_idx}: {e}")
+            
             fold_results.append(FoldResult(
                 fold_idx=fold_idx,
                 train_indices=train_idx,
@@ -378,6 +432,7 @@ def nested_cross_validation(
                 y_pred=y_pred,
                 f1_score=fold_f1,
                 best_params=best_params,
+                model_path=saved_model_path,
             ))
         
         # Aggregate fold results
@@ -398,8 +453,19 @@ def nested_cross_validation(
         seed_results.append(seed_result)
         all_f1_scores.append(seed_result.mean_f1)
     
+    # Aggregate feature importance across folds (if computed)
+    importance_result: Optional[FeatureImportanceResult] = None
+    if importance_analyzer is not None and importance_analyzer._fold_importances:
+        try:
+            importance_result = importance_analyzer.aggregate(
+                model_name=model_name, encoding=encoding
+            )
+        except Exception as e:
+            if verbose:
+                print(f"  Warning: feature importance aggregation failed: {e}")
+    
     # Overall results
-    return NestedCVResult(
+    nested_cv_result = NestedCVResult(
         model_name=model_name,
         encoding=encoding,
         dataset_name=dataset_name,
@@ -413,6 +479,7 @@ def nested_cross_validation(
         n_inner_folds=n_inner_folds,
         n_seeds=len(seeds),
     )
+    return (nested_cv_result, importance_result)
 
 
 def _optimize_hyperparameters(
@@ -566,7 +633,11 @@ def species_transfer_cv(
     n_trials: int = 50,
     n_jobs: int = 1,
     verbose: int = 1,
-) -> SpeciesTransferResult:
+    feature_names: Optional[list[str]] = None,
+    compute_feature_importance: bool = False,
+    save_models: bool = False,
+    output_dir: Optional[str | Path] = None,
+) -> tuple[SpeciesTransferResult, Optional[dict[str, FeatureImportanceResult]]]:
     """
     Species transfer cross-validation experiment.
     
@@ -604,11 +675,21 @@ def species_transfer_cv(
         Parallel jobs (-1 for all cores)
     verbose : int
         Verbosity level
+    feature_names : list[str], optional
+        Feature names for importance analysis
+    compute_feature_importance : bool
+        Whether to compute feature importance
+    save_models : bool
+        Whether to save trained models to disk
+    output_dir : str or Path, optional
+        Directory to save models (required if save_models=True)
     
     Returns
     -------
-    SpeciesTransferResult
-        Complete results with all three conditions
+    tuple[SpeciesTransferResult, Optional[dict[str, FeatureImportanceResult]]]
+        A tuple of (species_transfer_result, importance_dict).
+        importance_dict maps condition name to FeatureImportanceResult;
+        None if importance was not computed.
     """
     if seeds is None:
         seeds = SPECIES_TRANSFER_SEEDS  # Default to 10 seeds
@@ -649,6 +730,22 @@ def species_transfer_cv(
     # Get model configuration
     model_config = AVAILABLE_MODELS.get(model_name)
     needs_scaling = model_config.requires_scaling if model_config else True
+    
+    # ---- Feature importance analyzers (one per condition) ----
+    condition_analyzers: dict[str, Optional[FeatureImportanceAnalyzer]] = {
+        'human_only': None, 'mouse_only': None, 'mixed': None,
+    }
+    if compute_feature_importance and feature_names is not None:
+        for cond in condition_analyzers:
+            condition_analyzers[cond] = FeatureImportanceAnalyzer(
+                method='shap' if is_tree_model(model_name) else 'builtin',
+            )
+    
+    # ---- Model save directory ----
+    model_save_dir: Optional[Path] = None
+    if save_models and output_dir is not None:
+        model_save_dir = Path(output_dir) / 'models' / f'{model_name}_{encoding}_{dataset_name}'
+        model_save_dir.mkdir(parents=True, exist_ok=True)
     
     # Extract human and mouse data
     X_human = X[human_indices]
@@ -699,6 +796,10 @@ def species_transfer_cv(
                 n_jobs=n_jobs,
                 needs_scaling=needs_scaling,
                 verbose=verbose > 1,
+                importance_analyzer=condition_analyzers['human_only'],
+                feature_names=feature_names,
+                save_models=save_models,
+                model_save_dir=model_save_dir,
             )
             
             # ===== CONDITION 2: Mouse-only =====
@@ -718,6 +819,10 @@ def species_transfer_cv(
                 n_jobs=n_jobs,
                 needs_scaling=needs_scaling,
                 verbose=verbose > 1,
+                importance_analyzer=condition_analyzers['mouse_only'],
+                feature_names=feature_names,
+                save_models=save_models,
+                model_save_dir=model_save_dir,
             )
             
             # ===== CONDITION 3: Mixed (Human train + ALL Mouse) =====
@@ -740,6 +845,10 @@ def species_transfer_cv(
                 n_jobs=n_jobs,
                 needs_scaling=needs_scaling,
                 verbose=verbose > 1,
+                importance_analyzer=condition_analyzers['mixed'],
+                feature_names=feature_names,
+                save_models=save_models,
+                model_save_dir=model_save_dir,
             )
             
             fold_results.append(SpeciesTransferFoldResult(
@@ -795,7 +904,21 @@ def species_transfer_cv(
         print(f"Mixed:       {result.mixed_mean_f1:.4f} ± {result.mixed_std_f1:.4f}")
         print(f"{'='*70}\n")
     
-    return result
+    # Aggregate feature importance per condition
+    importance_dict: Optional[dict[str, FeatureImportanceResult]] = None
+    if any(a is not None for a in condition_analyzers.values()):
+        importance_dict = {}
+        for cond, analyzer in condition_analyzers.items():
+            if analyzer is not None and analyzer._fold_importances:
+                try:
+                    importance_dict[cond] = analyzer.aggregate(
+                        model_name=model_name, encoding=encoding,
+                    )
+                except Exception as e:
+                    if verbose:
+                        print(f"  Warning: importance aggregation failed for {cond}: {e}")
+    
+    return (result, importance_dict)
 
 
 def _train_and_evaluate_condition(
@@ -814,6 +937,10 @@ def _train_and_evaluate_condition(
     n_jobs: int,
     needs_scaling: bool,
     verbose: bool = False,
+    importance_analyzer: Optional[FeatureImportanceAnalyzer] = None,
+    feature_names: Optional[list[str]] = None,
+    save_models: bool = False,
+    model_save_dir: Optional[Path] = None,
 ) -> ConditionFoldResult:
     """
     Train a model on given training data and evaluate on test data.
@@ -851,6 +978,21 @@ def _train_and_evaluate_condition(
     y_pred = model.predict(X_test_scaled)
     fold_f1 = f1_score(y_test, y_pred, average='macro')
     
+    # Optional: save model to disk
+    saved_model_path: Optional[str] = None
+    if save_models and model_save_dir is not None:
+        model_file = model_save_dir / f'{condition}_seed{seed}_fold{fold_idx}.joblib'
+        joblib_dump(model, model_file)
+        saved_model_path = str(model_file)
+    
+    # Optional: compute feature importance
+    if importance_analyzer is not None:
+        try:
+            importance_analyzer.add_fold_result(model, X_test_scaled, feature_names, y_test=y_test)
+        except Exception as e:
+            if verbose:
+                print(f"    Warning: feature importance failed for {condition} fold {fold_idx}: {e}")
+    
     if verbose:
         print(f"    {condition}: F1={fold_f1:.4f} (train={len(y_train)}, test={len(y_test)})")
     
@@ -864,6 +1006,7 @@ def _train_and_evaluate_condition(
         f1_score=fold_f1,
         best_params=best_params,
         n_train_samples=len(y_train),
+        model_path=saved_model_path,
     )
 
 
@@ -904,3 +1047,101 @@ def _aggregate_species_transfer_seed(
         mouse_only_report=classification_report(mouse_only_y_true, mouse_only_y_pred, output_dict=True),
         mixed_report=classification_report(mixed_y_true, mixed_y_pred, output_dict=True),
     )
+
+
+# =============================================================================
+# HYPERPARAMETER SAVING
+# =============================================================================
+
+def save_hyperparameters(
+    result: NestedCVResult | SpeciesTransferResult,
+    output_path: str | Path,
+) -> None:
+    """
+    Save per-fold best hyperparameters to a standalone JSON file.
+
+    Parameters
+    ----------
+    result : NestedCVResult or SpeciesTransferResult
+        Completed cross-validation result whose ``FoldResult``
+        (or ``ConditionFoldResult``) objects carry ``best_params``.
+    output_path : str or Path
+        Destination JSON file path.
+    """
+    if not isinstance(result, (NestedCVResult, SpeciesTransferResult)):
+        raise TypeError(
+            f"result is {type(result)}, but expected NestedCVResult or SpeciesTransferResult"
+        )
+
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    data: dict = {
+        'model_name': result.model_name,
+        'encoding': result.encoding,
+        'dataset_name': result.dataset_name,
+        'timestamp': result.timestamp,
+        'seeds': {},
+    }
+
+    if isinstance(result, NestedCVResult):
+        data['overall_mean_f1'] = result.overall_mean_f1
+        data['overall_std_f1'] = result.overall_std_f1
+        data['per_seed_f1'] = result.per_seed_f1
+
+        for sr in result.seed_results:
+            seed_key = str(sr.seed)
+            folds: dict = {}
+            for fr in sr.fold_results:
+                folds[f'fold_{fr.fold_idx}'] = {
+                    'best_params': fr.best_params,
+                    'f1_score': fr.f1_score,
+                }
+            data['seeds'][seed_key] = {
+                'mean_f1': sr.mean_f1,
+                'std_f1': sr.std_f1,
+                'classification_report': sr.classification_report,
+                'folds': folds,
+            }
+
+    elif isinstance(result, SpeciesTransferResult):
+        data['human_only_mean_f1'] = result.human_only_mean_f1
+        data['human_only_std_f1'] = result.human_only_std_f1
+        data['mouse_only_mean_f1'] = result.mouse_only_mean_f1
+        data['mouse_only_std_f1'] = result.mouse_only_std_f1
+        data['mixed_mean_f1'] = result.mixed_mean_f1
+        data['mixed_std_f1'] = result.mixed_std_f1
+
+        for sr in result.seed_results:
+            seed_key = str(sr.seed)
+            folds: dict = {}
+            for fr in sr.fold_results:
+                folds[f'fold_{fr.fold_idx}'] = {
+                    'human_only': {
+                        'best_params': fr.human_only.best_params,
+                        'f1_score': fr.human_only.f1_score,
+                    },
+                    'mouse_only': {
+                        'best_params': fr.mouse_only.best_params,
+                        'f1_score': fr.mouse_only.f1_score,
+                    },
+                    'mixed': {
+                        'best_params': fr.mixed.best_params,
+                        'f1_score': fr.mixed.f1_score,
+                    },
+                }
+            data['seeds'][seed_key] = {
+                'human_only_f1': sr.human_only_f1,
+                'human_only_std': sr.human_only_std,
+                'mouse_only_f1': sr.mouse_only_f1,
+                'mouse_only_std': sr.mouse_only_std,
+                'mixed_f1': sr.mixed_f1,
+                'mixed_std': sr.mixed_std,
+                'human_only_report': sr.human_only_report,
+                'mouse_only_report': sr.mouse_only_report,
+                'mixed_report': sr.mixed_report,
+                'folds': folds,
+            }
+
+    with open(output_path, 'w') as f:
+        json.dump(data, f, indent=2)

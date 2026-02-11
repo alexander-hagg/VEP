@@ -105,6 +105,39 @@ MODEL_COLORS = {
     'gaussian_nb': '#17becf',
 }
 
+# Canonical ordering: controls display order in plots and tables.
+# Models/encodings not in this list are appended alphabetically.
+MODEL_ORDER = list(MODEL_LABELS.keys())
+ENCODING_ORDER = list(ENCODING_LABELS.keys())
+
+MODEL_ABBREV = {
+    'logistic_regression': 'LogReg',
+    'svm_linear': 'SVM-L',
+    'svm_rbf': 'SVM-R',
+    'random_forest': 'RF',
+    'lightgbm': 'LGBM',
+    'knn': 'KNN',
+    'xgboost': 'XGB',
+    'catboost': 'CB',
+    'mlp': 'MLP',
+    'gaussian_nb': 'GNB',
+}
+
+ENCODING_ABBREV = {
+    'ordinal': 'Ord',
+    'onehot': 'OH',
+    'fullseq': 'FullSeq',
+    'engineered': 'Eng',
+    'engineered_original': 'EngOrig',
+    'combined': 'Comb',
+}
+
+
+def _sorted_keys(keys: list[str], canonical_order: list[str]) -> list[str]:
+    """Sort *keys* according to *canonical_order*; unknowns appended alphabetically."""
+    order_map = {k: i for i, k in enumerate(canonical_order)}
+    return sorted(keys, key=lambda k: (order_map.get(k, len(canonical_order)), k))
+
 
 # =============================================================================
 # DATA LOADING
@@ -318,23 +351,9 @@ def create_species_transfer_comparison_plot(df: pd.DataFrame) -> tuple[str, str]
     datasets = sorted(df['dataset'].unique(), reverse=True)
     n_datasets = len(datasets)
     
-    # Create abbreviated labels mapping
-    model_abbrev = {
-        'random_forest': 'RF',
-        'lightgbm': 'LGBM',
-        'knn': 'KNN',
-        'logistic_regression': 'LogReg',
-        'svm_linear': 'SVM-L',
-        'svm_rbf': 'SVM-R'
-    }
-    encoding_abbrev = {
-        'engineered': 'Eng',
-        'engineered_original': 'EngOrig',
-        'combined': 'Comb',
-        'onehot': 'OH',
-        'ordinal': 'Ord',
-        'fullseq': 'FullSeq'
-    }
+    # Use module-level abbreviated labels
+    model_abbrev = MODEL_ABBREV
+    encoding_abbrev = ENCODING_ABBREV
     
     # ========== PLOT 1: Overall comparison by dataset ==========
     fig1, axes1 = plt.subplots(1, n_datasets, figsize=(8 * n_datasets, 8))
@@ -1052,13 +1071,15 @@ def create_heatmap_model_encoding(summary_df: pd.DataFrame, dataset: str) -> str
     # Pivot for heatmap
     pivot = df.pivot(index='model', columns='encoding', values='mean_f1')
     
-    # Reorder
-    model_order = ['logistic_regression', 'svm_linear', 'svm_rbf', 'random_forest', 'lightgbm', 'knn']
-    encoding_order = ['ordinal', 'onehot', 'fullseq', 'engineered', 'engineered_original', 'combined']
+    # Reorder dynamically based on available data
+    model_order = _sorted_keys(list(pivot.index), MODEL_ORDER)
+    encoding_order = _sorted_keys(list(pivot.columns), ENCODING_ORDER)
     pivot = pivot.reindex(index=model_order, columns=encoding_order)
     
-    # Create figure (wider to accommodate 6 encodings)
-    fig, ax = plt.subplots(figsize=(14, 6))
+    # Create figure — width/height scale with number of models/encodings
+    fig_w = max(12, len(encoding_order) * 2.2)
+    fig_h = max(5, len(model_order) * 0.8)
+    fig, ax = plt.subplots(figsize=(fig_w, fig_h))
     
     # Create heatmap
     im = ax.imshow(pivot.values, cmap='RdYlGn', aspect='auto', vmin=0.3, vmax=0.7)
@@ -1096,7 +1117,7 @@ def create_grouped_bar_comparison(summary_df: pd.DataFrame) -> str:
     """Create grouped bar chart comparing datasets."""
     fig, ax = plt.subplots(figsize=(14, 6))
     
-    encodings = ['ordinal', 'onehot', 'fullseq', 'engineered', 'engineered_original', 'combined']
+    encodings = _sorted_keys(list(summary_df['encoding'].unique()), ENCODING_ORDER)
     x = np.arange(len(encodings))
     width = 0.35
     
@@ -1107,7 +1128,7 @@ def create_grouped_bar_comparison(summary_df: pd.DataFrame) -> str:
     
     for encoding in encodings:
         noah_df = summary_df[(summary_df['dataset'] == 'noah') & (summary_df['encoding'] == encoding)]
-        cleaned_df = summary_df[(summary_df['dataset'] == 'cleaned') & (summary_df['encoding'] == encoding)]
+        cleaned_df = summary_df[(summary_df['dataset'] == 'cleaned_nodup') & (summary_df['encoding'] == encoding)]
         
         noah_means.append(noah_df['mean_f1'].mean())
         noah_stds.append(noah_df['mean_f1'].std())
@@ -1136,11 +1157,13 @@ def create_box_plots(seed_df: pd.DataFrame, dataset: str) -> str:
     """Create box plots showing variance across seeds."""
     df = seed_df[seed_df['dataset'] == dataset].copy()
     
-    fig, axes = plt.subplots(2, 3, figsize=(18, 10))
-    axes = axes.flatten()
+    encodings = _sorted_keys(list(df['encoding'].unique()), ENCODING_ORDER)
+    models = _sorted_keys(list(df['model'].unique()), MODEL_ORDER)
     
-    encodings = ['ordinal', 'onehot', 'fullseq', 'engineered', 'engineered_original', 'combined']
-    models = ['logistic_regression', 'svm_linear', 'svm_rbf', 'random_forest', 'lightgbm', 'knn']
+    n_cols = min(3, len(models))
+    n_rows = max(1, -(-len(models) // n_cols))  # ceil division
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=(6 * n_cols, 5 * n_rows))
+    axes = np.atleast_1d(axes).flatten()
     
     for idx, model in enumerate(models):
         ax = axes[idx]
@@ -1163,12 +1186,16 @@ def create_box_plots(seed_df: pd.DataFrame, dataset: str) -> str:
                 patch.set_alpha(0.7)
         
         ax.set_ylabel('F1 Score')
-        ax.set_title(MODEL_LABELS[model])
+        ax.set_title(MODEL_LABELS.get(model, model))
         ax.set_ylim(0.2, 0.75)
         ax.grid(axis='y', alpha=0.3)
         plt.setp(ax.get_xticklabels(), rotation=30, ha='right')
     
-    fig.suptitle(f'F1 Score Distribution Across Seeds\n{DATASET_LABELS[dataset]}', 
+    # Hide unused subplots
+    for idx in range(len(models), len(axes)):
+        axes[idx].set_visible(False)
+    
+    fig.suptitle(f'F1 Score Distribution Across Seeds\n{DATASET_LABELS.get(dataset, dataset)}', 
                  fontsize=14, fontweight='bold')
     plt.tight_layout(rect=[0, 0, 1, 0.97])
     return fig_to_base64(fig)
@@ -1398,11 +1425,13 @@ def create_dataset_improvement_chart(stats_results: dict) -> str:
     # Pivot for visualization
     pivot = effects_df.pivot(index='model', columns='encoding', values='improvement')
     
-    model_order = ['logistic_regression', 'svm_linear', 'svm_rbf', 'random_forest', 'lightgbm', 'knn']
-    encoding_order = ['ordinal', 'onehot', 'fullseq', 'engineered', 'engineered_original', 'combined']
+    model_order = _sorted_keys(list(pivot.index), MODEL_ORDER)
+    encoding_order = _sorted_keys(list(pivot.columns), ENCODING_ORDER)
     pivot = pivot.reindex(index=model_order, columns=encoding_order)
     
-    fig, ax = plt.subplots(figsize=(14, 6))
+    fig_w = max(12, len(encoding_order) * 2.2)
+    fig_h = max(5, len(model_order) * 0.8)
+    fig, ax = plt.subplots(figsize=(fig_w, fig_h))
     
     # Determine vmin/vmax for symmetric colormap
     abs_max = max(abs(pivot.values.min()), abs(pivot.values.max()))
@@ -1441,13 +1470,21 @@ def create_dataset_improvement_chart(stats_results: dict) -> str:
 # HTML COMPONENTS
 # =============================================================================
 
-def create_executive_summary_cards(summary_df: pd.DataFrame, stats_results: dict) -> str:
+def create_executive_summary_cards(
+    summary_df: pd.DataFrame,
+    stats_results: dict,
+    species_transfer_df: Optional[pd.DataFrame] = None,
+    species_transfer_stats: Optional[dict] = None,
+) -> str:
     """Create HTML cards for executive summary."""
     # Check for data availability
     noah_df = summary_df[summary_df['dataset'] == 'noah'].sort_values('mean_f1', ascending=False)
     cleaned_df = summary_df[summary_df['dataset'] == 'cleaned_nodup'].sort_values('mean_f1', ascending=False)
     
-    if len(noah_df) == 0 and len(cleaned_df) == 0:
+    has_standard = len(noah_df) > 0 or len(cleaned_df) > 0
+    has_st = species_transfer_df is not None and len(species_transfer_df) > 0
+
+    if not has_standard and not has_st:
         return """
         <div class="summary-cards">
             <div class="card">
@@ -1457,57 +1494,83 @@ def create_executive_summary_cards(summary_df: pd.DataFrame, stats_results: dict
         </div>
         """
     
-    # Get best results if available
-    best_noah = noah_df.iloc[0] if len(noah_df) > 0 else None
-    best_cleaned = cleaned_df.iloc[0] if len(cleaned_df) > 0 else None
-    
-    noah_stats = stats_results.get('domain_vs_data_noah', {})
-    cleaned_stats = stats_results.get('domain_vs_data_cleaned_nodup', {})
-    
     cards = []
-    
-    # Noah dataset card
-    if best_noah is not None:
+
+    if has_standard:
+        # Get best results if available
+        best_noah = noah_df.iloc[0] if len(noah_df) > 0 else None
+        best_cleaned = cleaned_df.iloc[0] if len(cleaned_df) > 0 else None
+        
+        noah_stats_res = stats_results.get('domain_vs_data_noah', {})
+        cleaned_stats_res = stats_results.get('domain_vs_data_cleaned_nodup', {})
+        
+        # Noah dataset card
+        if best_noah is not None:
+            cards.append(f"""
+            <div class="card">
+                <h3>🏆 Best on Noah Dataset</h3>
+                <div class="metric">{best_noah['mean_f1']:.3f}</div>
+                <div class="detail">{MODEL_LABELS[best_noah['model']]}</div>
+                <div class="detail">{ENCODING_LABELS[best_noah['encoding']]}</div>
+            </div>
+            """)
+        
+        # Cleaned dataset card
+        if best_cleaned is not None:
+            cards.append(f"""
+            <div class="card">
+                <h3>🏆 Best on Cleaned Dataset</h3>
+                <div class="metric">{best_cleaned['mean_f1']:.3f}</div>
+                <div class="detail">{MODEL_LABELS[best_cleaned['model']]}</div>
+                <div class="detail">{ENCODING_LABELS[best_cleaned['encoding']]}</div>
+            </div>
+            """)
+        
+        # Domain vs Data-Driven card
+        if cleaned_stats_res:
+            cards.append(f"""
+            <div class="card">
+                <h3>📊 Domain vs Data-Driven</h3>
+                <div class="metric">{'Data-Driven' if cleaned_stats_res.get('data_driven_mean', 0) > cleaned_stats_res.get('domain_mean', 0) else 'Domain'}</div>
+                <div class="detail">p = {cleaned_stats_res.get('p_value', 1):.4f}</div>
+                <div class="detail">Effect: {cleaned_stats_res.get('effect_interpretation', 'N/A')}</div>
+            </div>
+            """)
+        
+        # Dataset size effect card
+        if best_noah is not None and best_cleaned is not None:
+            cards.append(f"""
+            <div class="card">
+                <h3>📈 Dataset Size Effect</h3>
+                <div class="metric">+{(best_cleaned['mean_f1'] - best_noah['mean_f1']):.3f}</div>
+                <div class="detail">Cleaned vs Noah</div>
+            </div>
+            """)
+
+    if has_st:
+        # Species transfer summary cards
+        best_st = species_transfer_df.sort_values('mixed_f1', ascending=False).iloc[0]
         cards.append(f"""
         <div class="card">
-            <h3>🏆 Best on Noah Dataset</h3>
-            <div class="metric">{best_noah['mean_f1']:.3f}</div>
-            <div class="detail">{MODEL_LABELS[best_noah['model']]}</div>
-            <div class="detail">{ENCODING_LABELS[best_noah['encoding']]}</div>
+            <h3>🌍 Best Mixed Transfer</h3>
+            <div class="metric">{best_st['mixed_f1']:.3f}</div>
+            <div class="detail">{MODEL_LABELS.get(best_st['model'], best_st['model'])}</div>
+            <div class="detail">{ENCODING_LABELS.get(best_st['encoding'], best_st['encoding'])}</div>
         </div>
         """)
-    
-    # Cleaned dataset card
-    if best_cleaned is not None:
-        cards.append(f"""
-        <div class="card">
-            <h3>🏆 Best on Cleaned Dataset</h3>
-            <div class="metric">{best_cleaned['mean_f1']:.3f}</div>
-            <div class="detail">{MODEL_LABELS[best_cleaned['model']]}</div>
-            <div class="detail">{ENCODING_LABELS[best_cleaned['encoding']]}</div>
-        </div>
-        """)
-    
-    # Domain vs Data-Driven card
-    if cleaned_stats:
-        cards.append(f"""
-        <div class="card">
-            <h3>📊 Domain vs Data-Driven</h3>
-            <div class="metric">{'Data-Driven' if cleaned_stats.get('data_driven_mean', 0) > cleaned_stats.get('domain_mean', 0) else 'Domain'}</div>
-            <div class="detail">p = {cleaned_stats.get('p_value', 1):.4f}</div>
-            <div class="detail">Effect: {cleaned_stats.get('effect_interpretation', 'N/A')}</div>
-        </div>
-        """)
-    
-    # Dataset size effect card
-    if best_noah is not None and best_cleaned is not None:
-        cards.append(f"""
-        <div class="card">
-            <h3>📈 Dataset Size Effect</h3>
-            <div class="metric">+{(best_cleaned['mean_f1'] - best_noah['mean_f1']):.3f}</div>
-            <div class="detail">Cleaned vs Noah</div>
-        </div>
-        """)
+        if species_transfer_stats and "summary" in species_transfer_stats:
+            s = species_transfer_stats["summary"]
+            improvement = s.get("avg_mixed_vs_human", 0)
+            n_sig = s.get("n_significant", 0)
+            n_total = s.get("n_total", 0)
+            cards.append(f"""
+            <div class="card">
+                <h3>📊 Mixed vs Human-only</h3>
+                <div class="metric">{improvement:+.3f}</div>
+                <div class="detail">Avg F1 improvement</div>
+                <div class="detail">{n_sig}/{n_total} significant</div>
+            </div>
+            """)
     
     cards_html = f"""
     <div class="summary-cards">
@@ -1686,7 +1749,7 @@ def create_full_results_table(summary_df: pd.DataFrame) -> str:
 
 def create_dataset_comparison_plots() -> tuple:
     """
-    Create dataset comparison visualizations.
+    Create dataset comparison visualizations by reading CSV files directly.
     
     Returns
     -------
@@ -1694,31 +1757,26 @@ def create_dataset_comparison_plots() -> tuple:
         (class_balance_plot, distribution_plot)
     """
     try:
-        # Load dataset analysis results
-        analysis_file = Path(__file__).parent / "dataset_analysis_results.json"
-        if not analysis_file.exists():
-            # Return placeholder if file doesn't exist
-            raise FileNotFoundError("Dataset analysis results not found")
+        # Try to load CSV files directly
+        base_path = Path(__file__).parent.parent / "data" / "processed"
+        noah_file = base_path / "noah_cleaned.csv"
+        cleaned_file = base_path / "cleaned_mutations_nodup.csv"
         
-        with open(analysis_file, 'r') as f:
-            results = json.load(f)
+        if not noah_file.exists() or not cleaned_file.exists():
+            raise FileNotFoundError(f"Dataset CSV files not found: {noah_file} or {cleaned_file}")
         
-        # Check if cleaned_nodup or extended exists
-        datasets = []
-        dataset_labels = []
-        if 'noah' in results.get('class_balance', {}):
-            datasets.append('noah')
-            dataset_labels.append("Noah")
-        # Try cleaned_nodup first, then extended as fallback
-        if 'cleaned_nodup' in results.get('class_balance', {}):
-            datasets.append('cleaned_nodup')
-            dataset_labels.append("Cleaned")
-        elif 'extended' in results.get('class_balance', {}):
-            datasets.append('extended')
-            dataset_labels.append("Cleaned")
+        # Read CSV files (they use semicolon as delimiter)
+        noah_df = pd.read_csv(noah_file, sep=';')
+        cleaned_df = pd.read_csv(cleaned_file, sep=';')
         
-        if len(datasets) < 2:
-            raise ValueError("Insufficient dataset information in analysis results")
+        # Noah's dataset uses numeric codes for effects (0, 1, 2), convert to text labels
+        effect_mapping = {0: 'loss-of-function', 1: 'no-net-effect', 2: 'gain-of-function'}
+        if noah_df['effect'].dtype in ['int64', 'int32', 'float64']:
+            noah_df['effect'] = noah_df['effect'].map(effect_mapping)
+        
+        # Compute statistics for both datasets
+        datasets = {'noah': noah_df, 'cleaned_nodup': cleaned_df}
+        dataset_labels = ["Noah's Dataset", "Cleaned Dataset"]
         
         # Create figure with two subplots
         fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 5))
@@ -1733,9 +1791,11 @@ def create_dataset_comparison_plots() -> tuple:
         
         for i, effect in enumerate(effects):
             percentages = []
-            for dataset in datasets:
-                balance = results['class_balance'][dataset]
-                pct = balance.get(effect, {}).get('percentage', 0)
+            for dataset_name, df in datasets.items():
+                # Count effect occurrences (lowercase column name)
+                effect_count = len(df[df['effect'] == effect])
+                total_count = len(df)
+                pct = (effect_count / total_count * 100) if total_count > 0 else 0
                 percentages.append(pct)
             
             offset = width * (i - 1)
@@ -1757,10 +1817,11 @@ def create_dataset_comparison_plots() -> tuple:
         
         for i, subunit in enumerate(subunits):
             percentages = []
-            for dataset in datasets:
-                # Use the dataset key as-is (could be 'cleaned_nodup' or 'extended')
-                dist = results['subunit_distribution'][dataset]
-                pct = dist.get(subunit, {}).get('percentage', 0)
+            for dataset_name, df in datasets.items():
+                # Count subunit occurrences (column name is 'protein_subunit')
+                subunit_count = len(df[df['protein_subunit'] == subunit])
+                total_count = len(df)
+                pct = (subunit_count / total_count * 100) if total_count > 0 else 0
                 percentages.append(pct)
             
             offset = width * (i - 1)
@@ -1786,8 +1847,9 @@ def create_dataset_comparison_plots() -> tuple:
         
         return f'data:image/png;base64,{img_base64}'
     
-    except (FileNotFoundError, KeyError, ValueError) as e:
+    except (FileNotFoundError, KeyError, ValueError, pd.errors.ParserError) as e:
         # Return placeholder image if data not available
+        print(f"Warning: Could not create dataset comparison plots: {e}")
         fig, ax = plt.subplots(figsize=(12, 6))
         ax.text(0.5, 0.5, 'Dataset comparison data not available', 
                 ha='center', va='center', fontsize=14, color='gray')
@@ -1918,65 +1980,6 @@ def create_dataset_comparison() -> str:
     img_base64 = base64.b64encode(img_data.read()).decode()
     
     return f'data:image/png;base64,{img_base64}'
-    
-    # Load datasets
-    noah_df = pd.read_csv(noah_file, sep=';')
-    extended_df = pd.read_csv(extended_file, sep=';')
-    extended_nodup_df = pd.read_csv(extended_nodup_file, sep=';')
-    
-    # Standardize columns
-    for df in [noah_df, extended_df, extended_nodup_df]:
-        for col in ['species', 'protein_subunit']:
-            if col in df.columns:
-                df[col] = df[col].str.lower().str.strip()
-        for col in ['wildtype_aa', 'variant_aa']:
-            if col in df.columns:
-                df[col] = df[col].str.upper().str.strip()
-    
-    # Create mutation identifiers
-    def create_mutation_id(row):
-        return (
-            row['species'].lower().strip(),
-            row['protein_subunit'].lower().strip(),
-            int(row['mutation_position']),
-            row['wildtype_aa'].upper().strip(),
-            row['variant_aa'].upper().strip(),
-        )
-    
-    # Remove duplicates (keep first)
-    for df in [noah_df, extended_df, extended_nodup_df]:
-        df['mutation_key'] = df.apply(create_mutation_id, axis=1)
-    
-    noah_df_unique = noah_df.drop_duplicates(subset='mutation_key', keep='first')
-    extended_df_unique = extended_df.drop_duplicates(subset='mutation_key', keep='first')
-    extended_nodup_df_unique = extended_nodup_df.drop_duplicates(subset='mutation_key', keep='first')
-    
-    # Create sets
-    noah_set = set(noah_df_unique.apply(create_mutation_id, axis=1))
-    extended_set = set(extended_df_unique.apply(create_mutation_id, axis=1))
-    extended_nodup_set = set(extended_nodup_df_unique.apply(create_mutation_id, axis=1))
-    
-    # Compute all intersections
-    all_three = noah_set & extended_set & extended_nodup_set
-    noah_extended_only = (noah_set & extended_set) - extended_nodup_set
-    noah_nodup_only = (noah_set & extended_nodup_set) - extended_set
-    extended_nodup_only = (extended_set & extended_nodup_set) - noah_set
-    only_noah = noah_set - extended_set - extended_nodup_set
-    only_extended = extended_set - noah_set - extended_nodup_set
-    only_nodup = extended_nodup_set - noah_set - extended_set
-    
-    return {
-        'noah_total': len(noah_set),
-        'extended_total': len(extended_set),
-        'extended_nodup_total': len(extended_nodup_set),
-        'all_three': len(all_three),
-        'noah_extended_only': len(noah_extended_only),
-        'noah_nodup_only': len(noah_nodup_only),
-        'extended_nodup_only': len(extended_nodup_only),
-        'only_noah': len(only_noah),
-        'only_extended': len(only_extended),
-        'only_nodup': len(only_nodup),
-    }
 
 
 def create_dataset_similarity_venn() -> str:
@@ -2219,7 +2222,11 @@ def generate_html_report(
     unique_mutations_plot = create_unique_mutations_comparison()
     
     print("Generating HTML components...")
-    summary_cards = create_executive_summary_cards(summary_df, stats_results)
+    summary_cards = create_executive_summary_cards(
+        summary_df, stats_results,
+        species_transfer_df=species_transfer_df,
+        species_transfer_stats=species_transfer_stats,
+    )
     stats_table = create_statistical_table(stats_results)
     results_table = create_full_results_table(summary_df)
     
@@ -2375,12 +2382,108 @@ def generate_html_report(
         best_encoding_text = f"{ENCODING_LABELS[best_overall['encoding']]}"
         best_dataset_text = f"{best_overall['dataset']}"
         best_f1_text = f"{best_overall['mean_f1']:.4f}"
+    elif has_species_transfer and species_transfer_df is not None and len(species_transfer_df) > 0:
+        # Derive best model from species-transfer results (using mixed_f1)
+        best_st = species_transfer_df.sort_values('mixed_f1', ascending=False).iloc[0]
+        best_model_text = f"{MODEL_LABELS.get(best_st['model'], best_st['model'])}"
+        best_encoding_text = f"{ENCODING_LABELS.get(best_st['encoding'], best_st['encoding'])}"
+        best_dataset_text = f"{best_st['dataset']}"
+        best_f1_text = f"{best_st['mixed_f1']:.4f}"
     else:
         best_overall = None
         best_model_text = "N/A"
         best_encoding_text = "N/A"
         best_dataset_text = "N/A"
         best_f1_text = "N/A"
+    
+    # ---- Dynamic methodology variables ----
+    if has_standard_data:
+        n_models = len(summary_df['model'].unique())
+        n_encodings = len(summary_df['encoding'].unique())
+        n_datasets = len(summary_df['dataset'].unique())
+        models_in_results = _sorted_keys(list(summary_df['model'].unique()), MODEL_ORDER)
+    elif has_species_transfer:
+        n_models = len(species_transfer_df['model'].unique())
+        n_encodings = len(species_transfer_df['encoding'].unique())
+        n_datasets = len(species_transfer_df['dataset'].unique())
+        models_in_results = _sorted_keys(list(species_transfer_df['model'].unique()), MODEL_ORDER)
+    else:
+        n_models = len(MODEL_LABELS)
+        n_encodings = len(ENCODING_LABELS)
+        n_datasets = len(DATASET_LABELS)
+        models_in_results = MODEL_ORDER
+    
+    models_list_html = "\n".join(
+        f'                <li><strong>{MODEL_LABELS.get(m, m)}</strong></li>'
+        for m in models_in_results
+    )
+    
+    # ---- Dynamic conclusions variables ----
+    if has_standard_data and len(summary_df) > 0:
+        # Compute per-encoding averages
+        enc_avgs = summary_df.groupby('encoding')['mean_f1'].mean()
+        # Best model overall
+        model_avgs = summary_df.groupby('model')['mean_f1'].mean().sort_values(ascending=False)
+        best_model_name = model_avgs.index[0]
+        best_model_avg_f1 = model_avgs.iloc[0]
+        top_models_html = "\n".join(
+            f"<li><strong>{MODEL_LABELS.get(m, m)}:</strong> Mean F1 = {v:.3f}</li>"
+            for m, v in model_avgs.head(3).items()
+        )
+        # Per-dataset per-approach means for the domain-vs-data summary
+        approach_stats_html_items = []
+        for dataset in sorted(summary_df['dataset'].unique()):
+            ds_df = summary_df[summary_df['dataset'] == dataset]
+            for enc in ['engineered_original', 'engineered', 'combined']:
+                if enc in ds_df['encoding'].values:
+                    mean_val = ds_df[ds_df['encoding'] == enc]['mean_f1'].mean()
+                    approach_stats_html_items.append(
+                        f"<li><strong>{ENCODING_LABELS.get(enc, enc)} ({DATASET_LABELS.get(dataset, dataset)}):</strong> "
+                        f"Mean F1 = {mean_val:.3f}</li>"
+                    )
+        approach_stats_html = "\n".join(approach_stats_html_items)
+        # Dataset improvement
+        if 'dataset_effects' in stats_results and len(stats_results['dataset_effects']) > 0:
+            avg_improvement = stats_results['dataset_effects']['improvement'].mean()
+            pct_improvement = abs(avg_improvement / (summary_df[summary_df['dataset'] == 'noah']['mean_f1'].mean() or 1)) * 100
+        else:
+            avg_improvement = 0.0
+            pct_improvement = 0.0
+        # Statistical test summaries
+        stats_summary_items = []
+        for key in sorted(stats_results.keys()):
+            if key.startswith('domain_vs_data_') or key.startswith('original_vs_data_') or key.startswith('eng_vs_original_'):
+                res = stats_results[key]
+                if 'p_value' in res:
+                    sig_text = "significant" if res['p_value'] < 0.05 else "not significant"
+                    stats_summary_items.append(
+                        f"<li>{key}: p = {res['p_value']:.4f} ({sig_text}), "
+                        f"Cohen's d = {res.get('effect_size', 0):.2f}</li>"
+                    )
+        stats_evidence_html = "\n".join(stats_summary_items) if stats_summary_items else "<li>No pairwise statistical tests computed</li>"
+    else:
+        enc_avgs = pd.Series(dtype=float)
+        model_avgs = pd.Series(dtype=float)
+        best_model_name = "N/A"
+        best_model_avg_f1 = 0.0
+        top_models_html = "<li>No comparison data available</li>"
+        approach_stats_html = "<li>No comparison data available</li>"
+        avg_improvement = 0.0
+        pct_improvement = 0.0
+        stats_evidence_html = "<li>No comparison data available</li>"
+    
+    # ---- Dynamic dataset stats from load_all_datasets ----
+    try:
+        all_ds_stats = load_all_datasets()
+        noah_stats = all_ds_stats.get('noah', {})
+        cleaned_stats = all_ds_stats.get('cleaned_nodup', {})
+        noah_n = noah_stats.get('total_samples', '?')
+        cleaned_n = cleaned_stats.get('total_samples', '?')
+        data_diff = cleaned_n - noah_n if isinstance(cleaned_n, int) and isinstance(noah_n, int) else '?'
+    except Exception:
+        noah_n = '?'
+        cleaned_n = '?'
+        data_diff = '?'
     
     # Pre-compute species transfer values for template
     if has_species_transfer and species_transfer_stats and "summary" in species_transfer_stats:
@@ -2792,31 +2895,28 @@ def generate_html_report(
             </div>
             
             <h3>Datasets</h3>
-            <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 15px;">
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 15px;">
                 <div class="dataset-box">
-                    <h4>Noah's Dataset</h4>
+                    <h4>Noah's Dataset ({noah_n} samples)</h4>
                     <ul>
                         <li>Noah Plingen's thesis</li>
-                        <li>267 mouse + 70 human</li>
                         <li>Unknown duplicate handling</li>
-                        <li>Class imbalance (15.4% loss)</li>
+                        <li>Class imbalance (under-represented loss-of-function)</li>
                     </ul>
                 </div>
                 
-                
                 <div class="dataset-box">
-                    <h4>Extended_Nodup (322)</h4>
+                    <h4>Cleaned Dataset ({cleaned_n} samples)</h4>
                     <ul>
-                        <li>Same pipeline as Extended</li>
+                        <li>Re-processed from same raw literature data</li>
                         <li>Removes ALL duplicate mutations</li>
                         <li>No label conflicts (cleaner)</li>
-                        <li>Balanced classes (16.5% loss)</li>
                     </ul>
                 </div>
             </div>
             
-            <p><strong>Key Questions:</strong> (1) Does more data improve performance?  
-            (1) Which dataset provides the best training signal for each model type?</p> 
+            <p><strong>Key Questions:</strong> (1) Does more data improve performance?
+            (2) Which dataset provides the best training signal for each model type,
             and does it differentially benefit domain-driven vs data-driven approaches?</p>
             
             <h3>Prediction Task</h3>
@@ -2832,7 +2932,7 @@ def generate_html_report(
         
         <!-- Dataset Analysis -->
         <section class="section">
-            <h2>🔬 Dataset Analysis: Three-Way Comparison</h2>
+            <h2>🔬 Dataset Analysis</h2>
             
             <h3>Overview</h3>
             <p>This study compares two datasets derived from the same raw data (502 ENaC mutations from literature) 
@@ -2842,31 +2942,23 @@ def generate_html_report(
                 <img src="{two_dataset_comparison}" alt="Two Dataset Comparison" style="width: 100%; max-width: 1400px;">
             </div>
             
-            <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 15px; margin: 30px 0;">
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin: 30px 0;">
                 <div class="dataset-box">
-                    <h4>Noah's Dataset</h4>
+                    <h4>Noah's Dataset ({noah_n} samples)</h4>
                     <ul>
                         <li><strong>Source:</strong> Noah Plingen's thesis</li>
                         <li><strong>Filtering:</strong> Documented 5-step pipeline</li>
                         <li><strong>Duplicates:</strong> Unknown handling strategy</li>
-                        <li><strong>Retention:</strong> 67.1% from raw data</li>
-                        <li><strong>Class balance:</strong> 52.5% no-net-effect, 32.0% gain, 15.4% loss</li>
-                        <li><strong>Species:</strong> 79.2% mouse, 20.8% human</li>
-                        <li><strong>Subunits:</strong> 50.1% α, 32.6% γ, 17.2% β</li>
                     </ul>
                 </div>
                 
                 <div class="dataset-box">
-                    <h4>Extended_Nodup Dataset (322 samples)</h4>
+                    <h4>Cleaned Dataset ({cleaned_n} samples)</h4>
                     <ul>
-                        <li><strong>Source:</strong> Same as Extended, additional deduplication</li>
+                        <li><strong>Source:</strong> Re-processed from same raw literature data</li>
                         <li><strong>Filtering:</strong> Same 5-step pipeline</li>
                         <li><strong>Duplicates:</strong> <strong>Removes ALL duplicate mutations</strong></li>
-                        <li><strong>Conflicts:</strong> <strong>Removed 40 conflicting annotations</strong></li>
-                        <li><strong>Retention:</strong> 64.1% from raw data (322/502)</li>
-                        <li><strong>Class balance:</strong> 48.8% no-net-effect, 34.8% gain, 16.5% loss</li>
-                        <li><strong>Species:</strong> 75.2% mouse, 24.8% human</li>
-                        <li><strong>Subunits:</strong> 44.7% α, 38.2% γ, 17.1% β</li>
+                        <li><strong>Conflicts:</strong> <strong>Removed conflicting annotations</strong></li>
                     </ul>
                 </div>
             </div>
@@ -2874,21 +2966,18 @@ def generate_html_report(
             
             <div class="key-finding" style="background: #fff3cd; border-left-color: #ffc107;">
                 <h4>⚠️ Dataset Difference</h4>
-                <p><strong>Extended dataset contains 25 additional mutations (+7.4%)</strong> after both datasets apply 
-                exact duplicate removal. The difference is primarily explained by:</p>
+                <p><strong>The Cleaned dataset contains {data_diff} additional unique mutations</strong> compared to
+                Noah's dataset after both apply duplicate removal. The difference is primarily explained by:</p>
                 <ul style="margin-left: 20px; margin-top: 10px;">
-                    <li><strong>Compound mutation filtering:</strong> Noah removed 131 rows from 45 compound mutations 
-                    using <code>variant_id</code> metadata not available in the Extended dataset's raw data</li>
-                    <li><strong>Measurement technique filter:</strong> Noah excluded 15 rows from non-electrophysiology methods</li>
+                    <li><strong>Compound mutation filtering:</strong> Noah removed compound mutations 
+                    using <code>variant_id</code> metadata not available in the Cleaned dataset's raw data</li>
+                    <li><strong>Measurement technique filter:</strong> Noah excluded non-electrophysiology methods</li>
                     <li><strong>Position range handling:</strong> Different strategies for expanding/filtering position ranges</li>
                 </ul>
-                <p style="margin-top: 10px;">Both datasets now remove exact duplicates while 
-                preserving scientifically important conflicting annotations (21 Noah / 40 Extended) that reflect genuine 
-                experimental variability.</p>
             </div>
             
             <h3>Distribution Comparison</h3>
-            <p>After removing exact duplicates from both datasets, the 25 additional mutations in the Extended dataset (7.4% more) improve representativeness across functional classes and subunits:</p>
+            <p>The plots below compare class balance, species, and subunit distributions between datasets:</p>
             
             <div class="plot-container" style="margin: 30px 0;">
                 <img src="{dataset_comparison}" alt="Dataset Distribution Comparison" style="width: 100%; max-width: 1400px;">
@@ -2896,39 +2985,30 @@ def generate_html_report(
             
             <h4>Key Observations:</h4>
             <ul style="margin-left: 40px; margin-top: 10px; line-height: 1.8;">
-                <li><strong>Class Balance Improvement:</strong> Extended dataset (25.4% loss / 44.7% no-net / 29.9% gain) 
-                is more balanced than Noah's (15.4% loss / 52.5% no-net / 32.0% gain). The severe under-representation 
-                of loss-of-function mutations in Noah's dataset (52 vs 123) limits model ability to learn this clinically 
-                important class.</li>
+                <li><strong>Class Balance:</strong> The Cleaned dataset has a more balanced class distribution,
+                particularly for loss-of-function mutations which are under-represented in Noah's dataset.</li>
                 
-                <li><strong>Subunit Representation:</strong> Extended dataset better represents all three ENaC subunits 
-                (48.0% α / 19.4% β / 32.6% γ) compared to Noah's alpha-heavy distribution (50.1% α / 17.2% β / 32.6% γ). 
-                The +36 beta and +48 gamma mutations improve model generalization across subunits.</li>
+                <li><strong>Subunit Representation:</strong> The Cleaned dataset provides improved coverage across
+                all three ENaC subunits (α, β, γ).</li>
                 
-                <li><strong>Species Distribution:</strong> Both datasets are mouse-dominant (77-79%), reflecting the 
-                literature's focus on mouse models. Extended adds 110 mouse + 38 human mutations.</li>
+                <li><strong>Species Distribution:</strong> Both datasets are mouse-dominant (~75-80%), reflecting the 
+                literature's focus on mouse models.</li>
             </ul>
             
             <h3>Impact on Model Performance</h3>
-            <p>The additional 25 mutations (7.4% more data after deduplication) provide several benefits:</p>
+            <p>The additional mutations in the Cleaned dataset provide several benefits:</p>
             
             <div class="intro-box" style="background: #e8f5e9; border-left-color: #4caf50;">
                 <h4>✅ Data Quality Advantages</h4>
                 <ul style="margin-left: 20px; margin-top: 10px;">
-                    <li><strong>Better class coverage:</strong> 71 additional loss-of-function samples enable the model 
+                    <li><strong>Better class coverage:</strong> Additional loss-of-function samples enable the model 
                     to learn this rare but clinically critical class</li>
                     <li><strong>Improved generalization:</strong> More diverse mutations across positions and subunits 
                     reduce overfitting to the training set</li>
                     <li><strong>Statistical power:</strong> Larger sample size improves cross-validation 
                     reliability and reduces performance variance</li>
-                    <li><strong>Feature learning:</strong> Data-driven approaches (especially deep learning) benefit 
-                    disproportionately from more training examples</li>
                 </ul>
             </div>
-            
-            <p><strong>Empirical Result:</strong> Average F1 scores improve from <strong>0.44 (Noah's)</strong> to 
-            <strong>0.55 (Extended)</strong> across all model-encoding combinations, representing a <strong>25% 
-            performance gain</strong> purely from dataset quality improvements.</p>
             
             
             <h3>Detailed Dataset Entry Comparison</h3>
@@ -3023,15 +3103,15 @@ def generate_html_report(
             <h2>📊 Executive Summary</h2>
             {summary_cards}
             
+            {"" if best_model_text == "N/A" else f'''
             <div class="key-finding">
                 <h4>🔬 Key Finding</h4>
                 <p>The best overall performance was achieved by <strong>{best_model_text}</strong> 
                 with <strong>{best_encoding_text}</strong> encoding on the 
-                <strong>{best_dataset_text}</strong> dataset, achieving an F1 score of 
-                <strong>{best_f1_text}</strong>.</p>
-                <p style="margin-top: 10px;">Larger extended dataset consistently improves performance 
-                across all model-encoding combinations.</p>
+                <strong>{DATASET_LABELS.get(best_dataset_text, best_dataset_text)}</strong> dataset, achieving an F1 score of 
+                <strong>{best_f1_text}</strong>{"" if has_standard_data else " (mixed species transfer)"}.</p>
             </div>
+            '''}
         </section>
         
         <!-- Methodology -->
@@ -3054,26 +3134,22 @@ def generate_html_report(
                     Optuna Trials
                 </div>
                 <div class="method-item">
-                    <strong>6</strong>
+                    <strong>{n_models}</strong>
                     Models
                 </div>
                 <div class="method-item">
-                    <strong>4</strong>
+                    <strong>{n_encodings}</strong>
                     Encodings
                 </div>
                 <div class="method-item">
-                    <strong>2</strong>
+                    <strong>{n_datasets}</strong>
                     Datasets
                 </div>
             </div>
             
             <h3>Models Evaluated</h3>
             <ul style="margin-left: 40px;">
-                <li><strong>Logistic Regression:</strong> Linear baseline</li>
-                <li><strong>SVM (Linear & RBF):</strong> Maximum-margin classifiers</li>
-                <li><strong>Random Forest:</strong> Ensemble of decision trees</li>
-                <li><strong>LightGBM:</strong> Gradient boosting with optimized tree growth</li>
-                <li><strong>K-Nearest Neighbors:</strong> Instance-based learning</li>
+                {models_list_html}
             </ul>
             
             <h3>Cross-Validation Strategy</h3>
@@ -3173,23 +3249,25 @@ def generate_html_report(
         </section>
         '''}
         
+        {"" if not has_standard_data else f'''
         <!-- Full Results -->
         <section class="section">
             <h2>📋 Complete Results</h2>
             <p>Click column headers to sort. All results from nested cross-validation with 5 seeds.</p>
             {results_table}
         </section>
+        '''}
         
         <!-- Conclusions -->
         <section class="section">
             <h2>🎯 Conclusions</h2>
             
+            {"" if not has_standard_data else f"""
             <div class="key-finding">
-                <h4>1. Noah's PDB-Enhanced Features Outperform Other Approaches</h4>
+                <h4>1. Best Configuration</h4>
                 <p><strong>{best_model_text}</strong> with <strong>{best_encoding_text}</strong> 
-                achieved the highest F1 score of <strong>{best_f1_text}</strong>, significantly outperforming both 
-                simpler engineered features and pure data-driven encodings. The three-way ANOVA shows statistically significant 
-                differences between approaches on both datasets (p < 0.05), with Noah's original features consistently ranking highest.</p>
+                achieved the highest F1 score of <strong>{best_f1_text}</strong> on the
+                <strong>{DATASET_LABELS.get(best_dataset_text, best_dataset_text)}</strong> dataset.</p>
                 
                 <p style="margin-top: 10px;">This demonstrates the critical value of <strong>3D structural information</strong> 
                 (RSA, C-beta density, B-factor from PDB structures) for variant effect prediction. These structural features 
@@ -3198,80 +3276,72 @@ def generate_html_report(
             </div>
             
             <div class="key-finding">
-                <h4>2. Domain-Driven Features Show Clear Advantage Over Data-Driven</h4>
-                <p>Contrary to expectations, data-driven approaches (ordinal, one-hot, full sequence) do <strong>not</strong> 
-                match the performance of domain-driven features when tested rigorously:</p>
-                
+                <h4>2. Feature Engineering Comparison</h4>
+                <p>Per-approach average F1 scores across all models:</p>
                 <ul style="margin-left: 20px; margin-top: 10px;">
-                    <li><strong>Noah's Original (31 features):</strong> Mean F1 = 0.492 (Noah) / 0.479 (Cleaned) — Best overall</li>
-                    <li><strong>Engineered (37 features):</strong> Mean F1 = 0.443 (Noah) / 0.469 (Cleaned) — Competitive but simpler</li>
-                    <li><strong>Data-Driven (Best):</strong> Mean F1 = 0.464 (Noah) / 0.452 (Cleaned) — Significantly worse</li>
+                    {approach_stats_html}
                 </ul>
                 
                 <p style="margin-top: 10px;"><strong>Statistical Evidence:</strong></p>
                 <ul style="margin-left: 20px; margin-top: 10px;">
-                    <li>Noah's Original vs One-Hot: <strong>p = 0.014</strong> (medium effect, Cohen's d = 0.67)</li>
-                    <li>Engineered vs Noah's Original: <strong>p < 0.001</strong> (large effect, Cohen's d = -1.35) on Noah dataset</li>
-                    <li>All three-way comparisons significant (ANOVA p < 0.04)</li>
+                    {stats_evidence_html}
                 </ul>
                 
                 <p style="margin-top: 10px;"><strong>Interpretation:</strong> Domain expertise and structural biology knowledge 
                 provide substantial performance gains that cannot be replicated by letting models learn patterns from raw sequence 
-                alone. The success of Noah's features validates the importance of incorporating 3D protein structure and 
-                biophysical properties into predictive models.</p>
+                alone.</p>
             </div>
             
             <div class="key-finding">
-                <h4>3. Dataset Size Effect Is Minimal</h4>
-                <p>Contrary to expectations, increasing the dataset resulted in only 
-                <strong>marginal performance improvements</strong> (mean improvement: +0.007 F1 points, or ~1.5% relative gain). 
-                This suggests we have reached a <strong>data plateau</strong> where additional samples of similar quality provide 
-                diminishing returns.</p>
+                <h4>3. Dataset Size Effect</h4>
+                <p>Average improvement from Cleaned vs Noah's dataset: 
+                <strong>{avg_improvement:+.3f}</strong> F1 points (~{pct_improvement:.1f}% relative).</p>
                 
                 <p style="margin-top: 10px;"><strong>Implications:</strong></p>
                 <ul style="margin-left: 20px; margin-top: 10px;">
                     <li><strong>Quality over quantity:</strong> Simply adding more mutations from literature may not improve predictions</li>
-                    <li><strong>Feature engineering matters more:</strong> Better features (like Noah's PDB-enhanced set) provide 
-                    larger gains than more data</li>
-                    <li><strong>Ceiling effect:</strong> Current F1 ≈ 0.53-0.54 may represent the performance limit with this 
-                    feature set and sample diversity</li>
-                    <li><strong>Need different data:</strong> Future improvements require either:
-                        <ul style="margin-left: 20px;">
-                            <li>Higher quality annotations (e.g., quantitative functional measurements instead of 3-class labels)</li>
-                            <li>More diverse mutation contexts (different positions, subunits, species)</li>
-                            <li>Complementary data modalities (e.g., expression levels, protein stability, clinical outcomes)</li>
-                        </ul>
-                    </li>
+                    <li><strong>Feature engineering matters more:</strong> Better features provide larger gains than more data</li>
+                    <li><strong>Need different data:</strong> Future improvements require higher quality annotations, 
+                    more diverse mutation contexts, or complementary data modalities</li>
                 </ul>
             </div>
             
             <div class="key-finding">
-                <h4>4. Model Selection: Tree Ensembles Dominate</h4>
-                <p><strong>Random Forest</strong> achieved the best overall performance (F1 = 0.538), followed closely by 
-                <strong>LightGBM</strong> and <strong>KNN</strong>. Linear models (Logistic Regression, SVM) consistently 
-                underperform across all feature encodings.</p>
-                
-                <p style="margin-top: 10px;"><strong>Key Insights:</strong></p>
+                <h4>4. Model Ranking</h4>
+                <p>Top performing models (mean F1 across all encodings and datasets):</p>
                 <ul style="margin-left: 20px; margin-top: 10px;">
-                    <li>The genotype-phenotype relationship is <strong>highly non-linear</strong></li>
-                    <li>Tree-based models effectively capture feature interactions (e.g., position × amino acid × structural context)</li>
-                    <li>Ensemble methods' robustness to outliers helps with noisy experimental data</li>
-                    <li>Random Forest's feature importance can identify which structural/biochemical properties drive predictions</li>
+                    {top_models_html}
                 </ul>
+                <p style="margin-top: 10px;">The genotype-phenotype relationship is <strong>highly non-linear</strong>, 
+                favouring tree-based and non-linear models over linear classifiers.</p>
             </div>
+            """}
+            
+            {"" if not has_species_transfer else f"""
+            <div class="key-finding">
+                <h4>{"5" if has_standard_data else "1"}. Species Transfer</h4>
+                <p>Average improvement from adding mouse data to human training: 
+                <strong>{st_avg_mixed_vs_human}</strong> F1 points.</p>
+                <p>Cross-species transfer gap (Human-only vs Mouse-only): 
+                <strong>{st_avg_cross_species_gap}</strong> F1 points.</p>
+                <p style="margin-top: 10px;">
+                {"Positive improvement suggests mouse data provides complementary signal." 
+                 if st_improvement_positive 
+                 else "Results suggest mouse data may not directly improve human prediction, possibly due to species-specific effects."}</p>
+            </div>
+            """}
             
             <h3>Practical Recommendations</h3>
             <div class="intro-box" style="background: #e8f5e9; border-left-color: #4caf50;">
                 <h4>✅ For ENaC Mutation Prediction</h4>
                 <ol style="margin-left: 20px; margin-top: 10px; line-height: 1.8;">
-                    <li><strong>Use Noah's PDB-enhanced features (31) with Random Forest</strong> — This combination achieves 
-                    F1 = 0.538 and is statistically superior to all alternatives tested</li>
+                    {"" if best_model_text == "N/A" else f'<li><strong>Best combination:</strong> {best_model_text} with {best_encoding_text} (F1 = {best_f1_text})</li>'}
                     <li><strong>Prioritize structural features over more training data</strong> — Adding PDB-derived features 
-                    (RSA, density, B-factor) provides larger performance gains than collecting 148 additional mutations</li>
+                    (RSA, density, B-factor) provides larger performance gains than collecting additional mutations</li>
                     <li><strong>For new predictions:</strong> Map mutations to AlphaFold structures to extract equivalent 
                     structural features if experimental PDB structures are unavailable</li>
-                    <li><strong>Report uncertainty:</strong> At F1 ≈ 0.54, expect ~46% of predictions to be incorrect — 
-                    always validate predictions experimentally before clinical application</li>
+                    <li><strong>Report uncertainty:</strong> Always validate predictions experimentally before 
+                    clinical application</li>
                 </ol>
             </div>
             
@@ -3279,12 +3349,11 @@ def generate_html_report(
             <div class="intro-box" style="background: #fff3cd; border-left-color: #ffc107;">
                 <h4>⚠️ Important Considerations</h4>
                 <ul style="margin-left: 20px; margin-top: 10px; line-height: 1.8;">
-                    <li><strong>Modest absolute performance:</strong> F1 = 0.54 means ~54% F1-score across loss/no-net/gain classes. 
-                    Models are useful for prioritization but not diagnostic</li>
-                    <li><strong>Class imbalance:</strong> Loss-of-function mutations are underrepresented (15-17% of data), 
+                    <li><strong>Modest absolute performance:</strong> Models are useful for prioritization but not diagnostic</li>
+                    <li><strong>Class imbalance:</strong> Loss-of-function mutations are underrepresented, 
                     likely reducing model performance on this clinically critical class</li>
-                    <li><strong>Label noise:</strong> 40 mutations have conflicting experimental reports (different labs report 
-                    different effects), representing fundamental uncertainty in the training labels</li>
+                    <li><strong>Label noise:</strong> Some mutations have conflicting experimental reports, 
+                    representing fundamental uncertainty in the training labels</li>
                     <li><strong>Limited structural coverage:</strong> Only mutations with available PDB structures benefit from 
                     Noah's features — AlphaFold predictions may extend coverage but with reduced accuracy</li>
                     <li><strong>Small dataset:</strong> ENaC has 3 subunits × 2 species × 600+ residues each 
@@ -3293,33 +3362,26 @@ def generate_html_report(
             </div>
             
             <h3>Future Directions</h3>
-            <p><strong>To surpass the current F1 ≈ 0.54 ceiling, future work should focus on:</strong></p>
+            <p><strong>To improve prediction performance, future work should focus on:</strong></p>
             
             <div class="key-finding">
                 <h4>1. Better Features, Not More Data</h4>
                 <ul style="margin-left: 20px; margin-top: 10px;">
-                    <li><strong>AlphaFold-derived structural features:</strong> Extend Noah's PDB features to all mutations using 
+                    <li><strong>AlphaFold-derived structural features:</strong> Extend PDB features to all mutations using 
                     predicted structures (RSA, pLDDT confidence, predicted contacts)</li>
                     <li><strong>Evolutionary conservation:</strong> Multiple sequence alignments across ENaC orthologs to identify 
                     functionally constrained positions</li>
-                    <li><strong>Protein language models:</strong> Transfer learning from ESM-2 or ProtBERT (pre-trained on millions 
-                    of proteins) may capture patterns invisible to hand-crafted features</li>
-                    <li><strong>Dynamic features:</strong> Molecular dynamics simulations to capture how mutations affect channel 
-                    gating dynamics, not just static structure</li>
+                    <li><strong>Protein language models:</strong> Transfer learning from ESM-2 or ProtBERT</li>
                 </ul>
             </div>
             
             <div class="key-finding">
                 <h4>2. Address Label Quality & Diversity</h4>
                 <ul style="margin-left: 20px; margin-top: 10px;">
-                    <li><strong>Quantitative labels:</strong> Replace 3-class categories with continuous functional measurements 
-                    (e.g., fold-change in current amplitude) for more informative training signal</li>
-                    <li><strong>Multi-task learning:</strong> Jointly predict function, expression level, and trafficking to 
-                    leverage correlated phenotypes</li>
-                    <li><strong>Deep mutational scanning (DMS):</strong> High-throughput assays measuring all possible single 
-                    amino acid substitutions would provide comprehensive coverage</li>
-                    <li><strong>Meta-learning across ion channels:</strong> Train on related channels (ASIC, P2X, etc.) to learn 
-                    transferable principles of ion channel structure-function relationships</li>
+                    <li><strong>Quantitative labels:</strong> Replace 3-class categories with continuous functional measurements</li>
+                    <li><strong>Deep mutational scanning (DMS):</strong> High-throughput assays for comprehensive coverage</li>
+                    <li><strong>Meta-learning across ion channels:</strong> Train on related channels (ASIC, P2X) to learn 
+                    transferable principles</li>
                 </ul>
             </div>
             
@@ -3327,23 +3389,20 @@ def generate_html_report(
                 <h4>3. Clinical Translation</h4>
                 <ul style="margin-left: 20px; margin-top: 10px;">
                     <li><strong>Validation cohort:</strong> Test predictions on newly published mutations not in training data</li>
-                    <li><strong>Uncertainty quantification:</strong> Bayesian models or conformal prediction to provide 
-                    calibrated confidence intervals for each prediction</li>
-                    <li><strong>Explainability:</strong> SHAP values or attention mechanisms to show clinicians <em>why</em> 
+                    <li><strong>Uncertainty quantification:</strong> Bayesian models or conformal prediction for 
+                    calibrated confidence intervals</li>
+                    <li><strong>Explainability:</strong> SHAP values to show clinicians <em>why</em> 
                     a mutation is predicted to be pathogenic</li>
-                    <li><strong>Integration with ClinVar:</strong> Link predictions to existing clinical variant databases for 
-                    broader impact in genetic diagnostics</li>
                 </ul>
             </div>
             
             <h3>Take-Home Message</h3>
             <div class="key-finding">
                 <p style="font-size: 1.1rem;"><strong>Machine learning can predict ENaC mutation effects with moderate accuracy 
-                (F1 = 0.54), but success critically depends on incorporating 3D structural features, not just raw sequence.</strong> 
-                Noah's PDB-enhanced features significantly outperform both simpler engineered features and pure data-driven approaches, 
-                demonstrating that <strong>domain expertise and structural biology remain essential</strong> for variant effect 
-                prediction. Simply collecting more mutations provides minimal benefit — future improvements require better features 
-                (e.g., AlphaFold, protein language models) and higher-quality functional annotations.</p>
+                {"" if best_f1_text == "N/A" else f"(best F1 = {best_f1_text})"}, but success critically depends on incorporating 3D structural features, not just 
+                raw sequence.</strong> Domain expertise and structural biology remain essential for variant effect 
+                prediction. Future improvements require better features (e.g., AlphaFold, protein language models) and 
+                higher-quality functional annotations.</p>
             </div>
         </section>
         
@@ -3437,19 +3496,19 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--summary-csv',
         type=str,
-        default='results/comparison/comparison_summary_all_datasets.csv',
+        default='results/species_transfer/species_transfer_summary.csv',
         help='Path to summary CSV',
     )
     parser.add_argument(
         '--results-dir',
         type=str,
-        default='results/comparison',
+        default='results/species_transfer',
         help='Directory containing JSON results',
     )
     parser.add_argument(
         '--output',
         type=str,
-        default='results/comparison/vep_comparison_report.html',
+        default='results/species_transfer/species_transfer_report.html',
         help='Output HTML path',
     )
     parser.add_argument(

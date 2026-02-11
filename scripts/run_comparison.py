@@ -104,6 +104,16 @@ def main():
         help='Run species transfer experiment (human-only vs mouse-only vs mixed)',
     )
     parser.add_argument(
+        '--save-models',
+        action='store_true',
+        help='Save trained models (joblib) for each outer fold',
+    )
+    parser.add_argument(
+        '--feature-importance',
+        action='store_true',
+        help='Compute SHAP / built-in feature importance for tree-based models',
+    )
+    parser.add_argument(
         '--verbose',
         type=int,
         default=1,
@@ -152,6 +162,8 @@ def main():
                 output_dir=args.output_dir,
                 n_jobs=args.n_jobs,
                 verbose=args.verbose,
+                save_models=args.save_models,
+                compute_feature_importance=args.feature_importance,
             )
         return
     
@@ -184,6 +196,8 @@ def main():
             output_dir=args.output_dir,
             n_jobs=args.n_jobs,
             verbose=args.verbose,
+            save_models=args.save_models,
+            compute_feature_importance=args.feature_importance,
         )
         summary['dataset'] = data_source
         all_summaries.append(summary)
