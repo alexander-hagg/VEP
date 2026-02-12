@@ -493,13 +493,24 @@ def _optimize_hyperparameters(
     n_jobs: int = 1,
     verbose: bool = False,
 ) -> dict:
-    """Run Optuna optimization for hyperparameters."""
+    """Run Optuna optimization for hyperparameters.
+
+    Parallelism strategy
+    --------------------
+    We parallelise at exactly **one** level to avoid nested fork-bombs:
+    - Optuna trials run **sequentially** (n_jobs=1).
+    - ``cross_val_score`` distributes CV folds across ``n_jobs`` workers.
+
+    This avoids the catastrophic n_jobs × n_jobs process explosion that
+    previously caused segfaults with models using native C++ thread pools
+    (e.g. CatBoost, XGBoost, LightGBM).
+    """
     
     def objective(trial):
         # Get hyperparameters for this trial
         params = get_hyperparameter_space(model_name, trial, encoding)
         
-        # Create model
+        # Create model — single-threaded to avoid contention inside CV workers
         model = get_model(model_name, params=params, random_state=seed, n_jobs=1)
         
         # Inner CV
@@ -507,14 +518,14 @@ def _optimize_hyperparameters(
         
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            # Allow cross-validation folds to parallelize across cores; the model itself stays single-threaded
+            # Parallelize CV folds across cores; model itself stays single-threaded
             scores = cross_val_score(
                 model, X, y, cv=cv, scoring='f1_macro', n_jobs=n_jobs
             )
         
         return np.mean(scores)
     
-    # Create study with in-memory storage for thread-safety during parallel execution
+    # Create study with in-memory storage
     sampler = TPESampler(seed=seed)
     storage = optuna.storages.InMemoryStorage()
     study = optuna.create_study(
@@ -523,13 +534,12 @@ def _optimize_hyperparameters(
         storage=storage,
     )
     
-    # Optimize with parallel trials for significant speedup
-    # n_jobs controls parallelism; InMemoryStorage ensures thread-safety
+    # Sequential Optuna trials — parallelism happens inside cross_val_score
     optuna.logging.set_verbosity(optuna.logging.WARNING)
     study.optimize(
         objective,
         n_trials=n_trials,
-        n_jobs=n_jobs,  # Parallelize trials
+        n_jobs=1,
         show_progress_bar=verbose,
     )
     

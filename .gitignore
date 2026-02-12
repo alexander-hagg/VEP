@@ -56,3 +56,5 @@ Thumbs.db
 # Project specific
 archive/noah_thesis_code/.venv/
 optuna_studies/
+archive/*
+results/*
