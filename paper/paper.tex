@@ -87,6 +87,9 @@ above the random baseline), whereas sequence-based encodings
 fail to transfer across species, indicating that
 feature engineering is a prerequisite for cross-species
 augmentation.
+A leave-one-group-out ablation study confirms that structural
+features derived from the conserved ENaC cryo-EM structure are
+the most informative feature category.
 These results demonstrate that cross-species data augmentation
 is a viable strategy for improving VEP in data-scarce
 single-channel studies.
@@ -147,7 +150,7 @@ We hypothesise that pooling experimentally annotated mouse ENaC
 variants with the limited human data can improve VEP for human
 ENaC mutations.
 
-In this work, we make three contributions:
+In this work, we make four contributions:
 \begin{enumerate}
   \item We design a species-transfer cross-validation protocol
         that uses shared human test folds across three training
@@ -162,6 +165,9 @@ In this work, we make three contributions:
   \item We provide a systematic comparison of encoding strategies,
         ranging from simple ordinal labels to rich engineered
         feature vectors, for three-class ENaC VEP.
+  \item We perform a leave-one-group-out feature ablation study
+        to quantify the relative contribution of physicochemical,
+        structural, and sequential/evolutionary feature groups.
 \end{enumerate}
 
 %% ===================================================================
@@ -172,23 +178,64 @@ In this work, we make three contributions:
 \paragraph{Variant Effect Prediction.}
 The field of VEP has matured over three decades, yielding
 hundreds of predictors.\cite{LinVIPdb2024}
-Sequence-conservation methods (SIFT,\cite{Kumar2009}
-PolyPhen-2\cite{Adzhubei2010}) remain popular baselines.
-More recent supervised meta-predictors integrate multiple
-evidence sources but are susceptible to data circularity---the
-reuse of training variants for
+Sequence-conservation methods such as SIFT\cite{Kumar2009}
+and PolyPhen-2\cite{Adzhubei2010} remain widely used
+baselines.
+Both rely primarily on evolutionary conservation
+and, in the case of PolyPhen-2, structural features to
+classify variants as damaging or benign.
+More recent supervised meta-predictors (e.g., REVEL,\cite{Ioannidis2016}
+CADD,\cite{Rentzsch2019} MetaRNN\cite{Li2022})
+integrate multiple evidence sources to improve
+accuracy, but are susceptible to data circularity---the
+reuse of variants that appeared in the training sets of
+component predictors for downstream
 benchmarking.\cite{Grimm2015}
-Deep mutational scanning (DMS) has provided large-scale
-independent benchmarks,\cite{Gray2018, Livesey2023} and
-protein language models such as ESM achieve competitive
-zero-shot performance.\cite{Meier2021}
+Grimm et~al.\ distinguished two forms of this leakage:
+\emph{Type~1 circularity} (overlap between training and
+evaluation variants) and \emph{Type~2 circularity}
+(overlap at the gene level), both of which inflate
+reported performance.\cite{Grimm2015}
+Deep mutational scanning (DMS) experiments provide
+large-scale, independent benchmarks that circumvent
+circularity,\cite{Gray2018, Livesey2023} and
+community challenges such as CAGI\cite{Jain2024}
+offer standardised evaluation frameworks.
+Protein language models such as ESM\cite{Meier2021}
+achieve competitive zero-shot performance by learning
+evolutionary constraints from large sequence databases
+without requiring labelled variant data.
 The unsupervised approach AlphaMissense\cite{Cheng2023}
-leverages AlphaFold structural context to classify $\sim$89\%
-of all human missense variants.
+leverages AlphaFold structural context to classify
+$\sim$89\% of all human missense variants.
+
+\paragraph{Beyond binary prediction.}
 Despite these advances, most VEPs address the binary
-pathogenic/benign question; three-class prediction (\gof{}/\lof{}/neutral)
-remains comparatively underexplored.\cite{Gerasimavicius2022,
+pathogenic/benign question;
+three-class prediction (\gof{}/\lof{}/neutral) remains
+comparatively underexplored.\cite{Gerasimavicius2022,
 Horne2022}
+This distinction is critical for ion channels, where the
+same gene can harbour activating and inactivating mutations
+with opposite clinical presentations.\cite{Flanagan2010}
+Recent work has begun to address this gap: Gerasimavicius
+et~al.\ demonstrated that structural features---particularly
+solvent accessibility, local packing, and proximity to
+functional sites---can help distinguish \gof{} from \lof{}
+variants.\cite{Gerasimavicius2022, Gerasimavicius2025}
+
+\paragraph{Structure-Informed Predictors.}
+Incorporating three-dimensional structural information into
+VEPs has shown consistent improvements over sequence-only
+methods.\cite{Gerasimavicius2025}
+Features derived from protein structures---such as relative
+solvent accessibility (RSA), B-factor, and local packing
+density---capture the biophysical environment of mutation
+sites and provide context that evolutionary conservation
+alone cannot.
+The availability of high-resolution experimental structures
+(and, increasingly, AlphaFold models) has made structural
+features accessible for essentially all human proteins.
 
 \paragraph{Ion-Channel-Specific Predictors.}
 Dedicated machine-learning models for ion channel variant
@@ -197,15 +244,21 @@ channels,\cite{Bosselmann2022} sodium/calcium
 channels,\cite{Heyne2019} and across the broader ion
 channel family.\cite{Bosselmann2023, Brunger2022}
 These models exploit the clustering of \gof{} and \lof{}
-variants in distinct structural regions.
-For ENaC, no VEP existed that we are aware of.
+variants in distinct structural regions and benefit from
+electrophysiological labels that directly capture channel
+function rather than relying on pathogenicity annotations.
+Bo{\ss}elmann et~al.\ extended this line of work by
+incorporating phenotypic information via multi-task
+multi-kernel support-vector machines.\cite{Bosselmann2023}
+For ENaC, no dedicated VEP existed prior to this work.
 
 \paragraph{Cross-Species Transfer.}
 Leveraging orthologous data from model organisms is a
 well-established strategy in genomics.\cite{Mancuso2024}
 The high sequence identity between human and mouse ENaC
-subunits provides a biological rationale for cross-species
-augmentation.
+subunits ($\geq$\,78\% across all three
+subunits\cite{Hanukoglu2016}) provides a biological
+rationale for cross-species augmentation.
 However, systematic evaluations of whether mouse variant
 annotations transfer to human prediction accuracy for
 individual ion channels have, to our knowledge, not been
@@ -222,9 +275,13 @@ We curated a dataset of 322 unique single-site missense variants
 across all three ENaC subunits ($\alpha$, $\beta$, $\gamma$)
 from a published electrophysiological
 study.\cite{Hanukoglu2016}
-The dataset comprises 80 human and 242 mouse variants after removal
-of duplicates (identical subunit, position, and amino acid change
-observed in both species).
+Starting from 357 annotated single-point mutations, we retained
+only single-amino-acid substitutions (excluding deletions,
+insertions, and frameshifts).
+Duplicate mutations---defined as identical species, subunit,
+position, wild-type amino acid, and variant amino acid---were
+removed by keeping only the first occurrence, yielding
+322 unique variants (80~human, 242~mouse).
 Each variant is annotated with one of three functional labels:
 \emph{gain-of-function} (GoF, $n=96$, 29.8\%),
 \emph{loss-of-function} (LoF, $n=82$, 25.5\%), or
@@ -292,9 +349,10 @@ position:
 \paragraph{Imputation of unmappable positions.}
 For residues absent from the resolved structure, the following
 sentinel values were used:
-RSA\,=\,1.0 (fully exposed, typical of disordered regions),
-C$_\beta$ density\,=\,0, and B-factor\,=\,145.0
-(approximate median across chains A/B/C of 6BQN).
+RSA\,=\,1.0 (fully exposed, typical of disordered regions)
+and C$_\beta$ density\,=\,0.
+B-factor values for unmappable positions were imputed with the
+median B-factor of the corresponding PDB chain.
 
 \subsection{Physicochemical Features}
 
@@ -305,33 +363,47 @@ Two complementary sets of amino acid scales were used,
 reflecting the two independent feature-engineering
 implementations that are combined in the ``combined'' encoding.
 
-\paragraph{Set~A (8 AAIndex scales).}
-Eight scales were retrieved programmatically via the
-\texttt{aaindex} Python package using the following AAIndex
-identifiers:\cite{KatchalskiKatzir2006}
-hydrophobicity (\texttt{EISD840101}),
-net charge (\texttt{KLEP840101}),
-molecular weight (\texttt{FASG760101}),
-bulkiness (\texttt{ZIMJ680101}),
-polarity (\texttt{GRAR740102}),
-flexibility (\texttt{BHAR880101}),
-$\alpha$-helix propensity (\texttt{CHOP780201}), and
-$\beta$-sheet propensity (\texttt{CHOP780202}).
+\paragraph{Set~A (8 amino acid property scales).}
+Eight physicochemical and structural propensity scales,
+normalised to $[0,1]$, were used to characterise each
+amino acid:\cite{Goldman1998, FerrerCosta2002}
+hydrophobicity (Kyte--Doolittle),
+polarity (Grantham),
+volume (Krigbaum--Komoriya),
+molecular weight,
+net charge (at pH~7),
+isoelectric point,
+aromaticity (binary indicator: 1 for F, W, Y, H; 0 otherwise),
+and secondary-structure preference (helix/sheet/coil propensity).
+Values were hardcoded from tabulated reference data for
+reproducibility.
 For each property, the wild-type value, variant value, and
 signed change ($\Delta$) were recorded,
 yielding $8 \times 3 = 24$ features.
 
-\paragraph{Set~B (5 normalised scales).}
-A second implementation provides five normalised ($[0,1]$)
-physicochemical scales:
-hydrophobicity, net charge, molecular weight, polarity, and
-bulkiness.
-Again, wild-type, variant, and $\Delta$ values are
-recorded ($5 \times 3 = 15$ features).
+\paragraph{Set~B (8 AAIndex scales).}
+A second, independently implemented set of eight amino
+acid properties was computed using established AAIndex
+identifiers:\cite{KatchalskiKatzir2006}
+hydrophobicity (\texttt{EISD840101}),
+net charge (\texttt{KLEP840101}),
+molecular weight,
+polarity (\texttt{GRAR740102}),
+bulkiness (\texttt{ZIMJ680101}),
+flexibility (\texttt{BHAR880101}),
+$\alpha$-helix propensity (\texttt{CHOP780201}), and
+$\beta$-sheet propensity (\texttt{CHOP780202}).
+Five of these eight scales (hydrophobicity, net charge,
+molecular weight, polarity, bulkiness) are recorded as
+wild-type, variant, and $\Delta$ triplets
+($5 \times 3 = 15$ physicochemical features);
+the remaining three (flexibility, $\alpha$-helix,
+$\beta$-sheet propensities) are treated as structural
+features (see below).
 
 Together with four additional features from
-BLOSUM62 (see below), these two sets contribute the 39
-physicochemical features in the combined encoding.
+BLOSUM62 (see below), the two physicochemical sets contribute
+the 39~physicochemical features in the combined encoding.
 
 \subsection{Sequential and Evolutionary Features}
 
@@ -356,8 +428,10 @@ information:
 
 We evaluated four encodings of increasing complexity:
 \begin{enumerate}
-  \item \textbf{Ordinal:} amino acids mapped to integers 1--20
-    (position and identity only).
+  \item \textbf{Ordinal:} four features---mutation position,
+    integer-encoded wild-type amino acid (1--20),
+    integer-encoded variant amino acid (1--20), and a binary
+    species indicator (0~=~human, 1~=~mouse).
   \item \textbf{One-hot:} binary indicator vector for the 20 amino
     acids at the mutation site.
   \item \textbf{Full-sequence (fullseq):} integer-encoded padded
@@ -596,9 +670,10 @@ affects performance across training conditions.
 Ordinal encoding achieves the highest human-only \fone{} for
 SVM-RBF ($0.499$), RF ($0.487$), and LightGBM ($0.487$),
 and the highest mixed \fone{} for CatBoost ($0.493$).
-This result is notable because ordinal encoding uses only two
-features (mutation position and amino acid identity), whereas
-the combined engineered feature set comprises 68 features.
+This result is notable because ordinal encoding uses only four
+features (mutation position, wild-type and variant amino acid
+identity, and species), whereas the combined engineered feature
+set comprises 68~features.
 
 \paragraph{Engineered features are essential for cross-species transfer.}
 The combined encoding is the only encoding for which
@@ -665,19 +740,24 @@ sensitivity to the limited sample size.
 Figure~\ref{fig:importance} shows the top 15 features ranked by
 mean absolute SHAP value for CatBoost with the combined encoding
 across the three training conditions.
-Under mixed and mouse-only training, the most important features
-are physicochemical properties---particularly
-isoelectric-point change, volume change, and secondary-structure
-preference---alongside the normalised mutation position and
-the MSA-aligned position.
-Under human-only training, structural features such as the
-normalised position and BLOSUM62 score gain relative importance,
-consistent with the smaller training set favouring lower-dimensional
-discriminative signals.
-Across all conditions, physicochemical $\Delta$ features
-(wild-type minus variant) dominate, confirming that the
-biophysical change induced by a substitution is the primary
-predictor of functional effect.
+Across all conditions, structural features---particularly
+C$_\beta$ density, relative solvent accessibility, and
+B-factor---rank among the most important predictors,
+confirming that the three-dimensional context of the mutation
+site is critical for distinguishing functional effects.
+Physicochemical $\Delta$ features (wild-type minus variant
+properties such as isoelectric-point change, volume change,
+and secondary-structure preference) also contribute
+substantially.
+Under human-only training, the normalised mutation position
+and BLOSUM62 score gain relative importance,
+consistent with the smaller training set favouring
+lower-dimensional discriminative signals.
+The prominence of structural features in the combined encoding
+helps explain why this encoding enables cross-species transfer:
+structural context is conserved between human and mouse ENaC
+orthologs and provides species-invariant information about
+the functional environment of each mutation site.
 
 \begin{figure*}[htb]
   \centering
@@ -690,6 +770,48 @@ predictor of functional effect.
     (5 folds $\times$ 10 seeds).}
   \label{fig:importance}
 \end{figure*}
+
+\subsection{Feature Group Ablation}
+
+To quantify the contribution of each feature category within
+the combined encoding, we performed a leave-one-group-out
+ablation study\cite{Meyes2019} using six models
+(CatBoost, XGBoost, LightGBM, RF, SVM-RBF, LR)
+under the same species-transfer CV protocol described above.
+The 68~features of the combined encoding were partitioned into
+three groups---physicochemical (39), structural (19), and
+sequential/evolutionary (10)---and each group was removed in
+turn while retaining the remaining features.
+
+Table~\ref{tab:ablation} and Figure~\ref{fig:ablation}
+summarise the relative change in macro~\fone{} upon group
+removal.
+Removing structural features causes the largest average
+performance drop, consistent with the SHAP analysis above
+and confirming that three-dimensional context is the single
+most informative feature category for ENaC VEP.
+Physicochemical features are the second most important group,
+with their removal particularly impactful for gradient-boosted
+tree models.
+Sequential and evolutionary features contribute least on
+average, though their removal still degrades performance for
+several model--condition combinations, reflecting the value of
+positional and conservation information.
+
+\input{tables/ablation}
+
+\begin{figure}[htb]
+  \centering
+  %% Uncomment after running: python scripts/generate_ablation_figures.py
+  %\includegraphics[width=\columnwidth]{figures/ablation_combined.pdf}
+  \caption{Relative change in macro~\fone{} when each feature
+    group is removed from the combined encoding
+    (leave-one-group-out ablation).
+    Negative values indicate performance degradation.
+    Results are shown for three training conditions across six
+    models.}
+  \label{fig:ablation}
+\end{figure}
 
 %% ===================================================================
 %%  DISCUSSION
@@ -731,6 +853,18 @@ homologous sites.
 By contrast, sequence-based encodings implicitly encode
 species-specific residue identities that may hamper
 transfer.
+SHAP analysis of the combined encoding further supports this
+interpretation: structural features (C$_\beta$ density,
+RSA, B-factor) consistently rank among the most important
+predictors (Figure~\ref{fig:importance}), and these features
+are derived from the conserved human ENaC structure
+(PDB: 6BQN) shared across both species.
+The leave-one-group-out ablation (Table~\ref{tab:ablation})
+corroborates this finding: removing structural features causes
+the largest average performance degradation, confirming that
+structure-derived descriptors are the most informative feature
+category for ENaC VEP and that their species-invariant nature
+is a key enabler of cross-species transfer.
 
 \paragraph{Simple encodings suffice for single-species
 prediction.}
@@ -778,6 +912,11 @@ Simple ordinal encodings are competitive with the rich combined
 feature set in the single-species regime, but engineered
 physicochemical and structural features enable the strongest
 cross-species transfer.
+A leave-one-group-out ablation study confirms that structural
+features---derived from the conserved human ENaC cryo-EM
+structure---are the single most important feature category,
+followed by physicochemical and sequential/evolutionary
+features.
 
 These findings have practical implications for VEP in
 data-scarce settings: researchers studying any single ion
@@ -786,16 +925,13 @@ homologous data from model organisms, provided that careful
 cross-validation designs are used to quantify the transfer
 effect.
 
-Future work should include: (i)~group-based feature ablation
-to quantify the contribution of physicochemical, structural,
-and evolutionary feature groups within the combined
-encoding;\cite{Meyes2019}
-(ii)~integration of protein language model embeddings as an
+Future work should include:
+(i)~integration of protein language model embeddings as an
 alternative encoding;
-(iii)~comparison with general-purpose VEPs such as
+(ii)~comparison with general-purpose VEPs such as
 AlphaMissense,\cite{Cheng2023} which may serve as both
 competitor and complementary feature source;
-and (iv)~extension to other ion channel families
+and (iii)~extension to other ion channel families
 (e.g., voltage-gated K$^+$ and Na$^+$ channels) to evaluate
 the generalisability of the cross-species augmentation strategy.
 
