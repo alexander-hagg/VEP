@@ -30,7 +30,7 @@ echo "============================================================"
 # ── Run ablation ─────────────────────────────────────────────────────
 python scripts/run_ablation.py \
     --models catboost xgboost lightgbm random_forest svm_rbf logistic_regression \
-    --encodings engineered_original engineered combined \
+    --encodings combined \
     --data-source cleaned_nodup \
     --outer-folds 5 --inner-folds 5 \
     --n-trials 50 --n-jobs 64 \

@@ -93,41 +93,28 @@ INT_TO_AA = {i: aa for aa, i in AA_TO_INT.items()}
 # FEATURE GROUPS (from Noah's thesis)
 # =============================================================================
 
+# Feature groups for ablation studies.
+# These are the *combined* encoding groups (eng_ + noah_ prefixed).
+# For per-encoder groups, see scripts/run_ablation.py.
 FEATURE_GROUPS = {
-    'baseline': [
-        'mutation_position', 'wildtype_aa', 'variant_aa', 'species', 'protein_subunit'
-    ],
-    'physicochemical': [
-        'wildtype_aa_hydrophobicity', 'wildtype_aa_net_charge', 
-        'wildtype_aa_molecular_weight', 'wildtype_aa_polarity',
-        'wildtype_aa_bulkiness',
-        'variant_aa_hydrophobicity', 'variant_aa_net_charge',
-        'variant_aa_molecular_weight', 'variant_aa_polarity',
-        'variant_aa_bulkiness',
-        'aa_hydrophobicity_change', 'aa_net_charge_change',
-        'aa_molecular_weight_change', 'aa_polarity_change',
-        'aa_bulkiness_change'
-    ],
-    'structural': [
-        'rsa', 'ss_mmcif', 'ss_mmcif_sheet', 'ss_dssp',
-        'cbeta_density', 'b_factor',
-        'wildtype_aa_flexibility', 'wildtype_aa_alpha_helix_propensity',
-        'wildtype_aa_beta_sheet_propensity',
-        'variant_aa_flexibility', 'variant_aa_alpha_helix_propensity',
-        'variant_aa_beta_sheet_propensity',
-        'aa_flexibility_change', 'aa_alpha_helix_propensity_change',
-        'aa_beta_sheet_propensity_change',
-        'is_unmappable', 'protein_subunit',
-    ],
-    'sequential_evolutionary': [
-        'blosum62_score', 'species', 'aligned_position', 'mutation_position'
-    ],
-    'position_based': [
-        'aligned_position', 'mutation_position'
-    ],
-    'single_letter_code': [
-        'wildtype_aa', 'variant_aa'
-    ],
+    'physicochemical': {
+        'desc': 'AA physicochemical properties (wt/variant/delta)',
+        'engineered': 24,   # 8 AAIndex props × {wt, mt, diff}
+        'noah': 15,          # 5 props × {wt, variant, Δ}
+        'combined': 39,
+    },
+    'structural': {
+        'desc': '3-D structural features (RSA, DSSP, B-factor, propensities)',
+        'engineered': 5,     # rsa, bfactor, dssp_helix/sheet/coil
+        'noah': 14,          # rsa, cbeta, b_factor, ss_dssp, unmappable + 3 propensities×3
+        'combined': 19,
+    },
+    'sequential_evolutionary': {
+        'desc': 'Sequence context, conservation, metadata',
+        'engineered': 8,     # blosum×2, position, subunit×3, species×2
+        'noah': 2,           # blosum62_score, aligned_position
+        'combined': 10,
+    },
 }
 
 # Fill values for missing structural features
@@ -144,8 +131,8 @@ STRUCTURAL_FILL_VALUES = {
 # Models available in both approaches
 CORE_MODELS = ['logistic_regression', 'svm_rbf', 'random_forest', 'lightgbm']
 
-# Additional models (postdoc work)
-EXTENDED_MODELS = ['svm_linear', 'knn', 'gaussian_process', 'neural_network']
+# Additional models
+EXTENDED_MODELS = ['svm_linear', 'knn', 'gaussian_nb', 'mlp', 'xgboost', 'catboost']
 
 # All models
 ALL_MODELS = CORE_MODELS + EXTENDED_MODELS
@@ -158,8 +145,10 @@ MODEL_DISPLAY_NAMES = {
     'random_forest': 'Random Forest',
     'lightgbm': 'LightGBM',
     'knn': 'KNN',
-    'gaussian_process': 'Gaussian Process',
-    'neural_network': 'Neural Network',
+    'gaussian_nb': 'Gaussian Naïve Bayes',
+    'mlp': 'Multilayer Perceptron',
+    'xgboost': 'XGBoost',
+    'catboost': 'CatBoost',
 }
 
 
@@ -172,7 +161,9 @@ ENCODING_STRATEGIES = {
     'ordinal': 'Ordinal encoding (position + integer-encoded AAs)',
     'onehot': 'One-hot encoding (position + one-hot AAs + species)',
     'fullseq': 'Full sequence encoding (complete mutant sequence)',
-    'engineered': 'Engineered features (Noah\'s feature extraction)',
+    'engineered': 'Engineered features (8 AAIndex properties, 37 features)',
+    'engineered_original': 'Original thesis features (5 AA properties, 31 features)',
+    'combined': 'Concatenation of engineered + engineered_original (68 features)',
 }
 
 

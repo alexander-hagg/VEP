@@ -128,7 +128,7 @@ def main():
     
     # Expand "all" keyword for encodings
     if 'all' in args.encodings:
-        args.encodings = ['ordinal', 'onehot', 'fullseq', 'engineered', 'engineered_original']
+        args.encodings = ['ordinal', 'onehot', 'fullseq', 'engineered', 'engineered_original', 'combined']
     
     # Apply quick settings
     if args.quick:

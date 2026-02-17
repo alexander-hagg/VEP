@@ -65,7 +65,7 @@ channel (ENaC).
 Using a curated set of 322 unique single-site missense variants
 (80 human, 242 mouse) labelled as gain-of-function,
 loss-of-function, or no-net-effect, we benchmark ten classifiers
-across six sequence encodings in a nested cross-validation design
+across four sequence encodings in a nested cross-validation design
 that shares identical human test folds across three training
 conditions: human-only, mouse-only, and mixed (human\,+\,mouse).
 The best mixed-training result (\bestMixedModel{} with \bestMixedEncoding{} encoding,
@@ -156,10 +156,12 @@ In this work, we make three contributions:
         that uses shared human test folds across three training
         conditions (human-only, mouse-only, mixed), enabling
         paired statistical comparisons on identical hold-out data.
-  \item We benchmark ten classifiers combined with six sequence
-        encodings, including hand-crafted physicochemical and
-        structural features derived from the cryo-EM structure of
-        human ENaC (PDB: 6BQN).\cite{Noreng2018}
+  \item We benchmark ten classifiers combined with four sequence
+        encodings---three sequence-based representations and one
+        68-feature engineered feature vector derived from
+        physicochemical scales, the cryo-EM structure of
+        human ENaC (PDB: 6BQN),\cite{Noreng2018} and
+        evolutionary conservation.
   \item We provide a systematic comparison of encoding strategies,
         ranging from simple ordinal labels to rich engineered
         feature vectors, for three-class ENaC VEP.
@@ -262,11 +264,17 @@ Omega.\cite{Madeira2024}
 
 For each substitution, we computed amino acid property features
 capturing the biophysical difference between wild-type and variant
-residues.\cite{KatchalskiKatzir2006, FerrerCosta2002}
-For every property, we record the wild-type value, the variant
-value, and the change ($\Delta$).
-The specific properties differ between the two
-engineered feature sets (see below).
+residues.
+We draw from 13 amino acid property scales, combining eight
+AAIndex-derived scales\cite{KatchalskiKatzir2006}
+(hydrophobicity, polarity, volume, molecular weight, charge,
+isoelectric point, aromaticity, secondary-structure preference)
+with five additional descriptors from the
+literature\cite{FerrerCosta2002}
+(hydrophobicity, net charge, molecular weight, polarity, bulkiness).
+For each property, we record the wild-type value, the variant
+value, and the signed change ($\Delta$), yielding 39
+physicochemical features in total.
 
 \subsection{Sequential and Evolutionary Features}
 
@@ -281,7 +289,7 @@ Four additional features capture sequence context:
 
 \subsection{Sequence Encodings}
 
-We evaluated six encodings of increasing complexity:
+We evaluated four encodings of increasing complexity:
 \begin{enumerate}
   \item \textbf{Ordinal:} amino acids mapped to integers 1--20
     (position and identity only).
@@ -289,27 +297,21 @@ We evaluated six encodings of increasing complexity:
     acids at the mutation site.
   \item \textbf{Full-sequence (fullseq):} integer-encoded padded
     full-length mutant sequence.
-  \item \textbf{Engineered (37 features):} 8~AAIndex
-    physicochemical properties (hydrophobicity, polarity, volume,
-    molecular weight, charge, isoelectric point, aromaticity,
-    secondary-structure preference) as wild-type/variant/$\Delta$
-    triplets (24 features), plus 5~structural descriptors
-    (RSA, B-factor, DSSP helix/sheet/coil indicators) and
-    8~sequential/context features (BLOSUM62, normalised position,
-    one-hot subunit and species).
-  \item \textbf{Engineered-original (31 features):} the feature
-    set from the original thesis work,\cite{Plingen2024} comprising
-    5~physicochemical properties (hydrophobicity, net charge,
-    molecular weight, polarity, bulkiness) as
-    wild-type/variant/$\Delta$ triplets (15 features),
-    14~structural features (RSA, C$_\beta$ density, B-factor,
-    DSSP label, unmappable flag, plus flexibility and
-    helix/sheet propensities as wild-type/variant/$\Delta$
-    triplets), and 2~sequential features
-    (BLOSUM62 score, MSA-aligned position).
-  \item \textbf{Combined (68 features):} concatenation of the
-    \emph{engineered} and \emph{engineered-original} feature
-    vectors, with prefixed names to avoid collisions.
+  \item \textbf{Combined engineered features (68 features):}
+    an integrated feature vector comprising
+    39~physicochemical, 19~structural, and
+    10~sequential/evolutionary features.
+    Physicochemical features are described above.
+    Structural features include RSA, B-factor, C$_\beta$ atom
+    density, DSSP secondary structure assignments (both as a
+    single label and decomposed into helix/sheet/coil indicators),
+    an unmappable-residue flag, and Chou--Fasman
+    helix/sheet/flexibility propensities as
+    wild-type/variant/$\Delta$
+    triplets.\cite{Goldman1998, Khan2007}
+    Sequential and evolutionary features include BLOSUM62
+    substitution scores, normalised and MSA-aligned position
+    indices, and one-hot encoded subunit and species indicators.
 \end{enumerate}
 
 \subsection{Models}
@@ -412,8 +414,8 @@ Source code is publicly available at
 
 Table~\ref{tab:top_results} summarises the top-performing
 model--encoding combinations for each training condition.
-All ten models $\times$ six encodings were evaluated, yielding
-60 configurations with results averaged over 50 runs
+All ten models $\times$ four encodings were evaluated, yielding
+40 configurations with results averaged over 50 runs
 (5 folds $\times$ 10 seeds).
 The complete results are provided in the Supporting Information
 (Table~S1).
@@ -438,8 +440,7 @@ indicating a modest but consistent benefit of mixed training.
 Gradient-boosted trees
 (CatBoost, XGBoost, LightGBM) benefit most:
 \bestDeltaModel{}/\bestDeltaEncoding{} shows the largest single
-improvement ($\Delta =$ \bestDeltaVal{}, from \bestDeltaFrom{} to \bestDeltaTo{}),
-and XGBoost/combined improves by $+0.068$.
+improvement ($\Delta =$ \bestDeltaVal{}, from \bestDeltaFrom{} to \bestDeltaTo{}).
 In contrast, models that already perform strongly on the
 small human-only data---notably SVM-RBF/ordinal and
 RF/ordinal---show negligible or slightly negative $\Delta$
@@ -456,7 +457,7 @@ scores up to \bestMouseF{} on human test variants
 well above both baselines and comparable
 to some human-only configurations.
 Notably, the best mouse-only results are achieved with
-engineered and combined feature sets, suggesting that
+the combined feature set, suggesting that
 hand-crafted physicochemical and structural features capture
 species-invariant determinants of variant effect.
 In contrast, sequence-based encodings
@@ -474,11 +475,10 @@ SVM-RBF ($0.499$), RF ($0.487$), and LightGBM ($0.487$),
 and the highest mixed \fone{} for CatBoost ($0.493$).
 This result is notable because ordinal encoding uses only two
 features (mutation position and amino acid identity), whereas
-the engineered feature sets comprise 37 and 31 features,
-respectively.
+the combined engineered feature set comprises 68 features.
 
 \paragraph{Engineered features aid cross-species transfer.}
-The engineered-original and combined encodings deliver the
+The combined encoding delivers the
 strongest improvements when mouse data are added
 (Table~\ref{tab:top_results}, lower section), consistent
 with the interpretation that physicochemical and structural
@@ -506,7 +506,7 @@ padding) overwhelms the limited training data.
   \includegraphics[width=\columnwidth]{figures/delta_heatmap.pdf}
   \caption{Change in macro \fone{} when switching from human-only to
     mixed training ($\Delta = F_1^{\text{mixed}} - F_1^{\text{human}}$)
-    for all 60 model--encoding combinations. Green cells indicate
+    for all 40 model--encoding combinations. Green cells indicate
     improvement from cross-species augmentation; red cells indicate
     degradation.}
   \label{fig:delta}
@@ -518,8 +518,8 @@ Gradient-boosted tree ensembles (CatBoost, XGBoost, LightGBM)
 collectively yield the highest mixed-training scores and benefit
 most from data augmentation.
 CatBoost shows the widest range of $\Delta$ values across
-encodings (from $-0.066$ for fullseq to $+0.102$ for
-engineered-original), indicating strong encoding sensitivity.
+encodings (from $-0.066$ for fullseq to $+0.057$ for
+combined), indicating strong encoding sensitivity.
 SVM-RBF and RF perform best in the human-only setting but show
 more modest gains from augmentation, possibly because kernel
 methods and bagging ensembles are less sensitive to sample size
@@ -555,7 +555,7 @@ kernel trick appears to extract maximal information from the
 small human-only dataset.
 
 \paragraph{Feature engineering encodes transferable biology.}
-The observation that engineered features yield the strongest
+The observation that the combined engineered features yield the strongest
 cross-species transfer is mechanistically intuitive.
 Properties such as hydrophobicity change, charge reversal,
 solvent accessibility, and secondary structure context are
@@ -595,9 +595,6 @@ and it is limited to missense substitutions.
 Fourth, we did not evaluate protein language model embeddings
 (e.g., ESM\cite{Meier2021}), which represent a promising
 alternative encoding strategy.
-Finally, the absence of a feature ablation study on the
-cleaned dataset means that we cannot yet quantify the
-relative contribution of individual feature groups.
 
 \paragraph{Comparison with prior work.}
 Plingen\cite{Plingen2024} reported macro \fone{} scores of
@@ -626,8 +623,8 @@ model--encoding combinations.
 Gradient-boosted tree ensembles benefit most from augmentation,
 while SVMs with RBF kernels achieve the highest single-condition
 performance on human-only data.
-Simple ordinal encodings are competitive with rich engineered
-feature sets in the single-species regime, but engineered
+Simple ordinal encodings are competitive with the rich combined
+feature set in the single-species regime, but engineered
 physicochemical and structural features enable the strongest
 cross-species transfer.
 
@@ -640,7 +637,8 @@ effect.
 
 Future work should include: (i)~group-based feature ablation
 to quantify the contribution of physicochemical, structural,
-and evolutionary feature groups;\cite{Meyes2019}
+and evolutionary feature groups within the combined
+encoding;\cite{Meyes2019}
 (ii)~integration of protein language model embeddings as an
 alternative encoding;
 (iii)~comparison with general-purpose VEPs such as
@@ -664,7 +662,7 @@ computational resources.
 \begin{suppinfo}
 
 Table~S1: complete macro \fone{} scores with standard deviations
-for all 60 model--encoding--condition combinations.
+for all 40 model--encoding--condition combinations.
 
 Table~S2: hyperparameter search spaces and best configurations.
 

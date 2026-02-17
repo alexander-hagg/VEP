@@ -64,21 +64,22 @@ MODEL_LABELS = {
     "catboost": "CatBoost",
 }
 ENCODING_ORDER = [
-    "ordinal", "onehot", "fullseq",
-    "engineered", "engineered_original", "combined",
+    "ordinal", "onehot", "fullseq", "combined",
 ]
 ENCODING_LABELS = {
     "ordinal": "Ordinal",
     "onehot": "One-hot",
     "fullseq": "Full-seq",
-    "engineered": "Engineered",
-    "engineered_original": "Eng.-orig.",
     "combined": "Combined",
 }
 
 # ── load data ──────────────────────────────────────────────────────────
 df = pd.read_csv(RESULTS_CSV)
 print(f"Loaded {len(df)} rows from {RESULTS_CSV.name}")
+
+# Keep only the four encodings used in the paper
+df = df[df["encoding"].isin(ENCODING_ORDER)].copy()
+print(f"Filtered to {len(df)} rows (4 encodings)")
 
 # Ensure ordering
 df["model"] = pd.Categorical(df["model"], categories=MODEL_ORDER, ordered=True)
@@ -305,7 +306,7 @@ def generate_full_results_table(df: pd.DataFrame) -> None:
     lines = [
         r"\begin{longtable}{llSSSS}",
         r"\caption{Complete species-transfer results: macro \fone{} for all",
-        r"  60 model--encoding combinations (mean $\pm$ SD across 50 runs).}",
+        r"  40 model--encoding combinations (mean $\pm$ SD across 50 runs).}",
         r"\label{tab:full_results} \\",
         r"\toprule",
         r"\textbf{Model} & \textbf{Encoding} &",
