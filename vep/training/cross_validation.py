@@ -763,120 +763,70 @@ def species_transfer_cv(
     X_mouse = X[mouse_indices]
     y_mouse = y[mouse_indices]
     
-    seed_results = []
-    
-    for seed in (tqdm(seeds, desc="Seeds") if verbose else seeds):
-        fold_results = []
-        
-        # Outer CV on HUMAN data only (stratified by effect)
-        outer_cv = StratifiedKFold(
-            n_splits=n_outer_folds,
-            shuffle=True,
-            random_state=seed
-        )
-        
-        for fold_idx, (human_train_idx, human_test_idx) in enumerate(outer_cv.split(X_human, y_human)):
-            # Human test set (same for all conditions)
-            X_test = X_human[human_test_idx]
-            y_test = y_human[human_test_idx]
-            
-            # Map back to original indices for tracking
-            test_original_indices = human_indices[human_test_idx]
-            
-            if verbose > 1:
-                print(f"\n  Seed {seed}, Fold {fold_idx}: {len(human_test_idx)} human test samples")
-            
-            # ===== CONDITION 1: Human-only =====
-            X_train_human = X_human[human_train_idx]
-            y_train_human = y_human[human_train_idx]
-            
-            human_only_result = _train_and_evaluate_condition(
-                X_train=X_train_human,
-                y_train=y_train_human,
-                X_test=X_test,
-                y_test=y_test,
-                model_name=model_name,
-                encoding=encoding,
-                condition='human_only',
-                fold_idx=fold_idx,
-                test_indices=test_original_indices,
-                n_inner_folds=n_inner_folds,
-                n_trials=n_trials,
-                seed=seed,
-                n_jobs=n_jobs,
-                needs_scaling=needs_scaling,
-                verbose=verbose > 1,
-                importance_analyzer=condition_analyzers['human_only'],
-                feature_names=feature_names,
-                save_models=save_models,
-                model_save_dir=model_save_dir,
-            )
-            
-            # ===== CONDITION 2: Mouse-only =====
-            mouse_only_result = _train_and_evaluate_condition(
-                X_train=X_mouse,
-                y_train=y_mouse,
-                X_test=X_test,
-                y_test=y_test,
-                model_name=model_name,
-                encoding=encoding,
-                condition='mouse_only',
-                fold_idx=fold_idx,
-                test_indices=test_original_indices,
-                n_inner_folds=n_inner_folds,
-                n_trials=n_trials,
-                seed=seed,
-                n_jobs=n_jobs,
-                needs_scaling=needs_scaling,
-                verbose=verbose > 1,
-                importance_analyzer=condition_analyzers['mouse_only'],
-                feature_names=feature_names,
-                save_models=save_models,
-                model_save_dir=model_save_dir,
-            )
-            
-            # ===== CONDITION 3: Mixed (Human train + ALL Mouse) =====
-            X_train_mixed = np.vstack([X_train_human, X_mouse])
-            y_train_mixed = np.concatenate([y_train_human, y_mouse])
-            
-            mixed_result = _train_and_evaluate_condition(
-                X_train=X_train_mixed,
-                y_train=y_train_mixed,
-                X_test=X_test,
-                y_test=y_test,
-                model_name=model_name,
-                encoding=encoding,
-                condition='mixed',
-                fold_idx=fold_idx,
-                test_indices=test_original_indices,
-                n_inner_folds=n_inner_folds,
-                n_trials=n_trials,
-                seed=seed,
-                n_jobs=n_jobs,
-                needs_scaling=needs_scaling,
-                verbose=verbose > 1,
-                importance_analyzer=condition_analyzers['mixed'],
-                feature_names=feature_names,
-                save_models=save_models,
-                model_save_dir=model_save_dir,
-            )
-            
-            fold_results.append(SpeciesTransferFoldResult(
-                fold_idx=fold_idx,
-                test_indices=test_original_indices,
-                human_only=human_only_result,
-                mouse_only=mouse_only_result,
-                mixed=mixed_result,
-            ))
-        
-        # Aggregate fold results for this seed
-        seed_result = _aggregate_species_transfer_seed(seed, fold_results)
-        seed_results.append(seed_result)
-        
+    # ---- Decide parallelism strategy ─────────────────────────────
+    # When feature importance is NOT needed, seeds are independent
+    # and can be run in parallel, giving up to len(seeds)× speedup.
+    can_parallel_seeds = not compute_feature_importance
+    if can_parallel_seeds and n_jobs > 1 and len(seeds) > 1:
+        n_parallel_seeds = min(len(seeds), n_jobs)
+        n_jobs_inner = max(1, n_jobs // n_parallel_seeds)
         if verbose:
-            print(f"  Seed {seed}: Human-only={seed_result.human_only_f1:.4f}, "
-                  f"Mouse-only={seed_result.mouse_only_f1:.4f}, "
-                  f"Mixed={seed_result.mixed_f1:.4f}")
+            print(f"  Parallel seeds: {n_parallel_seeds} "
+                  f"(inner n_jobs={n_jobs_inner})")
+        raw = Parallel(n_jobs=n_parallel_seeds)(
+            delayed(_process_single_seed)(
+                seed=seed,
+                X_human=X_human,
+                y_human=y_human,
+                X_mouse=X_mouse,
+                y_mouse=y_mouse,
+                human_indices=human_indices,
+                model_name=model_name,
+                encoding=encoding,
+                n_outer_folds=n_outer_folds,
+                n_inner_folds=n_inner_folds,
+                n_trials=n_trials,
+                n_jobs=n_jobs_inner,
+                needs_scaling=needs_scaling,
+                verbose=max(0, verbose - 1),
+                feature_names=feature_names,
+                save_models=save_models,
+                model_save_dir=model_save_dir,
+            )
+            for seed in seeds
+        )
+        seed_results = list(raw)
+    else:
+        # Sequential path (original behaviour) — needed when
+        # FeatureImportanceAnalyzer accumulates across seeds.
+        n_jobs_inner = n_jobs
+        seed_results = []
+        for seed in (tqdm(seeds, desc="Seeds") if verbose else seeds):
+            sr = _process_single_seed(
+                seed=seed,
+                X_human=X_human,
+                y_human=y_human,
+                X_mouse=X_mouse,
+                y_mouse=y_mouse,
+                human_indices=human_indices,
+                model_name=model_name,
+                encoding=encoding,
+                n_outer_folds=n_outer_folds,
+                n_inner_folds=n_inner_folds,
+                n_trials=n_trials,
+                n_jobs=n_jobs_inner,
+                needs_scaling=needs_scaling,
+                verbose=verbose > 1,
+                feature_names=feature_names,
+                save_models=save_models,
+                model_save_dir=model_save_dir,
+                importance_analyzers=condition_analyzers,
+            )
+            seed_results.append(sr)
+            if verbose:
+                print(f"  Seed {seed}: Human-only={sr.human_only_f1:.4f}, "
+                      f"Mouse-only={sr.mouse_only_f1:.4f}, "
+                      f"Mixed={sr.mixed_f1:.4f}")
     
     # Aggregate across seeds
     human_only_scores = [sr.human_only_f1 for sr in seed_results]
@@ -929,6 +879,117 @@ def species_transfer_cv(
                         print(f"  Warning: importance aggregation failed for {cond}: {e}")
     
     return (result, importance_dict)
+
+
+# ── Per-seed worker (extracted for parallel dispatch) ─────────────────
+def _process_single_seed(
+    seed: int,
+    X_human: np.ndarray,
+    y_human: np.ndarray,
+    X_mouse: np.ndarray,
+    y_mouse: np.ndarray,
+    human_indices: np.ndarray,
+    model_name: str,
+    encoding: str,
+    n_outer_folds: int,
+    n_inner_folds: int,
+    n_trials: int,
+    n_jobs: int,
+    needs_scaling: bool,
+    verbose: bool = False,
+    feature_names: Optional[list[str]] = None,
+    save_models: bool = False,
+    model_save_dir: Optional[Path] = None,
+    importance_analyzers: Optional[dict[str, Optional[FeatureImportanceAnalyzer]]] = None,
+) -> SpeciesTransferSeedResult:
+    """Run all outer folds × conditions for a single seed.
+
+    When called from the parallel (no-importance) path,
+    ``importance_analyzers`` is ``None`` and no importance data
+    is accumulated.  When called sequentially with importance,
+    the shared ``importance_analyzers`` dict is passed in so
+    that ``add_fold_result`` is called in-order.
+    """
+    fold_results: list[SpeciesTransferFoldResult] = []
+
+    outer_cv = StratifiedKFold(
+        n_splits=n_outer_folds, shuffle=True, random_state=seed
+    )
+
+    for fold_idx, (human_train_idx, human_test_idx) in enumerate(
+        outer_cv.split(X_human, y_human)
+    ):
+        X_test = X_human[human_test_idx]
+        y_test = y_human[human_test_idx]
+        test_original_indices = human_indices[human_test_idx]
+
+        if verbose:
+            print(f"\n  Seed {seed}, Fold {fold_idx}: "
+                  f"{len(human_test_idx)} human test samples")
+
+        # ===== CONDITION 1: Human-only =====
+        X_train_human = X_human[human_train_idx]
+        y_train_human = y_human[human_train_idx]
+
+        imp_human = (importance_analyzers or {}).get('human_only')
+        human_only_result = _train_and_evaluate_condition(
+            X_train=X_train_human, y_train=y_train_human,
+            X_test=X_test, y_test=y_test,
+            model_name=model_name, encoding=encoding,
+            condition='human_only', fold_idx=fold_idx,
+            test_indices=test_original_indices,
+            n_inner_folds=n_inner_folds, n_trials=n_trials,
+            seed=seed, n_jobs=n_jobs,
+            needs_scaling=needs_scaling, verbose=verbose,
+            importance_analyzer=imp_human,
+            feature_names=feature_names,
+            save_models=save_models, model_save_dir=model_save_dir,
+        )
+
+        # ===== CONDITION 2: Mouse-only =====
+        imp_mouse = (importance_analyzers or {}).get('mouse_only')
+        mouse_only_result = _train_and_evaluate_condition(
+            X_train=X_mouse, y_train=y_mouse,
+            X_test=X_test, y_test=y_test,
+            model_name=model_name, encoding=encoding,
+            condition='mouse_only', fold_idx=fold_idx,
+            test_indices=test_original_indices,
+            n_inner_folds=n_inner_folds, n_trials=n_trials,
+            seed=seed, n_jobs=n_jobs,
+            needs_scaling=needs_scaling, verbose=verbose,
+            importance_analyzer=imp_mouse,
+            feature_names=feature_names,
+            save_models=save_models, model_save_dir=model_save_dir,
+        )
+
+        # ===== CONDITION 3: Mixed (Human train + ALL Mouse) =====
+        X_train_mixed = np.vstack([X_train_human, X_mouse])
+        y_train_mixed = np.concatenate([y_train_human, y_mouse])
+
+        imp_mixed = (importance_analyzers or {}).get('mixed')
+        mixed_result = _train_and_evaluate_condition(
+            X_train=X_train_mixed, y_train=y_train_mixed,
+            X_test=X_test, y_test=y_test,
+            model_name=model_name, encoding=encoding,
+            condition='mixed', fold_idx=fold_idx,
+            test_indices=test_original_indices,
+            n_inner_folds=n_inner_folds, n_trials=n_trials,
+            seed=seed, n_jobs=n_jobs,
+            needs_scaling=needs_scaling, verbose=verbose,
+            importance_analyzer=imp_mixed,
+            feature_names=feature_names,
+            save_models=save_models, model_save_dir=model_save_dir,
+        )
+
+        fold_results.append(SpeciesTransferFoldResult(
+            fold_idx=fold_idx,
+            test_indices=test_original_indices,
+            human_only=human_only_result,
+            mouse_only=mouse_only_result,
+            mixed=mixed_result,
+        ))
+
+    return _aggregate_species_transfer_seed(seed, fold_results)
 
 
 def _train_and_evaluate_condition(
