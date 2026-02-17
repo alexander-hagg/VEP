@@ -215,14 +215,20 @@ def plot_mouse_transfer_heatmap(df: pd.DataFrame) -> None:
     pivot.index = [MODEL_LABELS[m] for m in pivot.index]
     pivot.columns = [ENCODING_LABELS[e] for e in pivot.columns]
 
+    # Diverging colormap centred on the random baseline (0.328)
+    random_baseline = 0.328
+    vmin, vmax = 0.15, 0.50
+    norm = plt.matplotlib.colors.TwoSlopeNorm(
+        vmin=vmin, vcenter=random_baseline, vmax=vmax
+    )
+
     fig, ax = plt.subplots(figsize=(7, 5))
     sns.heatmap(
         pivot,
         annot=True,
         fmt=".3f",
-        cmap="YlOrRd",
-        vmin=0.15,
-        vmax=0.50,
+        cmap="RdYlGn",
+        norm=norm,
         linewidths=0.5,
         cbar_kws={"label": r"Macro $F_1$"},
         ax=ax,
@@ -397,6 +403,197 @@ def generate_summary_stats(df: pd.DataFrame) -> None:
     print(f"  → tables/stats.tex")
 
 
+# %% ── Figure 5: Feature importance (SHAP) ───────────────────────────
+
+# Feature group mapping for combined encoding (68 features)
+_COMBINED_GROUPS: dict[str, str] = {}
+# Engineered physicochemical (24)
+for prefix in ("eng_wt_", "eng_mt_", "eng_diff_"):
+    for prop in (
+        "hydrophobicity", "polarity", "volume", "molecular_weight",
+        "charge", "isoelectric_point", "aromaticity",
+        "secondary_structure_preference",
+    ):
+        _COMBINED_GROUPS[f"{prefix}{prop}"] = "Physicochemical"
+# Noah physicochemical (15)
+for prefix in ("noah_wildtype_aa_", "noah_variant_aa_", "noah_aa_"):
+    for prop in (
+        "hydrophobicity", "net_charge", "molecular_weight", "polarity",
+        "bulkiness",
+    ):
+        _COMBINED_GROUPS[f"{prefix}{prop}"] = "Physicochemical"
+for suffix in ("_change",):
+    for prop in ("hydrophobicity", "net_charge", "molecular_weight",
+                 "polarity", "bulkiness"):
+        _COMBINED_GROUPS[f"noah_aa_{prop}{suffix}"] = "Physicochemical"
+# Engineered structural (5)
+for f in ("eng_rsa", "eng_bfactor", "eng_dssp_helix", "eng_dssp_sheet",
+          "eng_dssp_coil"):
+    _COMBINED_GROUPS[f] = "Structural"
+# Noah structural (14)
+for f in ("noah_rsa", "noah_cbeta_density", "noah_b_factor", "noah_ss_dssp",
+          "noah_is_unmappable"):
+    _COMBINED_GROUPS[f] = "Structural"
+for prefix in ("noah_wildtype_aa_", "noah_variant_aa_", "noah_aa_"):
+    for prop in ("flexibility", "alpha_helix_propensity",
+                 "beta_sheet_propensity"):
+        _COMBINED_GROUPS[f"{prefix}{prop}"] = "Structural"
+for suffix in ("_change",):
+    for prop in ("flexibility", "alpha_helix_propensity",
+                 "beta_sheet_propensity"):
+        _COMBINED_GROUPS[f"noah_aa_{prop}{suffix}"] = "Structural"
+# Engineered sequential/evolutionary (8)
+for f in ("eng_blosum_score", "eng_blosum_normalized",
+          "eng_position_normalized", "eng_subunit_alpha",
+          "eng_subunit_beta", "eng_subunit_gamma",
+          "eng_species_mouse", "eng_species_human"):
+    _COMBINED_GROUPS[f] = "Seq./Evol."
+# Noah sequential (2)
+for f in ("noah_blosum62_score", "noah_aligned_position"):
+    _COMBINED_GROUPS[f] = "Seq./Evol."
+
+GROUP_COLORS = {
+    "Physicochemical": "#4c72b0",
+    "Structural": "#dd8452",
+    "Seq./Evol.": "#55a868",
+}
+
+# Prettier feature labels
+def _pretty_feature(name: str) -> str:
+    """Shorten feature names for display."""
+    name = name.replace("eng_", "").replace("noah_", "n:")
+    name = name.replace("wildtype_aa_", "wt_").replace("variant_aa_", "var_")
+    name = name.replace("aa_", "").replace("_change", "_Δ")
+    name = name.replace("secondary_structure_preference", "ss_pref")
+    name = name.replace("alpha_helix_propensity", "α-helix_prop")
+    name = name.replace("beta_sheet_propensity", "β-sheet_prop")
+    name = name.replace("isoelectric_point", "pI")
+    name = name.replace("molecular_weight", "MW")
+    name = name.replace("position_normalized", "pos_norm")
+    name = name.replace("aligned_position", "aln_pos")
+    name = name.replace("blosum_normalized", "blosum_norm")
+    name = name.replace("blosum_score", "blosum")
+    name = name.replace("blosum62_score", "blosum62")
+    name = name.replace("cbeta_density", "Cβ_dens")
+    name = name.replace("is_unmappable", "unmappable")
+    name = name.replace("_", " ")
+    return name
+
+
+def plot_feature_importance(
+    model: str = "catboost",
+    dataset: str = "cleaned_nodup",
+    top_n: int = 15,
+) -> None:
+    """Top-N SHAP feature importance for a model across 3 training conditions."""
+    import json
+
+    results_dir = PROJECT_ROOT / "results" / "species_transfer"
+    conditions = [
+        ("human_only", "Human-only"),
+        ("mouse_only", "Mouse-only"),
+        ("mixed", "Mixed"),
+    ]
+
+    fig, axes = plt.subplots(1, 3, figsize=(14, 5), sharey=False)
+    for ax, (cond, title) in zip(axes, conditions):
+        fname = results_dir / f"species_transfer_combined_{model}_{dataset}_{cond}_importance.json"
+        if not fname.exists():
+            ax.set_title(f"{title}\n(no data)")
+            continue
+        with open(fname) as f:
+            data = json.load(f)
+        names = data["feature_names"]
+        means = np.array(data["importance_mean"])
+        stds = np.array(data["importance_std"])
+
+        # Sort by importance, take top_n
+        order = np.argsort(means)[::-1][:top_n][::-1]  # reverse for horizontal
+        top_names = [names[i] for i in order]
+        top_means = means[order]
+        top_stds = stds[order]
+        top_groups = [_COMBINED_GROUPS.get(names[i], "Unknown") for i in order]
+        top_colors = [GROUP_COLORS.get(g, "gray") for g in top_groups]
+        top_labels = [_pretty_feature(n) for n in top_names]
+
+        y = np.arange(len(top_names))
+        ax.barh(y, top_means, xerr=top_stds, color=top_colors,
+                edgecolor="white", linewidth=0.5, capsize=2, height=0.7)
+        ax.set_yticks(y)
+        ax.set_yticklabels(top_labels, fontsize=7.5)
+        ax.set_xlabel("Mean |SHAP|")
+        ax.set_title(title)
+
+    # Legend
+    from matplotlib.patches import Patch
+    legend_patches = [Patch(facecolor=c, label=g)
+                      for g, c in GROUP_COLORS.items()]
+    axes[-1].legend(handles=legend_patches, fontsize=7, loc="lower right")
+
+    model_label = MODEL_LABELS.get(model, model)
+    fig.suptitle(
+        f"Feature Importance ({model_label}, Combined Encoding, SHAP)",
+        fontsize=12, y=1.02,
+    )
+    fig.tight_layout()
+    fig.savefig(FIG_DIR / "feature_importance.pdf")
+    fig.savefig(FIG_DIR / "feature_importance.png")
+    plt.close(fig)
+    print("  → feature_importance.pdf")
+
+
+def plot_feature_group_importance(
+    dataset: str = "cleaned_nodup",
+) -> None:
+    """Aggregate importance by feature group across models and conditions."""
+    import json
+
+    results_dir = PROJECT_ROOT / "results" / "species_transfer"
+    models_to_use = ["catboost", "xgboost", "random_forest", "lightgbm"]
+    conditions = ["human_only", "mouse_only", "mixed"]
+    cond_labels = {"human_only": "Human-only", "mouse_only": "Mouse-only",
+                   "mixed": "Mixed"}
+    groups = ["Physicochemical", "Structural", "Seq./Evol."]
+
+    rows = []
+    for model in models_to_use:
+        for cond in conditions:
+            fname = (results_dir /
+                     f"species_transfer_combined_{model}_{dataset}_{cond}_importance.json")
+            if not fname.exists():
+                continue
+            with open(fname) as f:
+                data = json.load(f)
+            names = data["feature_names"]
+            means = np.array(data["importance_mean"])
+            for g in groups:
+                mask = [_COMBINED_GROUPS.get(n) == g for n in names]
+                rows.append({
+                    "Model": MODEL_LABELS[model],
+                    "Condition": cond_labels[cond],
+                    "Group": g,
+                    "Importance": means[mask].sum(),
+                })
+    gdf = pd.DataFrame(rows)
+
+    fig, ax = plt.subplots(figsize=(10, 4.5))
+    gdf_pivot = gdf.pivot_table(
+        index=["Model", "Condition"], columns="Group",
+        values="Importance",
+    )[groups]
+    gdf_pivot.plot.barh(stacked=True, ax=ax,
+                        color=[GROUP_COLORS[g] for g in groups],
+                        edgecolor="white", linewidth=0.5)
+    ax.set_xlabel("Total SHAP Importance")
+    ax.set_title("Feature Group Importance (Combined Encoding)")
+    ax.legend(fontsize=8, loc="lower right")
+    fig.tight_layout()
+    fig.savefig(FIG_DIR / "feature_group_importance.pdf")
+    fig.savefig(FIG_DIR / "feature_group_importance.png")
+    plt.close(fig)
+    print("  → feature_group_importance.pdf")
+
+
 # %% ── Main ───────────────────────────────────────────────────────────
 if __name__ == "__main__":
     print("Generating paper figures …")
@@ -404,6 +601,9 @@ if __name__ == "__main__":
     plot_top_models_bar(df)
     plot_encoding_comparison(df)
     plot_mouse_transfer_heatmap(df)
+    print("\nGenerating feature importance figures …")
+    plot_feature_importance()
+    plot_feature_group_importance()
     print("\nGenerating LaTeX tables …")
     generate_top_results_table(df)
     generate_full_results_table(df)
