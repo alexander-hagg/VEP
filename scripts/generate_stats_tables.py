@@ -159,9 +159,10 @@ def generate_wilcoxon_table(records: list[dict]) -> None:
         r"  \small",
         r"  \caption{Mixed vs.\ human-only training: mean change in macro "
         r"\fone{} ($\Delta$) and two-sided Wilcoxon signed-rank $p$-value "
-        r"for each model--encoding combination ($n=50$ paired scores; "
+        r"for each model--encoding combination ($n=10$ seed-averaged scores; "
         r"$\alpha=0.05$). Significant improvements ($p<0.05$, $\Delta>0$) "
-        r"are shown in bold. The random baseline macro \fone{} is 0.328.}",
+        r"are shown in bold; significant degradations are italicised. "
+        r"The random baseline macro \fone{} is 0.328.}",
         r"  \label{tab:wilcoxon}",
         r"  \begin{tabular}{l" + "rr" * len(ENCODING_ORDER) + "}",
         r"    \toprule",

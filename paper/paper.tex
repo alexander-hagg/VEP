@@ -11,8 +11,8 @@
 \usepackage{todonotes}
 
 %% Acronyms -- defined once, expanded on first use via \gls{} / \glspl{}
-\usepackage[acronym,nohyper]{glossaries}
-\makeglossaries
+%% No printed glossary; makeglossaries pass not required.
+\usepackage[acronym]{glossaries}
 \newacronym{enac}{ENaC}{epithelial sodium channel}
 \newacronym{vep}{VEP}{variant effect prediction}
 \newacronym{rsa}{RSA}{relative solvent accessibility}
@@ -33,15 +33,15 @@
 \newcommand{\nne}{NnE}
 \newcommand{\fone}{F\textsubscript{1}}
 
-\author{Alexander Hagg}
-\email{alexander.hagg@h-brs.de}
-\affiliation{Department of Computer Science,
-  Hochschule Bonn-Rhein-Sieg, University of Applied Sciences,
-  53757 Sankt Augustin, Germany}
 \author{Noah Plingen}
 \affiliation{Department of Computer Science,
   Hochschule Bonn-Rhein-Sieg, University of Applied Sciences,
   53757 Sankt Augustin, Germany}
+\author{Alexander Hagg}
+\email{alexander.hagg@h-brs.de}
+\affiliation{Department of Computer Science,
+	Hochschule Bonn-Rhein-Sieg, University of Applied Sciences,
+	53757 Sankt Augustin, Germany}
 \author{Karl~N.\ Kirschner}
 \affiliation{Department of Computer Science,
   Hochschule Bonn-Rhein-Sieg, University of Applied Sciences,
@@ -75,8 +75,8 @@ understanding channelopathies, yet the small number of experimentally
 characterised variants for any single channel limits supervised
 learning.
 We investigate whether pooling mouse and human mutation data
-improves variant effect prediction (VEP) for the epithelial sodium
-channel (ENaC).
+improves \gls{vep} for the epithelial sodium
+channel (\gls{enac}).
 Using a curated set of 322 unique single-site missense variants
 (80 human, 242 mouse) labelled as gain-of-function,
 loss-of-function, or no-net-effect, we benchmark ten classifiers
@@ -101,84 +101,60 @@ fail to transfer across species, indicating that
 feature engineering is a prerequisite for cross-species
 augmentation.
 A leave-one-group-out ablation study confirms that structural
-features derived from the conserved ENaC cryo-EM structure are
+features derived from the conserved \gls{enac} cryo-EM structure are
 the most informative feature category.
 These results demonstrate that cross-species data augmentation
-is a viable strategy for improving VEP in data-scarce
+is a viable strategy for improving \gls{vep} in data-scarce
 single-channel studies.
 \end{abstract}
+
+% Reset first-use flags so the Introduction re-expands each acronym
+% (abstract expansions are self-contained)
+\glsresetall
+
+\todo[inline]{DISCUSS: Shouldn't we compare to state of the art method(s)? What about language models like ESM for example? Or Alphamissense?}
+\todo[inline]{DISCUSS: is F1 enough or do we need other metrics?}
+\todo[inline]{DISCUSS: do we want to add a study on alpha vs alpha/beta/gamma subunits?}
 
 %% ===================================================================
 %%  INTRODUCTION
 %% ===================================================================
 \section{Introduction}
 
-Epithelial sodium channels (ENaCs) are heterotrimeric ion channels
-composed of $\alpha$, $\beta$, and $\gamma$ subunits that mediate
-sodium reabsorption across high-resistance
+\Glspl{enac} are heterotrimeric ion channels composed of $\alpha$, $\beta$, and $\gamma$ subunits that mediate sodium reabsorption across high-resistance
 epithelia.\cite{Hanukoglu2016, Althaus2023}
-By regulating extracellular fluid volume and blood pressure,
-ENaC is a critical determinant of cardiovascular
-homeostasis.\cite{Bhalla2008}
-Gain-of-function (\gof{}) mutations that increase channel activity
-cause Liddle syndrome (hypertension), whereas loss-of-function (\lof{})
-mutations lead to type~1 pseudohypoaldosteronism (PHA1B) and salt
-wasting.\cite{Chang1996, Hanukoglu2016}
-Understanding the functional consequences of novel ENaC variants is
-therefore essential for clinical interpretation and precision
-medicine.
+By regulating extracellular fluid volume and blood pressure, \gls{enac} is a critical determinant of cardiovascular homeostasis.\cite{Bhalla2008}
+Gain-of-function (\gof{}) mutations that increase channel activity cause Liddle syndrome (hypertension), whereas loss-of-function (\lof{}) mutations lead to type~1 pseudohypoaldosteronism (PHA1B) and salt wasting.\cite{Chang1996, Hanukoglu2016}
+Understanding the functional consequences of novel \gls{enac} variants is therefore essential for clinical interpretation and precision medicine.
 
-Computational variant effect predictors (VEPs) have emerged as
-indispensable tools to assess the likely impact of amino acid
-substitutions.\cite{Bromberg2024, LinVIPdb2024}
-Widely used methods such as SIFT\cite{Kumar2009} and
-PolyPhen-2\cite{Adzhubei2010} rely on evolutionary conservation
-and structural features to classify variants as damaging or benign\todo{CHECK CORRECTNESS on their reliance on evolutionary conservation and structural features}.
-However, these binary predictors are not designed to distinguish
-between \gof{} and \lof{} effects---a distinction that is
-crucial for ion channels where the same gene can harbour activating
-and inactivating mutations with opposite clinical
-presentations.\cite{Flanagan2010, Gerasimavicius2022}
+Computational \glspl{vep} have emerged as indispensable tools to assess the likely impact of amino acid substitutions.\cite{Bromberg2024, LinVIPdb2024}
+Widely used methods such as \gls{sift}\cite{Kumar2009} and PolyPhen-2\cite{Adzhubei2010} rely on evolutionary conservation and structural features to classify variants as damaging or benign.
+However, these binary predictors are not designed to distinguish between \gof{} and \lof{} effects -- a distinction that is crucial for ion channels where the same gene can harbour activating and inactivating mutations with opposite clinical presentations.\cite{Flanagan2010, Gerasimavicius2022}
 
-Recent machine-learning approaches trained on electrophysiological
-data have shown promise for predicting the direction of functional
-change in voltage-gated potassium\cite{Bosselmann2022} and
-sodium/calcium\cite{Heyne2019} channels.
-Bo{\ss}elmann et~al.\ extended this work by incorporating phenotypic
-information via multi-task multi-kernel
-support-vector machines.\cite{Bosselmann2023}
-A common limitation of these supervised methods is data scarcity:
-experimental characterisation of ion channel variants is laborious,
-and publicly available datasets for any single channel family
-rarely exceed a few hundred variants.
-Cross-species data augmentation offers a potential solution to the
-small-sample problem.
-Orthologous proteins share substantial sequence and structural
-conservation; for ENaC, human and mouse subunits have
-$\geq$\,78\% sequence identity across all three
-subunits.\cite{Hanukoglu2016}
-In network biology, joint representations from multiple species
-have improved gene classification.\cite{Mancuso2024}
-We hypothesise that pooling experimentally annotated mouse ENaC
-variants with the limited human data can improve VEP for human
-ENaC mutations.
+Recent machine-learning approaches trained on electrophysiological data have shown promise for predicting the direction of functional change in voltage-gated potassium\cite{Bosselmann2022} and sodium/calcium\cite{Heyne2019} channels.
+Bo{\ss}elmann et~al.\ extended this work by incorporating phenotypic information via multi-task multi-kernel support-vector machines.\cite{Bosselmann2023}
+A common limitation of these supervised methods is data scarcity: experimental characterisation of ion channel variants is laborious, and publicly available datasets for any single channel family rarely exceed a few hundred variants.
+Cross-species data augmentation offers a potential solution to the small-sample problem.
+Orthologous proteins share substantial sequence and structural conservation; for \gls{enac}, human and mouse subunits have $\geq$\,78\% sequence identity across all three subunits.\cite{Hanukoglu2016}
+In network biology, joint representations from multiple species have improved gene classification.\cite{Mancuso2024}
+We hypothesise that pooling experimentally annotated mouse \gls{enac} variants with the limited human data can improve \gls{vep} for human \gls{enac} mutations.
 
 In this work, we make five contributions:
 \begin{enumerate}
-  \item A curated dataset of 322 unique single-amino-acid substitution variants across all three ENaC subunits, aggregated from 30 published studies.
+  \item A curated dataset of 322 unique single-amino-acid substitution variants across all three \gls{enac} subunits, aggregated from 30 published studies.
   \item We design a species-transfer cross-validation protocol
         that uses shared human test folds across three training
         conditions (human-only, mouse-only, mixed), enabling
         paired statistical comparisons on identical hold-out data.
   \item We benchmark ten classifiers combined with four sequence
-        encodings---three sequence-based representations and one
+        encodings -- three sequence-based representations and one
         68-feature engineered feature vector derived from
         physicochemical scales, the cryo-EM structure of
-        human ENaC (PDB: 6BQN),\cite{Noreng2018} and
+        human \gls{enac} (PDB: 6BQN),\cite{Noreng2018} and
         evolutionary conservation.
   \item We provide a systematic comparison of encoding strategies,
         ranging from simple ordinal labels to rich engineered
-        feature vectors, for three-class ENaC VEP.
+        feature vectors, for three-class \gls{enac} \gls{vep}.
   \item We perform a leave-one-group-out feature ablation study
         to quantify the relative contribution of physicochemical,
         structural, and sequential/evolutionary feature groups.
@@ -190,93 +166,36 @@ In this work, we make five contributions:
 \section{Related Work}
 
 \paragraph{Variant Effect Prediction.}
-The field of VEP has matured over three decades, yielding
-hundreds of predictors.\cite{LinVIPdb2024}
-Sequence-conservation methods such as SIFT\cite{Kumar2009}
-and PolyPhen-2\cite{Adzhubei2010} remain widely used
-baselines.
-Both rely primarily on evolutionary conservation
-and, in the case of PolyPhen-2, structural features to
-classify variants as damaging or benign.
-More recent supervised meta-predictors (e.g., REVEL,\cite{Ioannidis2016}
-CADD,\cite{Rentzsch2019} MetaRNN\cite{Li2022})
-integrate multiple evidence sources to improve
-accuracy, but are susceptible to data circularity---the
-reuse of variants that appeared in the training sets of
-component predictors for downstream
-benchmarking.\cite{Grimm2015}
-Grimm et~al.\ distinguished two forms of this leakage:
-\emph{Type~1 circularity} (overlap between training and
-evaluation variants) and \emph{Type~2 circularity}
-(overlap at the gene level), both of which inflate
-reported performance.\cite{Grimm2015}
-Deep mutational scanning (DMS) experiments provide
-large-scale, independent benchmarks that circumvent
-circularity,\cite{Gray2018, Livesey2023} and
-community challenges such as CAGI\cite{Jain2024}
-offer standardised evaluation frameworks.
-Protein language models such as ESM\cite{Meier2021}
-achieve competitive zero-shot performance by learning
-evolutionary constraints from large sequence databases
-without requiring labelled variant data.
-The unsupervised approach AlphaMissense\cite{Cheng2023}
-leverages AlphaFold structural context to classify
-$\sim$89\% of all human missense variants.
+The field of \gls{vep} has matured over three decades, yielding hundreds of predictors.\cite{LinVIPdb2024}
+Sequence-conservation methods such as \gls{sift}\cite{Kumar2009} and PolyPhen-2\cite{Adzhubei2010} remain widely used baselines.
+Both rely primarily on evolutionary conservation and, in the case of PolyPhen-2, structural features to classify variants as damaging or benign.
+More recent supervised meta-predictors (e.g., REVEL,\cite{Ioannidis2016} CADD,\cite{Rentzsch2019} MetaRNN\cite{Li2022}) integrate multiple evidence sources to improve accuracy, but are susceptible to data circularity -- the reuse of variants that appeared in the training sets of component predictors for downstream
+benchmarking.\cite{Grimm2015} Grimm et~al.\ distinguished two forms of this leakage:
+\emph{Type~1 circularity} (overlap between training and evaluation variants) and \emph{Type~2 circularity} (overlap at the gene level), both of which inflate
+reported performance.\cite{Grimm2015} 
+\Gls{dms} experiments provide large-scale, independent benchmarks that circumvent circularity,\cite{Gray2018, Livesey2023} and community challenges such as CAGI\cite{Jain2024} offer standardised evaluation frameworks. Protein language models such as ESM\cite{Meier2021} achieve competitive zero-shot performance by learning evolutionary constraints from large sequence databases without requiring labelled variant data. The unsupervised approach AlphaMissense\cite{Cheng2023} leverages AlphaFold structural context to classify $\sim$89\% of all human missense variants.
 
 \paragraph{Beyond binary prediction.}
-Despite these advances, most VEPs address the binary
-pathogenic/benign question;
-three-class prediction (\gof{}/\lof{}/neutral) remains
-comparatively underexplored.\cite{Gerasimavicius2022,
-Horne2022}
-This distinction is critical for ion channels, where the
-same gene can harbour activating and inactivating mutations
-with opposite clinical presentations.\cite{Flanagan2010}
-Recent work has begun to address this gap: Gerasimavicius
-et~al.\ demonstrated that structural features---particularly
-solvent accessibility, local packing, and proximity to
-functional sites---can help distinguish \gof{} from \lof{}
-variants.\cite{Gerasimavicius2022, Gerasimavicius2025}
+Despite these advances, most \glspl{vep} address the binary pathogenic/benign question;
+three-class prediction (\gof{}/\lof{}/neutral) remains comparatively underexplored.\cite{Gerasimavicius2022,Horne2022}
+This distinction is critical for ion channels, where the same gene can harbour activating and inactivating mutations with opposite clinical presentations.\cite{Flanagan2010}
+Recent work has begun to address this gap: Gerasimavicius et~al.\ demonstrated that structural features -- particularly solvent accessibility, local packing, and proximity to functional sites -- can help distinguish \gof{} from \lof{} variants.\cite{Gerasimavicius2022, Gerasimavicius2025}
 
 \paragraph{Structure-Informed Predictors.}
-Incorporating three-dimensional structural information into
-VEPs has shown consistent improvements over sequence-only
-methods.\cite{Gerasimavicius2025}
-Features derived from protein structures---such as relative
-solvent accessibility (RSA), B-factor, and local packing
-density---capture the biophysical environment of mutation
-sites and provide context that evolutionary conservation
-alone cannot.
-The availability of high-resolution experimental structures
-(and, increasingly, AlphaFold models) has made structural
-features accessible for essentially all human proteins.
+Incorporating three-dimensional structural information into \glspl{vep} has shown consistent improvements over sequence-only methods.\cite{Gerasimavicius2025}
+Features derived from protein structures -- such as relative solvent accessibility (\gls{rsa}), B-factor, and local packing density -- capture the biophysical environment of mutation sites and provide context that evolutionary conservation alone cannot.\todo[inline]{KARL/MIKE: please check previous sentence}
+The availability of high-resolution experimental structures (and, increasingly, AlphaFold models) has made structural features accessible for essentially all human proteins.\todo[inline]{NOAH/KARL: so why did we not use them? We need a reason..}
 
 \paragraph{Ion-Channel-Specific Predictors.}
-Dedicated machine-learning models for ion channel variant
-effects have been developed for voltage-gated potassium
-channels,\cite{Bosselmann2022} sodium/calcium
-channels,\cite{Heyne2019} and across the broader ion
-channel family.\cite{Bosselmann2023, Brunger2022}
-These models exploit the clustering of \gof{} and \lof{}
-variants in distinct structural regions and benefit from
-electrophysiological labels that directly capture channel
-function rather than relying on pathogenicity annotations.
-Bo{\ss}elmann et~al.\ extended this line of work by
-incorporating phenotypic information via multi-task
-multi-kernel support-vector machines.\cite{Bosselmann2023}
-For ENaC, no dedicated VEP existed prior to this work.
+Dedicated machine-learning models for ion channel variant effects have been developed for voltage-gated potassium channels,\cite{Bosselmann2022} sodium/calcium channels,\cite{Heyne2019} and across the broader ion channel family.\cite{Bosselmann2023, Brunger2022}
+These models exploit the clustering of \gof{} and \lof{} variants in distinct structural regions and benefit from electrophysiological labels that directly capture channel function rather than relying on pathogenicity annotations.
+Bo{\ss}elmann et~al.\ extended this line of work by incorporating phenotypic information via multi-task multi-kernel support-vector machines.\cite{Bosselmann2023}
+For \gls{enac}, no dedicated \gls{vep} existed prior to this work.\todo[inline]{Are we absolutely sure?}
 
 \paragraph{Cross-Species Transfer.}
-Leveraging orthologous data from model organisms is a
-well-established strategy in genomics.\cite{Mancuso2024}
-The high sequence identity between human and mouse ENaC
-subunits ($\geq$\,78\% across all three
-subunits\cite{Hanukoglu2016}) provides a biological
-rationale for cross-species augmentation.
-However, systematic evaluations of whether mouse variant
-annotations transfer to human prediction accuracy for
-individual ion channels have, to our knowledge, not been
-reported.
+Leveraging orthologous data from model organisms is a well-established strategy in genomics.\cite{Mancuso2024}
+The high sequence identity between human and mouse \gls{enac} subunits ($\geq$\,78\% across all three subunits\cite{Hanukoglu2016}) provides a biological rationale for cross-species augmentation. However, systematic evaluations of whether mouse variant
+annotations transfer to human prediction accuracy for individual ion channels have, to our knowledge, not been reported.
 
 %% ===================================================================
 %%  METHODS
@@ -286,119 +205,65 @@ reported.
 \subsection{Dataset}
 
 \paragraph{Curation and preprocessing.}
-We compiled a dataset of \nTotal{} unique single-amino-acid
-substitution variants across all three ENaC subunits
-($\alpha$, $\beta$, $\gamma$) by aggregating functional
-mutagenesis data from \nSources{} published
-studies.\cite{Winarski2010,Maarouf2009,Shi2011,Chen2015,Kashlan2015,Shi2012,Zhang2022,Ray2016,Hanukoglu2016}
-Starting from \nRaw{} raw database entries spanning substitutions,
-deletions, insertions, and frameshift annotations, we retained only
-those involving a single substitution at an unambiguously specified
-sequence position and with a valid standard amino acid code for both
-wild-type and variant residues, yielding \nCleaned{} entries.
-To avoid label leakage from biological replicates, duplicate
-records---defined as the identical \{species, subunit, position,
-wild-type amino acid, variant amino acid\} tuple---were discarded by
-keeping the first recorded observation, producing a final dataset of
-\nTotal{} unique variants.
+We compiled a dataset of \nTotal{} unique single-amino-acid substitution variants across all three \gls{enac} subunits ($\alpha$, $\beta$, $\gamma$) by aggregating functional mutagenesis data from \nSources{} published
+studies.\cite{Winarski2010,Maarouf2009,Shi2011,Chen2015,Kashlan2015,Shi2012,Zhang2022,Ray2016,Hanukoglu2016}\todo[inline]{I think we should mention ALL sources. Agreed?}
+Starting from \nRaw{} raw database entries spanning substitutions, deletions, insertions, and frameshift annotations, we retained only those involving a single substitution at an unambiguously specified sequence position and with a valid standard amino acid code for both wild-type and variant residues, yielding \nCleaned{} entries.
 
 \paragraph{Conflicting annotations.}
-Among the \nCleaned{} pre-deduplication entries, \nConflicting{}
-mutation tuples appeared in at least two publications with
-contradictory functional labels.
-These conflicts likely reflect genuine context-dependence (e.g.,
-differences in expression system, temperature, or assay protocol)
-rather than simple data entry errors.
-We retain only the first occurrence of each duplicate tuple, which
-introduces a controlled degree of label noise that reflects realistic
-uncertainty in the biological literature.
+Among the \nCleaned{} pre-deduplication entries, \nConflicting{} mutation tuples appeared in at least two publications with contradictory functional labels.
+These conflicts likely reflect genuine context-dependence (e.g., differences in expression system, temperature, or assay protocol) rather than simple data entry errors.
+To avoid label leakage from biological replicates, duplicate records -- defined as the identical \{species, subunit, position, wild-type amino acid, variant amino acid\} tuple -- were discarded by keeping the first recorded observation\todo[inline]{Why the first observation?}, producing a final dataset of \nTotal{} unique variants.
+This introduces a controlled degree of label noise that reflects realistic uncertainty in the biological literature.
 
 \paragraph{Species and subunit composition.}
-The final dataset contains \nHuman{} human and \nMouse{} mouse variants
-(\SI{75.2}{\percent} mouse).
-The strong species imbalance originates primarily from a series of
-systematic alanine- and cysteine-scanning mutagenesis experiments in
-mouse\cite{Winarski2010,Maarouf2009,Shi2011,Chen2015,Kashlan2015,Shi2012,Zhang2022}
-that collectively covered large consecutive stretches of the
-extracellular domain, yielding dense, contiguous variant series that
-are absent from the human data.
-By subunit, the $\alpha$ subunit contributes the largest share
-($n=\nAlpha{}$, \SI{44.7}{\percent}), followed by $\gamma$
-($n=\nGamma{}$, \SI{38.2}{\percent}) and $\beta$
-($n=\nBeta{}$, \SI{17.1}{\percent}).
-In total, the dataset spans \nUniqPos{} unique sequence positions
-across the three subunits.
+The final dataset contains \nHuman{} human and \nMouse{} mouse variants (\SI{75.2}{\percent} mouse).
+The strong species imbalance originates primarily from a series of systematic alanine- and cysteine-scanning mutagenesis experiments in mouse\cite{Winarski2010,Maarouf2009,Shi2011,Chen2015,Kashlan2015,Shi2012,Zhang2022}\todo{CHECK} that collectively covered large consecutive stretches of the extracellular domain, yielding dense, contiguous variant series that are absent from the human data.
+By subunit, the $\alpha$ subunit contributes the largest share ($n=\nAlpha{}$, \SI{44.7}{\percent}), followed by $\gamma$ ($n=\nGamma{}$, \SI{38.2}{\percent}) and $\beta$ ($n=\nBeta{}$, \SI{17.1}{\percent}).
+In total, the dataset spans \nUniqPos{} unique sequence positions across the three subunits.
 
 \paragraph{Assay and clinical heterogeneity.}
-Functional labels were assigned based on reported amiloride-sensitive
-current relative to wild type, where available.
-The predominant assay is Na$^+$ self-inhibition measured in Xenopus
-oocytes ($n=\nNaSelf{}$, \SI{53.4}{\percent}), followed by whole-cell
-two-electrode voltage-clamp electrophysiology ($n=\nElectrophys{}$,
-\SI{43.5}{\percent}).
-A small number of variants ($n=10$) are characterised by indirect
-clinical measurements such as blood pressure, urine electrolyte
-excretion, or diagnostic blood tests, introducing additional label
-heterogeneity.
-Of the \nTotal{} variants, 49 carry a curated clinical annotation:
-Liddle syndrome (gain-of-function, $n=13$), cystic-fibrosis-like
-phenotype ($n=10$), hypertensive disorder ($n=7$),
-pseudohypoaldosteronism type~1 ($n=4$), and related conditions.
+Functional labels were assigned based on reported amiloride-sensitive current relative to wild type, where available.
+The predominant assay is Na$^+$ self-inhibition measured in Xenopus oocytes ($n=\nNaSelf{}$, \SI{53.4}{\percent}), followed by whole-cell two-electrode voltage-clamp electrophysiology ($n=\nElectrophys{}$, \SI{43.5}{\percent}).
+A small number of variants ($n=10$) are characterised by indirect clinical measurements such as blood pressure, urine electrolyte
+excretion, or diagnostic blood tests, introducing additional label heterogeneity.
+Of the \nTotal{} variants, 49 carry a curated clinical annotation: Liddle syndrome (gain-of-function, $n=13$), cystic-fibrosis-like phenotype ($n=10$), hypertensive disorder ($n=7$), pseudohypoaldosteronism type~1 ($n=4$), and related conditions.
 
 \paragraph{Class distribution and imbalance.}
-Functional effects are distributed across three classes:
-\emph{no-net-effect} (NnE, $n=\nNnE{}$, \pctNnE\%),
-\emph{gain-of-function} (GoF, $n=\nGoF{}$, \pctGoF\%), and
-\emph{loss-of-function} (LoF, $n=\nLoF{}$, \pctLoF\%).
-The dataset is moderately imbalanced: the minority class (LoF) is
-roughly half the size of each of the other two classes.
-This imbalance is partly a reflection of the underlying biology---Na$^+$
-self-inhibition scanning studies predominantly identify NnE residues
-with occasional GoF or LoF mutants at functionally critical sites---and
-partly a measurement artefact, since only mutations large enough to
-perturb amiloride-sensitive current above the assay noise threshold are
-annotated as GoF or LoF.
-All classification experiments therefore report macro-averaged F1 score
-to give equal weight to each class irrespective of its sample size, and
-stratified cross-validation folds are used to preserve the class ratio
-in every training and test split.
+Functional effects are distributed across three classes: \emph{no-net-effect} (NnE, $n=\nNnE{}$, \pctNnE\%), \emph{gain-of-function} (GoF, $n=\nGoF{}$, \pctGoF\%), and
+\emph{loss-of-function} (LoF, $n=\nLoF{}$, \pctLoF\%). 
+The dataset is moderately imbalanced: the minority class (LoF) is roughly half the size of each of the other two classes.
+This imbalance is partly a reflection of the underlying biology -- Na$^+$ self-inhibition scanning studies predominantly identify NnE residues with occasional GoF or LoF mutants at functionally critical sites -- and partly a measurement artefact, since only mutations large enough to perturb amiloride-sensitive current above the assay noise threshold are annotated as GoF or LoF.
+\todo[inline]{KARL/MIKE: please check whether explanation in previous sentence makes sense}
+All classification experiments therefore report macro-averaged F1 score to give equal weight to each class irrespective of its sample size, and stratified cross-validation folds are used to preserve the class ratio in every training and test split.
 
 \subsection{Structural Features}
 
-All position-specific structural features were derived from the
-cryo-EM structure of human ENaC at 3.9\,\AA{} resolution (PDB:
-6BQN, chains A/B/C corresponding to $\alpha$/$\beta$/$\gamma$
-subunits).\cite{Noreng2018}
+All position-specific structural features were derived from the cryo-EM structure of human \gls{enac} at 3.9\,\AA{} resolution (PDB: 6BQN, chains A/B/C corresponding to $\alpha$/$\beta$/$\gamma$ subunits).\cite{Noreng2018}
 The structure was parsed with BioPython's \texttt{MMCIFParser}.
 
+
 \paragraph{UniProt-to-PDB residue mapping.}
-Because UniProt reference sequences and PDB coordinates use
-different numbering, each subunit's UniProt sequence was aligned
-to the corresponding PDB chain sequence using BioPython's
-\texttt{PairwiseAligner} in global mode with the BLOSUM62
+\todo[inline]{NOAH: please check whether the mapping is correctly described}
+Because UniProt reference sequences and PDB coordinates use different numbering, each subunit's UniProt sequence was aligned to the corresponding PDB chain sequence using BioPython's \texttt{PairwiseAligner} in global mode with the BLOSUM62
 substitution matrix.
-Residues that could not be mapped (e.g., disordered termini
-absent from the electron density) were flagged with a binary
-\emph{unmappable} indicator.
+Residues that could not be mapped (e.g., disordered termini absent from the electron density) were flagged with a binary \emph{unmappable} indicator.
 
 \paragraph{Cross-species position mapping.}
-Mouse variant positions were mapped to the human reference frame
-via a pre-computed multiple sequence alignment (MSA) of the six
-wildtype ENaC sequences (human and mouse $\times$ $\alpha$,
-$\beta$, $\gamma$) constructed with Clustal
-Omega.\cite{Madeira2024}
-The aligned position index was used for all subsequent
-structural look-ups.
+\todo[inline]{NOAH: please check whether the mapping is correctly described}
+Mouse variant positions were mapped to the human reference frame via a pre-computed \gls{msa} of the six wildtype \gls{enac} sequences (human and mouse $\times$ $\alpha$,
+$\beta$, $\gamma$) constructed with Clustal Omega.\cite{Madeira2024}
+The aligned position index was used for all subsequent structural look-ups.
 
+\todo[inline]{ALEX: I AM HERE}
 \paragraph{Extracted descriptors.}
 The following per-residue features were computed at each mapped
 position:
 \begin{itemize}
-  \item \textbf{Relative solvent accessibility (RSA):}
+  \item \textbf{\gls{rsa}:}
     The accessible surface area (ASA) was obtained from a DSSP
     dictionary (\texttt{make\_dssp\_dict}) and normalised by the
     theoretical maximum ASA values of Tien et~al.\cite{Tien2013}
-    ($\text{RSA} = \text{ASA} / \text{MAX\_ASA}$).
+    ($\text{\gls{rsa}} = \text{ASA} / \text{MAX\_ASA}$).
   \item \textbf{Secondary structure:} eight-class DSSP assignment
     encoded as a categorical feature (H/E/T/S/$-$), plus
     secondary-structure annotations extracted directly from the
@@ -423,7 +288,7 @@ position:
 \paragraph{Imputation of unmappable positions.}
 For residues absent from the resolved structure, the following
 sentinel values were used:
-RSA\,=\,1.0 (fully exposed, typical of disordered regions)
+\gls{rsa}\,=\,1.0 (fully exposed, typical of disordered regions)
 and C$_\beta$ density\,=\,0.
 B-factor values for unmappable positions were imputed with the
 median B-factor of the corresponding PDB chain.
@@ -490,7 +355,7 @@ information:
   \item Species indicator (human/mouse), one-hot encoded.
   \item Subunit indicator ($\alpha$/$\beta$/$\gamma$), one-hot
     encoded.
-  \item MSA-aligned position index (from the Clustal Omega
+  \item \gls{msa}-aligned position index (from the Clustal Omega
     alignment described above).
   \item Absolute (unaligned) mutation position within the
     subunit sequence.
@@ -502,7 +367,7 @@ information:
 
 We evaluated four encodings of increasing complexity:
 \begin{enumerate}
-  \item \textbf{Ordinal:} four features---mutation position,
+  \item \textbf{Ordinal:} four features -- mutation position,
     integer-encoded wild-type amino acid (1--20),
     integer-encoded variant amino acid (1--20), and a binary
     species indicator (0~=~human, 1~=~mouse).
@@ -515,7 +380,7 @@ We evaluated four encodings of increasing complexity:
     39~physicochemical, 19~structural, and
     10~sequential/evolutionary features.
     Physicochemical features are described above.
-    Structural features include RSA, B-factor, C$_\beta$ atom
+    Structural features include \gls{rsa}, B-factor, C$_\beta$ atom
     density, DSSP secondary structure assignments (both as a
     single label and decomposed into helix/sheet/coil indicators),
     an unmappable-residue flag, and Chou--Fasman
@@ -523,7 +388,7 @@ We evaluated four encodings of increasing complexity:
     wild-type/variant/$\Delta$
     triplets.\cite{Goldman1998, Khan2007}
     Sequential and evolutionary features include BLOSUM62
-    substitution scores, normalised and MSA-aligned position
+    substitution scores, normalised and \gls{msa}-aligned position
     indices, and one-hot encoded subunit and species indicators.
 \end{enumerate}
 
@@ -584,7 +449,7 @@ cross-validation protocol:
   \item All three models are evaluated on the \emph{same} human
     test fold, enabling paired comparisons.
 \end{enumerate}
-The inner loop uses 5-fold stratified CV for hyperparameter
+The inner loop uses 5-fold stratified \gls{cv} for hyperparameter
 tuning (50 Optuna TPE trials per fold).
 Each experiment is repeated with 10 random seeds
 (42, 123, 456, 789, 1011, 2024, 3142, 4269, 5555, 6789)
@@ -649,16 +514,16 @@ scikit-learn ($\geq$1.3) for models and evaluation,
 Optuna ($\geq$3.3) for Bayesian hyperparameter optimisation,
 LightGBM ($\geq$4.0), XGBoost, and CatBoost for
 gradient-boosted tree models,
-BioPython ($\geq$1.81) for sequence I/O, MSA parsing, BLOSUM62
+BioPython ($\geq$1.81) for sequence I/O, \gls{msa} parsing, BLOSUM62
 matrix retrieval, pairwise alignment, and PDB/mmCIF parsing,
-SHAP for feature importance analysis,
+\gls{shap} for feature importance analysis,
 NumPy ($\geq$1.24), SciPy ($\geq$1.11),
 and pandas ($\geq$2.0) for numerical computation and data
 handling.
 A reproducible Conda environment specification
 (\texttt{environment.yml}) and the full source code are publicly
 available at
-\texttt{https://github.com/<redacted>/VEP}\todo{repo}.
+\texttt{https://github.com/<redacted>/\gls{vep}}\todo{repo}.
 
 %% ===================================================================
 %%  RESULTS
@@ -697,8 +562,8 @@ Gradient-boosted trees
 \bestDeltaModel{}/\bestDeltaEncoding{} shows the largest single
 improvement ($\Delta =$ \bestDeltaVal{}, from \bestDeltaFrom{} to \bestDeltaTo{}).
 In contrast, models that already perform strongly on the
-small human-only data---notably SVM-RBF/ordinal and
-RF/ordinal---show negligible or slightly negative $\Delta$
+small human-only data -- notably SVM-RBF/ordinal and
+RF/ordinal -- show negligible or slightly negative $\Delta$
 values, suggesting that these models may already saturate the
 available signal from the limited human training set.
 
@@ -738,8 +603,8 @@ models reaches the baseline (range $0.163$--$0.277$), and
 with one-hot encoding only three out of ten do.
 Ordinal encoding occupies an intermediate position (six out
 of ten above baseline).
-This gradient---combined $\gg$ ordinal $>$ one-hot $\gg$
-full-sequence---demonstrates that cross-species transfer is
+This gradient -- combined $\gg$ ordinal $>$ one-hot $\gg$
+full-sequence -- demonstrates that cross-species transfer is
 not an intrinsic property of the data but is \emph{enabled}
 by feature engineering that captures species-invariant biology.
 
@@ -852,11 +717,11 @@ sensitivity to the limited sample size.
 \subsection{Feature Importance}
 
 Figure~\ref{fig:importance} shows the top 15 features ranked by
-mean absolute SHAP value for CatBoost with the combined encoding
+mean absolute \gls{shap} value for CatBoost with the combined encoding
 across the three training conditions.
-Across all conditions, structural features---particularly
+Across all conditions, structural features -- particularly
 C$_\beta$ density, relative solvent accessibility, and
-B-factor---rank among the most important predictors,
+B-factor -- rank among the most important predictors,
 confirming that the three-dimensional context of the mutation
 site is critical for distinguishing functional effects.
 Physicochemical $\Delta$ features (wild-type minus variant
@@ -869,14 +734,14 @@ consistent with the smaller training set favouring
 lower-dimensional discriminative signals.
 The prominence of structural features in the combined encoding
 helps explain why this encoding enables cross-species transfer:
-structural context is conserved between human and mouse ENaC
+structural context is conserved between human and mouse \gls{enac}
 orthologs and provides species-invariant information about
 the functional environment of each mutation site.
 
 \begin{figure*}[htb]
   \centering
   \includegraphics[width=\textwidth]{figures/feature_importance.pdf}
-  \caption{Top 15 features by mean absolute SHAP value for CatBoost
+  \caption{Top 15 features by mean absolute \gls{shap} value for CatBoost
     with the combined encoding under three training conditions.
     Bars are coloured by feature group: physicochemical (blue),
     structural (orange), sequential/evolutionary (green).
@@ -890,10 +755,10 @@ the functional environment of each mutation site.
 To quantify the contribution of each feature category within
 the combined encoding, we performed a leave-one-group-out
 ablation study\cite{Meyes2019} across all ten models
-under the same species-transfer CV protocol described above.
+under the same species-transfer \gls{cv} protocol described above.
 The 68~features of the combined encoding were partitioned into
-three groups---physicochemical (39), structural (19), and
-sequential/evolutionary (10)---and each group was removed in
+three groups -- physicochemical (39), structural (19), and
+sequential/evolutionary (10) -- and each group was removed in
 turn while retaining the remaining features.
 
 Table~\ref{tab:ablation} and Figure~\ref{fig:ablation}
@@ -901,7 +766,7 @@ summarise the relative change in macro~\fone{} upon group
 removal across all three training conditions.
 
 \paragraph{Structural features are indispensable.}
-Removing structural features (RSA, B-factor, DSSP, C$_\beta$
+Removing structural features (\gls{rsa}, B-factor, DSSP, C$_\beta$
 density) causes the largest and most consistent performance
 drop.
 The effect intensifies with cross-species transfer: the mean
@@ -911,7 +776,7 @@ In the mouse-only condition, all ten models degrade, with drops
 up to $-24\%$ (CatBoost and XGBoost).
 This gradient confirms that structure-derived features are
 the primary enabler of cross-species generalisation, consistent
-with their species-invariant nature: RSA and contact density
+with their species-invariant nature: \gls{rsa} and contact density
 are computed from the shared human cryo-EM structure
 (PDB: 6BQN), making them equally informative for both species.
 
@@ -950,7 +815,7 @@ positional information from other features.
     group is removed from the combined encoding
     (leave-one-group-out ablation).
     Panels show results per training condition; the rightmost
-    panel summarises the mean $\pm$ SEM across all ten models.
+    panel summarises the mean $\pm$ \gls{sem} across all ten models.
     Negative values indicate performance degradation upon
     feature removal.}
   \label{fig:ablation}
@@ -964,12 +829,12 @@ positional information from other features.
 \paragraph{Cross-species augmentation is beneficial but
 model-dependent.}
 The central finding of this study is that augmenting human
-ENaC training data with mouse variants can improve three-class
-VEP, but the magnitude and even the direction of the effect
+\gls{enac} training data with mouse variants can improve three-class
+\gls{vep}, but the magnitude and even the direction of the effect
 depend on the choice of model and encoding.
-Gradient-boosted trees---which are known to benefit from larger
+Gradient-boosted trees -- which are known to benefit from larger
 training sets due to their ability to model complex
-interactions\cite{Ke2017, Geron2019}---show the clearest and
+interactions\cite{Ke2017, Geron2019} -- show the clearest and
 most consistent improvements.
 This is consistent with the general machine-learning principle
 that high-capacity models require more data to avoid
@@ -988,7 +853,7 @@ full-sequence encoding.
 This observation is mechanistically intuitive.
 Engineered features such as hydrophobicity change, charge reversal,
 solvent accessibility, and secondary structure context are
-conserved between human and mouse ENaC orthologs.
+conserved between human and mouse \gls{enac} orthologs.
 A model that learns to associate, for example, large
 hydrophobicity changes at buried positions with \lof{} from
 mouse data will likely generalise to human variants at
@@ -996,11 +861,11 @@ homologous sites.
 By contrast, sequence-based encodings implicitly encode
 species-specific residue identities that may hamper
 transfer.
-SHAP analysis of the combined encoding further supports this
+\gls{shap} analysis of the combined encoding further supports this
 interpretation: structural features (C$_\beta$ density,
-RSA, B-factor) consistently rank among the most important
+\gls{rsa}, B-factor) consistently rank among the most important
 predictors (Figure~\ref{fig:importance}), and these features
-are derived from the conserved human ENaC structure
+are derived from the conserved human \gls{enac} structure
 (PDB: 6BQN) shared across both species.
 The leave-one-group-out ablation (Table~\ref{tab:ablation},
 Figure~\ref{fig:ablation}) corroborates this finding
@@ -1008,9 +873,9 @@ quantitatively: removing structural features degrades
 mouse-only performance by a mean of $13\%$ (all ten models
 affected), compared to near-zero mean impact from removing
 physicochemical features.
-The condition-dependent gradient---structural features matter
+The condition-dependent gradient -- structural features matter
 most for mouse-only ($-13\%$), less for mixed ($-10\%$),
-and least for human-only ($-4\%$)---suggests that structural
+and least for human-only ($-4\%$) -- suggests that structural
 descriptors encode precisely the species-invariant information
 that enables cross-species transfer.
 
@@ -1036,7 +901,7 @@ Second, the functional labels (GoF/LoF/NnE) were curated
 from heterogeneous experimental protocols, introducing
 label noise.
 Third, the dataset of 322 variants, while the largest
-available for ENaC, remains small by modern ML standards,
+available for \gls{enac}, remains small by modern \gls{ml} standards,
 and it is limited to missense substitutions.
 Fourth, we did not evaluate protein language model embeddings
 (e.g., ESM\cite{Meier2021}), which represent a promising
@@ -1048,9 +913,9 @@ alternative encoding strategy.
 %% ===================================================================
 \section{Conclusion}
 
-We have shown that cross-species data augmentation---pooling
-mouse and human ENaC mutation data---can improve variant
-effect prediction for human ENaC, with improvements in
+We have shown that cross-species data augmentation -- pooling
+mouse and human \gls{enac} mutation data -- can improve variant
+effect prediction for human \gls{enac}, with improvements in
 macro \fone{} of up to 10 percentage points for specific
 model--encoding combinations.
 Gradient-boosted tree ensembles benefit most from augmentation,
@@ -1061,12 +926,12 @@ feature set in the single-species regime, but engineered
 physicochemical and structural features enable the strongest
 cross-species transfer.
 A leave-one-group-out ablation study confirms that structural
-features---derived from the conserved human ENaC cryo-EM
-structure---are the single most important feature category,
+features -- derived from the conserved human \gls{enac} cryo-EM
+structure -- are the single most important feature category,
 followed by physicochemical and sequential/evolutionary
 features.
 
-These findings have practical implications for VEP in
+These findings have practical implications for \gls{vep} in
 data-scarce settings: researchers studying any single ion
 channel or protein family may benefit from incorporating
 homologous data from model organisms, provided that careful
@@ -1076,7 +941,7 @@ effect.
 Future work should include:
 (i)~integration of protein language model embeddings as an
 alternative encoding;
-(ii)~comparison with general-purpose VEPs such as
+(ii)~comparison with general-purpose \glspl{vep} such as
 AlphaMissense,\cite{Cheng2023} which may serve as both
 competitor and complementary feature source;
 and (iii)~extension to other ion channel families
@@ -1122,13 +987,13 @@ Ministry for Innovation, Science, Research, and Technology of the state North Rh
 %% ===================================================================
 \section*{Data and Code Availability}
 
-The curated ENaC variant dataset (322 variants, human and mouse,
+The curated \gls{enac} variant dataset (322 variants, human and mouse,
 with functional annotations and precomputed features) is
 deposited at Zenodo: \url{https://doi.org/XXXX/zenodo.XXXXXXX}\todo{Zenodo DOI}.
 The full Python source code, including data preprocessing,
 feature computation, model training, cross-validation pipeline,
 and figure generation, is available at
-\url{https://github.com/[PLACEHOLDER]/VEP}\todo{GitHub repo URL}.
+\url{https://github.com/[PLACEHOLDER]/\gls{vep}}\todo{GitHub repo URL}.
 The Conda environment specification (\texttt{environment.yml})
 required to reproduce all results is included in the repository.
 
