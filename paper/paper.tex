@@ -10,22 +10,35 @@
 
 \usepackage{todonotes}
 
+%% Acronyms -- defined once, expanded on first use via \gls{} / \glspl{}
+\usepackage[acronym,nohyper]{glossaries}
+\makeglossaries
+\newacronym{enac}{ENaC}{epithelial sodium channel}
+\newacronym{vep}{VEP}{variant effect prediction}
+\newacronym{rsa}{RSA}{relative solvent accessibility}
+\newacronym{msa}{MSA}{multiple sequence alignment}
+\newacronym{shap}{SHAP}{SHapley Additive exPlanations}
+\newacronym{cv}{CV}{cross-validation}
+\newacronym{ml}{ML}{machine learning}
+\newacronym{dms}{DMS}{deep mutational scanning}
+\newacronym{sift}{SIFT}{sorting intolerant from tolerant}
+\newacronym{sem}{SEM}{standard error of the mean}
+
 %% Auto-generated result macros (do not edit; re-run generate_paper_figures.py)
 \input{tables/stats}
 
 \newcommand*\mycommand[1]{\texttt{\emph{#1}}}
-\newcommand{\enac}{ENaC}
 \newcommand{\gof}{GoF}
 \newcommand{\lof}{LoF}
 \newcommand{\nne}{NnE}
 \newcommand{\fone}{F\textsubscript{1}}
 
-\author{Noah Plingen}
+\author{Alexander Hagg}
+\email{alexander.hagg@h-brs.de}
 \affiliation{Department of Computer Science,
   Hochschule Bonn-Rhein-Sieg, University of Applied Sciences,
   53757 Sankt Augustin, Germany}
-\author{Alexander Hagg}
-\email{alexander.hagg@h-brs.de}
+\author{Noah Plingen}
 \affiliation{Department of Computer Science,
   Hochschule Bonn-Rhein-Sieg, University of Applied Sciences,
   53757 Sankt Augustin, Germany}
@@ -42,7 +55,7 @@
   {Cross-Species Data Augmentation Can Improve Machine-Learning-Based
    Variant Effect Prediction for Human Epithelial Sodium Channels}
 
-\abbreviations{ENaC, VEP, GoF, LoF, NnE, MSA, CV, ML}
+\abbreviations{ENaC, epithelial sodium channel; VEP, variant effect prediction; GoF, gain-of-function; LoF, loss-of-function; NnE, no-net-effect; RSA, relative solvent accessibility; MSA, multiple sequence alignment; SHAP, SHapley Additive exPlanations; CV, cross-validation; ML, machine learning; DMS, deep mutational scanning; SIFT, sorting intolerant from tolerant; SEM, standard error of the mean}
 \keywords{variant effect prediction, epithelial sodium channel,
   cross-species transfer, machine learning, feature engineering}
 
@@ -120,7 +133,7 @@ indispensable tools to assess the likely impact of amino acid
 substitutions.\cite{Bromberg2024, LinVIPdb2024}
 Widely used methods such as SIFT\cite{Kumar2009} and
 PolyPhen-2\cite{Adzhubei2010} rely on evolutionary conservation
-and structural features to classify variants as damaging or benign.
+and structural features to classify variants as damaging or benign\todo{CHECK CORRECTNESS on their reliance on evolutionary conservation and structural features}.
 However, these binary predictors are not designed to distinguish
 between \gof{} and \lof{} effects---a distinction that is
 crucial for ion channels where the same gene can harbour activating
@@ -150,8 +163,9 @@ We hypothesise that pooling experimentally annotated mouse ENaC
 variants with the limited human data can improve VEP for human
 ENaC mutations.
 
-In this work, we make four contributions:
+In this work, we make five contributions:
 \begin{enumerate}
+  \item A curated dataset of 322 unique single-amino-acid substitution variants across all three ENaC subunits, aggregated from 30 published studies.
   \item We design a species-transfer cross-validation protocol
         that uses shared human test folds across three training
         conditions (human-only, mouse-only, mixed), enabling
@@ -271,23 +285,83 @@ reported.
 
 \subsection{Dataset}
 
-We curated a dataset of 322 unique single-site missense variants
-across all three ENaC subunits ($\alpha$, $\beta$, $\gamma$)
-from a published electrophysiological
-study.\cite{Hanukoglu2016}
-Starting from 357 annotated single-point mutations, we retained
-only single-amino-acid substitutions (excluding deletions,
-insertions, and frameshifts).
-Duplicate mutations---defined as identical species, subunit,
-position, wild-type amino acid, and variant amino acid---were
-removed by keeping only the first occurrence, yielding
-322 unique variants (80~human, 242~mouse).
-Each variant is annotated with one of three functional labels:
-\emph{gain-of-function} (GoF, $n=96$, 29.8\%),
-\emph{loss-of-function} (LoF, $n=82$, 25.5\%), or
-\emph{no-net-effect} (NnE, $n=144$, 44.7\%).
-Labels were assigned based on reported changes in amiloride-sensitive
-current relative to wild~type.
+\paragraph{Curation and preprocessing.}
+We compiled a dataset of \nTotal{} unique single-amino-acid
+substitution variants across all three ENaC subunits
+($\alpha$, $\beta$, $\gamma$) by aggregating functional
+mutagenesis data from \nSources{} published
+studies.\cite{Winarski2010,Maarouf2009,Shi2011,Chen2015,Kashlan2015,Shi2012,Zhang2022,Ray2016,Hanukoglu2016}
+Starting from \nRaw{} raw database entries spanning substitutions,
+deletions, insertions, and frameshift annotations, we retained only
+those involving a single substitution at an unambiguously specified
+sequence position and with a valid standard amino acid code for both
+wild-type and variant residues, yielding \nCleaned{} entries.
+To avoid label leakage from biological replicates, duplicate
+records---defined as the identical \{species, subunit, position,
+wild-type amino acid, variant amino acid\} tuple---were discarded by
+keeping the first recorded observation, producing a final dataset of
+\nTotal{} unique variants.
+
+\paragraph{Conflicting annotations.}
+Among the \nCleaned{} pre-deduplication entries, \nConflicting{}
+mutation tuples appeared in at least two publications with
+contradictory functional labels.
+These conflicts likely reflect genuine context-dependence (e.g.,
+differences in expression system, temperature, or assay protocol)
+rather than simple data entry errors.
+We retain only the first occurrence of each duplicate tuple, which
+introduces a controlled degree of label noise that reflects realistic
+uncertainty in the biological literature.
+
+\paragraph{Species and subunit composition.}
+The final dataset contains \nHuman{} human and \nMouse{} mouse variants
+(\SI{75.2}{\percent} mouse).
+The strong species imbalance originates primarily from a series of
+systematic alanine- and cysteine-scanning mutagenesis experiments in
+mouse\cite{Winarski2010,Maarouf2009,Shi2011,Chen2015,Kashlan2015,Shi2012,Zhang2022}
+that collectively covered large consecutive stretches of the
+extracellular domain, yielding dense, contiguous variant series that
+are absent from the human data.
+By subunit, the $\alpha$ subunit contributes the largest share
+($n=\nAlpha{}$, \SI{44.7}{\percent}), followed by $\gamma$
+($n=\nGamma{}$, \SI{38.2}{\percent}) and $\beta$
+($n=\nBeta{}$, \SI{17.1}{\percent}).
+In total, the dataset spans \nUniqPos{} unique sequence positions
+across the three subunits.
+
+\paragraph{Assay and clinical heterogeneity.}
+Functional labels were assigned based on reported amiloride-sensitive
+current relative to wild type, where available.
+The predominant assay is Na$^+$ self-inhibition measured in Xenopus
+oocytes ($n=\nNaSelf{}$, \SI{53.4}{\percent}), followed by whole-cell
+two-electrode voltage-clamp electrophysiology ($n=\nElectrophys{}$,
+\SI{43.5}{\percent}).
+A small number of variants ($n=10$) are characterised by indirect
+clinical measurements such as blood pressure, urine electrolyte
+excretion, or diagnostic blood tests, introducing additional label
+heterogeneity.
+Of the \nTotal{} variants, 49 carry a curated clinical annotation:
+Liddle syndrome (gain-of-function, $n=13$), cystic-fibrosis-like
+phenotype ($n=10$), hypertensive disorder ($n=7$),
+pseudohypoaldosteronism type~1 ($n=4$), and related conditions.
+
+\paragraph{Class distribution and imbalance.}
+Functional effects are distributed across three classes:
+\emph{no-net-effect} (NnE, $n=\nNnE{}$, \pctNnE\%),
+\emph{gain-of-function} (GoF, $n=\nGoF{}$, \pctGoF\%), and
+\emph{loss-of-function} (LoF, $n=\nLoF{}$, \pctLoF\%).
+The dataset is moderately imbalanced: the minority class (LoF) is
+roughly half the size of each of the other two classes.
+This imbalance is partly a reflection of the underlying biology---Na$^+$
+self-inhibition scanning studies predominantly identify NnE residues
+with occasional GoF or LoF mutants at functionally critical sites---and
+partly a measurement artefact, since only mutations large enough to
+perturb amiloride-sensitive current above the assay noise threshold are
+annotated as GoF or LoF.
+All classification experiments therefore report macro-averaged F1 score
+to give equal weight to each class irrespective of its sample size, and
+stratified cross-validation folds are used to preserve the class ratio
+in every training and test split.
 
 \subsection{Structural Features}
 
@@ -457,19 +531,7 @@ We evaluated four encodings of increasing complexity:
 
 Ten classifiers spanning different model families were selected
 to provide broad coverage of the bias--variance
-spectrum:\cite{Geron2019}
-\begin{enumerate}
-  \item Logistic Regression (LR)
-  \item $k$-Nearest Neighbours (KNN)
-  \item SVM with linear kernel (SVM-linear)
-  \item SVM with RBF kernel (SVM-RBF)
-  \item Gaussian Na\"ive Bayes (GNB)
-  \item Random Forest (RF)
-  \item LightGBM\cite{Ke2017}
-  \item XGBoost
-  \item CatBoost
-  \item Multilayer Perceptron (MLP)
-\end{enumerate}
+spectrum:\cite{Geron2019} Logistic Regression (LR)\cite{verhulst1844recherches}, $k$-Nearest Neighbours (KNN)\cite{fix1951discriminatory}, SVM with linear kernel (SVM-linear)\cite{vapnik2015uniform}, SVM with RBF kernel (SVM-RBF)\cite{boser1992training}, Gaussian Na\"ive Bayes (GNB)\cite{zhang2004optimality}, Random Forest (RF)\cite{Heathetal1993}, LightGBM\cite{Ke2017}, XGBoost\cite{chen2016xgboost}, CatBoost\cite{prokhorenkova2018catboost}, and a Multilayer Perceptron (MLP)\cite{rosenblatt1958perceptron}.
 
 \paragraph{Class imbalance handling.}
 Where supported, balanced class weighting was enabled to
@@ -511,9 +573,13 @@ cross-validation protocol:
     set.
   \item Three models are trained for each fold:
     \begin{itemize}
-      \item \textbf{Human-only}: $\sim$64 human training variants.
-      \item \textbf{Mouse-only}: all 242 mouse variants.
-      \item \textbf{Mixed}: $\sim$64 human + 242 mouse variants.
+      \item \textbf{Human-only}: $\sim$64 human training variants
+        ($\lfloor4/5 \times 80\rfloor$).
+      \item \textbf{Mouse-only}: all \nMouse{} mouse variants.
+      \item \textbf{Mixed}: $\sim$64 human training variants
+        $+$ \nMouse{} mouse variants ($\sim$306 total).
+        The $\sim$16 held-out human test variants are excluded
+        from all three training sets.
     \end{itemize}
   \item All three models are evaluated on the \emph{same} human
     test fold, enabling paired comparisons.
@@ -539,9 +605,12 @@ The primary metric is \textbf{macro-averaged \fone{} score},
 which weights all three classes equally regardless of
 prevalence.
 Statistical significance of performance differences between
-training conditions is assessed with the Wilcoxon signed-rank
-test applied to the 50 paired scores (5 folds $\times$ 10 seeds)
-obtained from the shared test folds.
+training conditions is assessed with the two-sided Wilcoxon
+signed-rank test\cite{Wilcoxon1945} applied to the 10 paired
+seed-averaged macro \fone{} scores per configuration (each seed
+value is itself an average over the 5 outer folds).
+A configuration is considered significantly improved (or degraded)
+if $p < 0.05$ and the mean difference $\Delta > 0$ (or $\Delta < 0$).
 
 %% ===================================================================
 %%  EXPERIMENTAL SETUP
@@ -633,7 +702,29 @@ RF/ordinal---show negligible or slightly negative $\Delta$
 values, suggesting that these models may already saturate the
 available signal from the limited human training set.
 
-\subsection{Cross-Species Transferability}
+\paragraph{Statistical significance of cross-species augmentation.}
+To assess whether the observed improvements are statistically
+reliable, we applied the two-sided Wilcoxon signed-rank test
+to the 10 paired seed-averaged \fone{} scores for each of the
+\nWilcoxonTotal{} model--encoding configurations.
+Of the \nWilcoxonTotal{} configurations, \nSigImprove{} show a
+statistically significant improvement when switching from
+human-only to mixed training ($p < 0.05$,\ $\Delta > 0$).
+The strongest single significant gain is \bestSigDelta{} for
+SVM-RBF with the combined encoding (\bestSigP{}).
+Table~\ref{tab:wilcoxon} reports $\Delta$ and $p$ for all
+configurations; bold entries denote significant improvements
+and italic entries denote significant degradations.
+The significant improvements cluster almost exclusively in
+the combined encoding, which reinforces the conclusion that
+engineered physicochemical and structural features are
+necessary to realise the benefit of cross-species augmentation.
+Several configurations show statistically significant
+\emph{degradation}, mostly in the full-sequence encoding,
+confirming that adding mouse data can \emph{hurt}
+when features are species-specific.
+
+\input{tables/wilcoxon}
 
 The mouse-only training condition provides insight into how
 well functional annotations transfer across species.
@@ -694,6 +785,29 @@ The full-sequence encoding consistently yields the lowest
 (e.g., CatBoost/fullseq: $0.327$ mixed, $0.393$ human-only),
 likely because the high dimensionality ($>$700 features after
 padding) overwhelms the limited training data.
+
+\paragraph{Per-class breakdown reveals a consistent class difficulty hierarchy.}
+Table~\ref{tab:perclass_f1} reports the per-class \fone{} for
+the best model under each encoding and training condition.
+Across all 12 condition--encoding combinations, GoF is the
+most reliably predicted class (range $0.277$--$0.653$),
+followed by NnE (range $0.270$--$0.576$), while LoF
+consistently achieves the lowest \fone{} (range
+$0.209$--$0.434$).
+The difficulty of LoF prediction is consistent with its
+smaller class size (53 human variants out of 80 total):
+the model sees fewer examples
+per fold, making it susceptible to underfitting.
+Notably, the mouse-only condition with full-sequence encoding
+collapses for GoF and NnE (both near $0.27$), illustrating
+that the full-sequence encoding fails entirely at cross-species
+transfer.
+In contrast, the combined encoding under mouse-only training
+achieves \fone{}(GoF) $= 0.653$ and \fone{}(NnE) $= 0.433$,
+demonstrating that the engineered features capture
+species-invariant class-discriminative structure.
+
+\input{tables/perclass_f1}
 
 \begin{figure}[htb]
   \centering
@@ -775,8 +889,7 @@ the functional environment of each mutation site.
 
 To quantify the contribution of each feature category within
 the combined encoding, we performed a leave-one-group-out
-ablation study\cite{Meyes2019} using six models
-(CatBoost, XGBoost, LightGBM, RF, SVM-RBF, LR)
+ablation study\cite{Meyes2019} across all ten models
 under the same species-transfer CV protocol described above.
 The 68~features of the combined encoding were partitioned into
 three groups---physicochemical (39), structural (19), and
@@ -785,33 +898,63 @@ turn while retaining the remaining features.
 
 Table~\ref{tab:ablation} and Figure~\ref{fig:ablation}
 summarise the relative change in macro~\fone{} upon group
-removal.
-Removing structural features causes the largest average
-performance drop, consistent with the SHAP analysis above
-and confirming that three-dimensional context is the single
-most informative feature category for ENaC VEP.
-Physicochemical features are the second most important group,
-with their removal particularly impactful for gradient-boosted
-tree models.
-Sequential and evolutionary features contribute least on
-average, though their removal still degrades performance for
-several model--condition combinations, reflecting the value of
-positional and conservation information.
+removal across all three training conditions.
+
+\paragraph{Structural features are indispensable.}
+Removing structural features (RSA, B-factor, DSSP, C$_\beta$
+density) causes the largest and most consistent performance
+drop.
+The effect intensifies with cross-species transfer: the mean
+relative $\Delta$ is $-3.6\%$ for human-only, $-9.7\%$ for
+mixed, and $-13.1\%$ for mouse-only training.
+In the mouse-only condition, all ten models degrade, with drops
+up to $-24\%$ (CatBoost and XGBoost).
+This gradient confirms that structure-derived features are
+the primary enabler of cross-species generalisation, consistent
+with their species-invariant nature: RSA and contact density
+are computed from the shared human cryo-EM structure
+(PDB: 6BQN), making them equally informative for both species.
+
+\paragraph{Physicochemical features are dispensable or even
+harmful for simple models.}
+Removing the 39~physicochemical features has near-zero mean
+effect across all conditions
+(mean $\Delta$: $+7.8\%$ human-only, $+0.3\%$ mixed,
+$-1.1\%$ mouse-only).
+In the human-only setting, five models actually \emph{improve}
+when physicochemical features are removed (e.g., SVM-Lin
+$+23\%$, GNB $+22\%$, KNN $+21\%$), suggesting that these
+39~features introduce noise that overwhelms low-capacity
+models trained on only ${\sim}64$~human samples.
+Gradient-boosted trees (CatBoost, XGBoost) are the only models
+that consistently degrade upon physicochemical removal,
+indicating they can exploit these features when sufficient
+data is available.
+
+\paragraph{Sequential/evolutionary features contribute moderately.}
+Removing the ten sequential/evolutionary features
+(BLOSUM62, position, species and subunit indicators) has a
+moderate mean effect ($-0.3\%$ human-only, $-3.6\%$ mixed,
+$-3.4\%$ mouse-only).
+The effect is model-dependent: SVM-Lin drops $-20\%$ in
+the mixed condition, while CatBoost \emph{improves}
+by $+6\%$, suggesting that tree models can reconstruct
+positional information from other features.
 
 \input{tables/ablation}
 
-\begin{figure}[htb]
+\begin{figure*}[htb]
   \centering
-  %% Uncomment after running: python scripts/generate_ablation_figures.py
-  %\includegraphics[width=\columnwidth]{figures/ablation_combined.pdf}
+  \includegraphics[width=\textwidth]{figures/ablation_combined.pdf}
   \caption{Relative change in macro~\fone{} when each feature
     group is removed from the combined encoding
     (leave-one-group-out ablation).
-    Negative values indicate performance degradation.
-    Results are shown for three training conditions across six
-    models.}
+    Panels show results per training condition; the rightmost
+    panel summarises the mean $\pm$ SEM across all ten models.
+    Negative values indicate performance degradation upon
+    feature removal.}
   \label{fig:ablation}
-\end{figure}
+\end{figure*}
 
 %% ===================================================================
 %%  DISCUSSION
@@ -859,12 +1002,17 @@ RSA, B-factor) consistently rank among the most important
 predictors (Figure~\ref{fig:importance}), and these features
 are derived from the conserved human ENaC structure
 (PDB: 6BQN) shared across both species.
-The leave-one-group-out ablation (Table~\ref{tab:ablation})
-corroborates this finding: removing structural features causes
-the largest average performance degradation, confirming that
-structure-derived descriptors are the most informative feature
-category for ENaC VEP and that their species-invariant nature
-is a key enabler of cross-species transfer.
+The leave-one-group-out ablation (Table~\ref{tab:ablation},
+Figure~\ref{fig:ablation}) corroborates this finding
+quantitatively: removing structural features degrades
+mouse-only performance by a mean of $13\%$ (all ten models
+affected), compared to near-zero mean impact from removing
+physicochemical features.
+The condition-dependent gradient---structural features matter
+most for mouse-only ($-13\%$), less for mixed ($-10\%$),
+and least for human-only ($-4\%$)---suggests that structural
+descriptors encode precisely the species-invariant information
+that enables cross-species transfer.
 
 \paragraph{Simple encodings suffice for single-species
 prediction.}
@@ -968,6 +1116,21 @@ Ministry for Innovation, Science, Research, and Technology of the state North Rh
 \end{figure}
 
 \end{suppinfo}
+
+%% ===================================================================
+%%  DATA AND CODE AVAILABILITY
+%% ===================================================================
+\section*{Data and Code Availability}
+
+The curated ENaC variant dataset (322 variants, human and mouse,
+with functional annotations and precomputed features) is
+deposited at Zenodo: \url{https://doi.org/XXXX/zenodo.XXXXXXX}\todo{Zenodo DOI}.
+The full Python source code, including data preprocessing,
+feature computation, model training, cross-validation pipeline,
+and figure generation, is available at
+\url{https://github.com/[PLACEHOLDER]/VEP}\todo{GitHub repo URL}.
+The Conda environment specification (\texttt{environment.yml})
+required to reproduce all results is included in the repository.
 
 \bibliography{references}
 

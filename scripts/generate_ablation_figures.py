@@ -114,7 +114,12 @@ def load_ablation_results(
         csv_path = RESULTS_DIR / f"ablation_summary_{data_source}.csv"
         if csv_path.exists():
             print(f"  Loading from summary CSV: {csv_path}")
-            return pd.read_csv(csv_path)
+            csv_df = pd.read_csv(csv_path)
+            # Normalise column name: CSV uses "condition", JSON path uses
+            # "ablation_condition".  The rest of the code expects the latter.
+            if "condition" in csv_df.columns and "ablation_condition" not in csv_df.columns:
+                csv_df = csv_df.rename(columns={"condition": "ablation_condition"})
+            return csv_df
         raise FileNotFoundError(
             f"No ablation results found matching {pattern} in {RESULTS_DIR}"
         )
@@ -234,7 +239,7 @@ def plot_ablation_bar(drop_df: pd.DataFrame) -> None:
 
 
 def plot_ablation_combined(drop_df: pd.DataFrame) -> None:
-    """Single figure with subplots for each training condition."""
+    """4-panel figure: Human-only, Mixed, Mouse-only + mean summary."""
     conditions = ["Human-only", "Mixed", "Mouse-only"]
     groups_order = ["Physicochemical", "Structural", "Seq./Evol."]
 
@@ -243,11 +248,11 @@ def plot_ablation_combined(drop_df: pd.DataFrame) -> None:
         print("  No data for any training condition — skipping combined plot.")
         return
 
-    fig, axes = plt.subplots(1, len(available), figsize=(5 * len(available), 4.5),
+    fig, axes = plt.subplots(1, len(available) + 1,
+                             figsize=(5 * (len(available) + 1), 4.5),
                              sharey=True)
-    if len(available) == 1:
-        axes = [axes]
 
+    # Panels 1–3: per model
     for ax, cond in zip(axes, available):
         cdf = drop_df[drop_df["condition"] == cond]
         model_order = sorted(cdf["model_label"].unique())
@@ -260,21 +265,59 @@ def plot_ablation_combined(drop_df: pd.DataFrame) -> None:
             for m in model_order:
                 row = gdf[gdf["model_label"] == m]
                 vals.append(row["rel_drop_pct"].values[0] if not row.empty else 0)
-            ax.bar(
+            bars = ax.bar(
                 x + i * width, vals, width,
                 label=group,
                 color=GROUP_COLORS[group],
                 edgecolor="white", linewidth=0.5,
+                alpha=0.85,
             )
+            # Fade near-zero bars
+            for bar, v in zip(bars, vals):
+                if abs(v) < 1.0:
+                    bar.set_alpha(0.3)
 
         ax.set_xlabel("Model")
         ax.set_xticks(x + width)
         ax.set_xticklabels(model_order, rotation=45, ha="right")
         ax.axhline(0, color="black", linewidth=0.8, linestyle="-")
-        ax.set_title(cond)
+        ax.set_title(cond, fontweight="bold")
 
-    axes[0].set_ylabel("Relative $\\Delta$ F$_1$ (%)")
-    axes[-1].legend(fontsize=8, loc="lower right")
+    axes[0].set_ylabel(r"Relative $\Delta$ $F_1$ (%)")
+    axes[0].legend(fontsize=8, loc="lower left")
+
+    # Panel 4: mean ± SEM across models
+    ax = axes[len(available)]
+    cond_x = np.arange(len(available))
+    width_summary = 0.25
+
+    for i, group in enumerate(groups_order):
+        means = []
+        sems = []
+        for cond in available:
+            subset = drop_df[
+                (drop_df["condition"] == cond) & (drop_df["group"] == group)
+            ]
+            vals = subset["rel_drop_pct"].values
+            means.append(np.mean(vals))
+            sems.append(np.std(vals) / np.sqrt(len(vals)))
+
+        ax.bar(
+            cond_x + i * width_summary, means, width_summary,
+            yerr=sems, capsize=3,
+            label=group,
+            color=GROUP_COLORS[group],
+            edgecolor="white", linewidth=0.5,
+            alpha=0.85,
+        )
+
+    ax.axhline(0, color="black", linewidth=0.8, linestyle="-")
+    ax.set_xticks(cond_x + width_summary)
+    ax.set_xticklabels(available, rotation=45, ha="right")
+    ax.set_title("Mean across models", fontweight="bold")
+    ax.set_xlabel("Training condition")
+    ax.legend(fontsize=8, loc="lower left")
+
     fig.tight_layout()
     fig.savefig(FIG_DIR / "ablation_combined.pdf")
     fig.savefig(FIG_DIR / "ablation_combined.png")
@@ -288,70 +331,103 @@ def generate_ablation_table(
     df: pd.DataFrame,
     drop_df: pd.DataFrame,
 ) -> None:
-    """Generate a LaTeX table summarising ablation results.
+    """Generate a LaTeX table* summarising ablation results for all 3 conditions.
 
-    Columns: Model | Full F1 | −Physchem F1 (Δ%) | −Structural F1 (Δ%) |
-             −Seq/Evol F1 (Δ%)
-    Rows: one per model, using mixed-training F1 scores.
+    Layout: one block per training condition, each with per-model rows
+    and a mean row.
     """
     groups = ["Physicochemical", "Structural", "Seq./Evol."]
-    condition = "Mixed"
-    cdf = drop_df[drop_df["condition"] == condition]
-    if cdf.empty:
-        # fall back to human-only
-        condition = "Human-only"
-        cdf = drop_df[drop_df["condition"] == condition]
-
-    if cdf.empty:
-        print("  No ablation data available for table generation.")
-        return
-
-    models = sorted(cdf["model"].unique())
+    conditions = ["Human-only", "Mixed", "Mouse-only"]
+    f1_col_map = {
+        "Human-only": "human_only_f1",
+        "Mixed": "mixed_f1",
+        "Mouse-only": "mouse_only_f1",
+    }
 
     lines = [
-        r"\begin{table}[htb]",
+        r"\begin{table*}[htb]",
         r"  \centering",
+        r"  \small",
         r"  \caption{Leave-one-group-out feature ablation for the combined",
-        r"    encoding (" + condition + r" training). $\Delta$ denotes the",
-        r"    relative change in macro \fone{} when the feature group is removed.}",
+        r"    encoding. Values are macro \fone{}; $\Delta$\% is the relative",
+        r"    change when a feature group is removed. The mean row summarises",
+        r"    across all ten models.}",
         r"  \label{tab:ablation}",
         r"  \sisetup{round-mode=places, round-precision=3}",
-        r"  \begin{tabular}{l S[table-format=1.3]" +
-        r" S[table-format=1.3] S[table-format=+2.1]" * len(groups) + r"}",
+        r"  \begin{tabular}{l"
+        r" S[table-format=1.3]"
+        r" S[table-format=1.3] S[table-format=+2.1]"
+        r" S[table-format=1.3] S[table-format=+2.1]"
+        r" S[table-format=1.3] S[table-format=+2.1]}",
         r"    \toprule",
-        r"    & {Full} " +
-        "".join(f"& {{$-${g}}} & {{$\\Delta$\\%}}" for g in groups) + r" \\",
-        r"    \midrule",
+        r"    & {Full}"
+        r" & {$-$Physchem} & {$\Delta$\%}"
+        r" & {$-$Struct} & {$\Delta$\%}"
+        r" & {$-$Seq/Evol} & {$\Delta$\%} \\",
     ]
 
-    for model in models:
-        mdf = cdf[cdf["model"] == model]
-        label = MODEL_LABELS.get(model, model)
+    for cond in conditions:
+        f1_col = f1_col_map[cond]
+        cdf = drop_df[drop_df["condition"] == cond]
+        if cdf.empty:
+            continue
 
-        full_row = df[(df["model"] == model) & (df["ablation_condition"] == "full")]
-        f1_col = f"{condition.lower().replace('-', '_').replace(' ', '_')}_f1"
-        full_f1 = full_row[f1_col].values[0] if not full_row.empty else np.nan
+        lines.append(r"    \midrule")
+        lines.append(
+            r"    \multicolumn{7}{l}{\textbf{" + cond + r"}} \\"
+        )
+        lines.append(r"    \midrule")
 
-        cells = [f"    {label} & {full_f1:.3f}"]
+        models = sorted(cdf["model"].unique())
+        full_vals: list[float] = []
+        group_ablated: dict[str, list[float]] = {g: [] for g in groups}
+        group_delta: dict[str, list[float]] = {g: [] for g in groups}
+
+        for model in models:
+            label = MODEL_LABELS.get(model, model)
+            mdf = cdf[cdf["model"] == model]
+
+            # Get full baseline from raw df
+            full_row = df[
+                (df["model"] == model)
+                & (df["ablation_condition"] == "full")
+            ]
+            full_f1 = full_row[f1_col].values[0] if not full_row.empty else np.nan
+            full_vals.append(full_f1)
+
+            cells = [f"    {label:<10} & {full_f1:.3f}"]
+            for g in groups:
+                grow = mdf[mdf["group"] == g]
+                if not grow.empty:
+                    abl = grow["ablated_f1"].values[0]
+                    rel = grow["rel_drop_pct"].values[0]
+                else:
+                    abl, rel = float("nan"), float("nan")
+                group_ablated[g].append(abl)
+                group_delta[g].append(rel)
+                cells.append(f" & {abl:.3f} & {rel:+.1f}")
+
+            lines.append("".join(cells) + r" \\")
+
+        # Mean row
+        lines.append(r"    \addlinespace")
+        mean_full = np.nanmean(full_vals)
+        cells = [f"    {'Mean':<10} & {mean_full:.3f}"]
         for g in groups:
-            grow = mdf[mdf["group"] == g]
-            if not grow.empty:
-                abl_f1 = grow["ablated_f1"].values[0]
-                rel = grow["rel_drop_pct"].values[0]
-                cells.append(f" & {abl_f1:.3f} & {rel:+.1f}")
-            else:
-                cells.append(r" & {--} & {--}")
-
+            ma = np.nanmean(group_ablated[g])
+            md = np.nanmean(group_delta[g])
+            cells.append(f" & {ma:.3f} & {md:+.1f}")
         lines.append("".join(cells) + r" \\")
 
     lines += [
         r"    \bottomrule",
         r"  \end{tabular}",
-        r"\end{table}",
+        r"\end{table*}",
+        "",
     ]
 
     tex_path = TABLE_DIR / "ablation.tex"
-    tex_path.write_text("\n".join(lines) + "\n")
+    tex_path.write_text("\n".join(lines))
     print(f"  → {tex_path.relative_to(PROJECT_ROOT)}")
 
 
