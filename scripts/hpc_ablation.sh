@@ -28,8 +28,10 @@ echo "Memory:     128 GB"
 echo "============================================================"
 
 # ── Run ablation ─────────────────────────────────────────────────────
+#     --models catboost xgboost lightgbm random_forest svm_rbf logistic_regression \
+ 
 python scripts/run_ablation.py \
-    --models catboost xgboost lightgbm random_forest svm_rbf logistic_regression \
+    --models svm_linear knn mlp gaussian_nb xgboost \
     --encodings combined \
     --data-source cleaned_nodup \
     --outer-folds 5 --inner-folds 5 \
