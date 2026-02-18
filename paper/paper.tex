@@ -115,6 +115,7 @@ single-channel studies.
 \todo[inline]{DISCUSS: Shouldn't we compare to state of the art method(s)? What about language models like ESM for example? Or Alphamissense?}
 \todo[inline]{DISCUSS: is F1 enough or do we need other metrics?}
 \todo[inline]{DISCUSS: do we want to add a study on alpha vs alpha/beta/gamma subunits?}
+\todo[inline]{TODO NOAH: please focus on intro and related work}
 
 %% ===================================================================
 %%  INTRODUCTION
@@ -276,13 +277,6 @@ position:
     C$_\beta$.
   \item \textbf{B-factor:} isotropic temperature factor from the
     PDB coordinates.
-  \item \textbf{Helix/strand/flexibility propensities:}
-    Chou--Fasman propensity values
-    (AAIndex \texttt{CHOP780201}, \texttt{CHOP780202})
-    and Bhaskaran--Ponnuswamy flexibility values
-    (\texttt{BHAR880101}) for both the wild-type and variant
-    residues, plus the signed
-    change ($\Delta$).\cite{Goldman1998, Khan2007}
 \end{itemize}
 
 \paragraph{Imputation of unmappable positions.}
@@ -332,35 +326,29 @@ bulkiness (\texttt{ZIMJ680101}),
 flexibility (\texttt{BHAR880101}),
 $\alpha$-helix propensity (\texttt{CHOP780201}), and
 $\beta$-sheet propensity (\texttt{CHOP780202}).
-Five of these eight scales (hydrophobicity, net charge,
-molecular weight, polarity, bulkiness) are recorded as
-wild-type, variant, and $\Delta$ triplets
-($5 \times 3 = 15$ physicochemical features);
-the remaining three (flexibility, $\alpha$-helix,
-$\beta$-sheet propensities) are treated as structural
-features (see below).
+\textcolor{red}{All eight scales are recorded as wild-type, variant, and $\Delta$ triplets
+($8 \times 3 = 24$ features).}
 
-Together with four additional features from
-BLOSUM62 (see below), the two physicochemical sets contribute
-the 39~physicochemical features in the combined encoding.
+\textcolor{red}{The two physicochemical sets (Set A and Set B) together contribute
+48~physicochemical features in the combined encoding.}
 
 \subsection{Sequential and Evolutionary Features}
 
-Ten features capture sequence context and evolutionary
-information:
+\textcolor{red}{Ten features capture sequence context and evolutionary
+information:}
 \begin{itemize}
-  \item BLOSUM62 substitution score for the wild-type $\to$ variant
-    change, obtained from the BioPython substitution-matrix
-    module (\texttt{Bio.Align.substitution\_matrices}).
+  \item \textcolor{red}{BLOSUM62 substitution scores (3 features): a raw score and a
+    normalised score ($[\text{score}+4]/15$) from the engineered
+    encoder (hardcoded matrix), and a raw score from the
+    original encoder via BioPython's
+    \texttt{Bio.Align.substitution\_matrices}.}
   \item Species indicator (human/mouse), one-hot encoded.
   \item Subunit indicator ($\alpha$/$\beta$/$\gamma$), one-hot
     encoded.
   \item \gls{msa}-aligned position index (from the Clustal Omega
     alignment described above).
-  \item Absolute (unaligned) mutation position within the
-    subunit sequence.
-  \item Both position indices normalised to $[0,1]$ by dividing
-    by the respective sequence length.
+  \item \textcolor{red}{Mutation position normalised to $[0,1]$ by dividing
+    by the maximum position observed in the training set (1 feature).}
 \end{itemize}
 
 \subsection{Sequence Encodings}
@@ -377,19 +365,17 @@ We evaluated four encodings of increasing complexity:
     full-length mutant sequence.
   \item \textbf{Combined engineered features (68 features):}
     an integrated feature vector comprising
-    39~physicochemical, 19~structural, and
-    10~sequential/evolutionary features.
+    \textcolor{red}{48~physicochemical, 10~structural, and
+    10~sequential/evolutionary features.}
     Physicochemical features are described above.
-    Structural features include \gls{rsa}, B-factor, C$_\beta$ atom
-    density, DSSP secondary structure assignments (both as a
-    single label and decomposed into helix/sheet/coil indicators),
-    an unmappable-residue flag, and Chou--Fasman
-    helix/sheet/flexibility propensities as
-    wild-type/variant/$\Delta$
-    triplets.\cite{Goldman1998, Khan2007}
+    \textcolor{red}{Structural features include \gls{rsa}, B-factor, C$_\beta$ atom
+    density, DSSP secondary structure assignments (both as an
+    integer-encoded eight-class label and decomposed into
+    helix/sheet/coil binary indicators),
+    and an unmappable-residue flag.}
     Sequential and evolutionary features include BLOSUM62
-    substitution scores, normalised and \gls{msa}-aligned position
-    indices, and one-hot encoded subunit and species indicators.
+    substitution scores, \textcolor{red}{a normalised mutation position,} an \gls{msa}-aligned position
+    index, and one-hot encoded subunit and species indicators.
 \end{enumerate}
 
 \subsection{Models}
