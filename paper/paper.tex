@@ -165,6 +165,8 @@ In this work, we make five contributions:
 %%  RELATED WORK
 %% ===================================================================
 \section{Related Work}
+\todo[inline]{NOAH: Please concentrate on checking this section.}
+
 
 \paragraph{Variant Effect Prediction.}
 The field of \gls{vep} has matured over three decades, yielding hundreds of predictors.\cite{LinVIPdb2024}
@@ -262,7 +264,7 @@ position:
 \begin{itemize}
   \item \textbf{\gls{rsa}:}
     The accessible surface area (ASA) was obtained from a DSSP
-    dictionary (\texttt{make\_dssp\_dict}) and normalised by the
+    dictionary and normalised by the
     theoretical maximum ASA values of Tien et~al.\cite{Tien2013}
     ($\text{\gls{rsa}} = \text{ASA} / \text{MAX\_ASA}$).
   \item \textbf{Secondary structure:} eight-class DSSP assignment
@@ -300,7 +302,7 @@ implementations that are combined in the ``combined'' encoding.
 Eight physicochemical and structural propensity scales,
 normalised to $[0,1]$, were used to characterise each
 amino acid:\cite{Goldman1998, FerrerCosta2002}
-hydrophobicity (Kyte--Doolittle),
+\textcolor{red}{hydrophobicity (Eisenberg, \texttt{EISD840101}),}
 polarity (Grantham),
 volume (Krigbaum--Komoriya),
 molecular weight,
@@ -308,8 +310,10 @@ net charge (at pH~7),
 isoelectric point,
 aromaticity (binary indicator: 1 for F, W, Y, H; 0 otherwise),
 and secondary-structure preference (helix/sheet/coil propensity).
-Values were hardcoded from tabulated reference data for
-reproducibility.
+\textcolor{red}{Values are computed at runtime from the aaindex database
+(Python \texttt{aaindex} package), using the accession codes listed
+above, and min-max normalised to $[0,1]$ over the 20 standard
+amino acids.}
 For each property, the wild-type value, variant value, and
 signed change ($\Delta$) were recorded,
 yielding $8 \times 3 = 24$ features.
@@ -339,9 +343,9 @@ information:}
 \begin{itemize}
   \item \textcolor{red}{BLOSUM62 substitution scores (3 features): a raw score and a
     normalised score ($[\text{score}+4]/15$) from the engineered
-    encoder (hardcoded matrix), and a raw score from the
-    original encoder via BioPython's
-    \texttt{Bio.Align.substitution\_matrices}.}
+    encoder, and a raw score from the
+    original encoder; both retrieved via BioPython's
+    \texttt{Bio.Align.substitution\_matrices} (Henikoff \& Henikoff, 1992).}
   \item Species indicator (human/mouse), one-hot encoded.
   \item Subunit indicator ($\alpha$/$\beta$/$\gamma$), one-hot
     encoded.

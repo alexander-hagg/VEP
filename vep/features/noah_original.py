@@ -182,12 +182,11 @@ class NoahOriginalFeatureEncoder(BaseEstimator, TransformerMixin):
             warnings.simplefilter("ignore")  # Suppress BioPython warnings
             features_df = self.extractor.fit_transform(X.copy())
         
-        # Encode categorical ss_dssp feature
-        # H=helix, E=sheet, T=turn, S=bend, -=loop/coil, nan=unmappable
-        if 'ss_dssp' in features_df.columns:
-            ss_map = {'H': 0, 'E': 1, 'T': 2, 'S': 3, '-': 4}
-            features_df['ss_dssp'] = features_df['ss_dssp'].map(ss_map).fillna(-1).astype(int)
-        
+        # Note: ss_dssp is already integer-encoded (H=0, B=1, E=2, G=3, I=4, T=5,
+        # S=6, -=7) by NoahFeatureExtractor.transform() in feature_extractor.py.
+        # Do NOT re-encode here — applying string keys to integer values would
+        # produce all-NaN and corrupt the feature.
+
         # Impute any remaining NaNs (from unmappable positions or missing data)
         # Use Noah's imputation strategy from configs/globals.py
         # Note: Noah's original code already imputes b_factor with chain median from PDB 6BQN,
@@ -198,11 +197,6 @@ class NoahOriginalFeatureEncoder(BaseEstimator, TransformerMixin):
                 features_df['rsa'] = features_df['rsa'].fillna(1.0)  # Fully exposed (typical for disordered regions)
             if 'cbeta_density' in features_df.columns:
                 features_df['cbeta_density'] = features_df['cbeta_density'].fillna(0.0)  # Low packing (typical for loops)
-            if 'b_factor' in features_df.columns:
-                # Use fixed value: approximate median B-factor from PDB 6BQN chains A/B/C (~140-147)
-                # This avoids computing from batch which would be minor data leakage
-                features_df['b_factor'] = features_df['b_factor'].fillna(145.0)
-            
             # Fill any remaining NaNs with 0 (conservative, avoids batch-dependent imputation)
             for col in features_df.columns:
                 if features_df[col].isnull().any():

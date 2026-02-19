@@ -30,10 +30,11 @@ UNIPROT_IDS = {
 }
 
 # Default fill values for imputation
+# Source: Noah Plingen thesis code, configs/globals.py — only rsa and cbeta_density
+# are imputed; b_factor uses structural fallback (neighbor average then chain median).
 FILL_VALUES = {
     "rsa": 1.0,  # 1.0 (100% RSA) means fully solvent-exposed (typical for loops/disordered)
     "cbeta_density": 0,  # 0 (no C-beta density) since loops have less density
-    "b_factor": 145.0,  # Approximate median B-factor from PDB 6BQN chains
 }
 
 # Theoretical maximum ASA scale (Tien et al., 2013)

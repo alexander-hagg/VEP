@@ -429,7 +429,27 @@ def get_b_factor(
         if not np.isnan(value):
             return value
 
-        # Fallback to chain median
+        # Fallback 1: average B-factor of the immediately adjacent residues in the chain
+        # (matches Noah's original get_beta_factor logic)
+        res_list = chain_residues[chain_id]
+        try:
+            idx = [rid for rid, _ in res_list].index(pdb_res_id)
+        except ValueError:
+            idx = None
+        neighbor_vals = []
+        if idx is not None:
+            if idx > 0:
+                prev_val = res_list[idx - 1][1]
+                if not np.isnan(prev_val):
+                    neighbor_vals.append(prev_val)
+            if idx < len(res_list) - 1:
+                next_val = res_list[idx + 1][1]
+                if not np.isnan(next_val):
+                    neighbor_vals.append(next_val)
+        if neighbor_vals:
+            return float(np.mean(neighbor_vals))
+
+        # Fallback 2: chain median
         return chain_medians.get(chain_id, np.nan)
 
     return df.apply(get_b_factor_for_row, axis=1)

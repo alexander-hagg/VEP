@@ -1,5 +1,5 @@
 """
-Engineered features following Noah's thesis approach.
+Engineered features, created by Alexander Hagg.
 
 This module extracts domain-driven features from mutation data:
 - AAIndex properties (8 properties for wildtype and mutant AAs)
@@ -8,60 +8,94 @@ This module extracts domain-driven features from mutation data:
 - MSA positional features
 
 Reference: Noah Plingen Master Thesis, 2024
+Written by: Alexander Hagg, 2025
 """
-
-import json
-from pathlib import Path
-from typing import Optional
 
 import numpy as np
 import pandas as pd
+from aaindex import aaindex1
+from Bio.Align import substitution_matrices as _subst_matrices
 from sklearn.base import BaseEstimator, TransformerMixin
 
-from vep.config import DATA_DIR
+from vep.features.noah_features.structural_features import get_structural_features
 
 
 # =============================================================================
 # AA PROPERTIES (AAIndex based)
 # =============================================================================
 
-# AAIndex property names used in Noah's thesis
+# 8 physicochemical scales used for Set A features.
+# Each aaindex scale is min-max normalised to [0, 1] over the 20 standard AAs.
+# The aromaticity column is a binary flag (F, W, Y, H = 1, all others = 0).
 AA_PROPERTIES = [
-    'hydrophobicity',  # KYTJ820101
-    'polarity',        # GRAR740102
-    'volume',          # KRIW790103
-    'molecular_weight',
-    'charge',          # At pH 7
-    'isoelectric_point',
-    'aromaticity',     # Binary: 1 for F, W, Y, H
-    'secondary_structure_preference',  # Helix/Sheet/Coil propensity
+    'hydrophobicity',              # EISD840101 — Eisenberg et al. (1984)
+    'polarity',                    # GRAR740102 — Grantham (1974)
+    'volume',                      # KRIW790103 — Krigbaum & Komoriya (1979)
+    'molecular_weight',            # FASG760101 — Fasman (1976)
+    'charge',                      # KLEP840101 — Klein et al. (1984)
+    'isoelectric_point',           # ZIMJ680104 — Zimmerman et al. (1968)
+    'aromaticity',                 # Binary: F, W, Y, H = 1, all others = 0
+    'secondary_structure_preference',  # CHOP780201 — Chou & Fasman (1978) helix
 ]
 
-# Standard amino acid properties (hardcoded for reproducibility)
-# Values normalized to [0, 1] range
-AA_PROPERTY_TABLE = {
-    'A': [0.62, 0.44, 0.21, 0.17, 0.50, 0.42, 0.00, 0.49],
-    'C': [0.29, 0.40, 0.25, 0.23, 0.50, 0.36, 0.00, 0.35],
-    'D': [0.05, 0.88, 0.30, 0.26, 0.00, 0.17, 0.00, 0.32],
-    'E': [0.05, 0.92, 0.40, 0.29, 0.00, 0.22, 0.00, 0.67],
-    'F': [1.00, 0.22, 0.54, 0.32, 0.50, 0.37, 1.00, 0.42],
-    'G': [0.50, 0.48, 0.00, 0.14, 0.50, 0.41, 0.00, 0.13],
-    'H': [0.40, 0.70, 0.43, 0.30, 0.75, 0.50, 1.00, 0.38],
-    'I': [0.97, 0.14, 0.48, 0.26, 0.50, 0.41, 0.00, 0.56],
-    'K': [0.05, 1.00, 0.52, 0.29, 1.00, 0.70, 0.00, 0.52],
-    'L': [0.95, 0.14, 0.48, 0.26, 0.50, 0.41, 0.00, 0.61],
-    'M': [0.74, 0.28, 0.48, 0.29, 0.50, 0.39, 0.00, 0.54],
-    'N': [0.14, 0.82, 0.32, 0.26, 0.50, 0.37, 0.00, 0.28],
-    'P': [0.38, 0.40, 0.29, 0.22, 0.50, 0.43, 0.00, 0.00],
-    'Q': [0.14, 0.84, 0.42, 0.29, 0.50, 0.38, 0.00, 0.50],
-    'R': [0.00, 0.98, 0.59, 0.35, 1.00, 0.82, 0.00, 0.50],
-    'S': [0.33, 0.56, 0.18, 0.20, 0.50, 0.38, 0.00, 0.30],
-    'T': [0.43, 0.52, 0.30, 0.23, 0.50, 0.38, 0.00, 0.36],
-    'V': [0.86, 0.20, 0.36, 0.23, 0.50, 0.41, 0.00, 0.55],
-    'W': [0.95, 0.34, 0.70, 0.40, 0.50, 0.40, 1.00, 0.45],
-    'Y': [0.76, 0.44, 0.60, 0.36, 0.50, 0.38, 1.00, 0.40],
-    'X': [0.50, 0.50, 0.40, 0.25, 0.50, 0.40, 0.00, 0.40],  # Unknown
-}
+# aaindex accession codes for each property (None = computed locally).
+_AA_PROPERTY_ACCESSIONS: list[str | None] = [
+    'EISD840101',  # hydrophobicity
+    'GRAR740102',  # polarity
+    'KRIW790103',  # volume
+    'FASG760101',  # molecular_weight
+    'KLEP840101',  # charge
+    'ZIMJ680104',  # isoelectric_point
+    None,          # aromaticity (binary)
+    'CHOP780201',  # secondary_structure_preference
+]
+
+_STANDARD_AAS: list[str] = list('ACDEFGHIKLMNPQRSTVWY')
+_AROMATIC_AAS: frozenset[str] = frozenset('FWYH')
+
+
+def _build_aa_property_table() -> dict[str, list[float]]:
+    """Build the AA property lookup table from aaindex at import time.
+
+    Each scale is min-max normalised to [0, 1] over the 20 standard amino
+    acids.  The unknown token 'X' receives the midpoint value 0.5 for every
+    property.
+
+    Returns
+    -------
+    dict[str, list[float]]
+        Mapping from single-letter amino acid code to a list of 8 normalised
+        property values (order matches ``AA_PROPERTIES``).
+    """
+    # Precompute normalised scales for all aaindex-backed properties
+    normed: dict[str, dict[str, float]] = {}
+    for acc in _AA_PROPERTY_ACCESSIONS:
+        if acc is None:
+            continue
+        raw = {a: aaindex1[acc].values[a] for a in _STANDARD_AAS}
+        mn, mx = min(raw.values()), max(raw.values())
+        normed[acc] = {
+            a: (raw[a] - mn) / (mx - mn) if mx != mn else 0.0
+            for a in _STANDARD_AAS
+        }
+
+    table: dict[str, list[float]] = {}
+    for aa in _STANDARD_AAS:
+        row: list[float] = []
+        for acc in _AA_PROPERTY_ACCESSIONS:
+            if acc is None:  # aromaticity
+                row.append(1.0 if aa in _AROMATIC_AAS else 0.0)
+            else:
+                row.append(normed[acc][aa])
+        table[aa] = row
+
+    # Unknown / gap token → midpoint of [0, 1] for every property
+    table['X'] = [0.5] * len(AA_PROPERTIES)
+    return table
+
+
+# Built once at import time; treated as read-only thereafter.
+AA_PROPERTY_TABLE: dict[str, list[float]] = _build_aa_property_table()
 
 
 def get_aa_properties(aa: str) -> np.ndarray:
@@ -110,83 +144,41 @@ def extract_aa_properties(
 # BLOSUM62 FEATURES
 # =============================================================================
 
-# BLOSUM62 matrix (subset for 20 standard AAs)
-BLOSUM62 = {
-    ('A', 'A'): 4, ('A', 'C'): 0, ('A', 'D'): -2, ('A', 'E'): -1, ('A', 'F'): -2,
-    ('A', 'G'): 0, ('A', 'H'): -2, ('A', 'I'): -1, ('A', 'K'): -1, ('A', 'L'): -1,
-    ('A', 'M'): -1, ('A', 'N'): -2, ('A', 'P'): -1, ('A', 'Q'): -1, ('A', 'R'): -1,
-    ('A', 'S'): 1, ('A', 'T'): 0, ('A', 'V'): 0, ('A', 'W'): -3, ('A', 'Y'): -2,
-    ('C', 'C'): 9, ('C', 'D'): -3, ('C', 'E'): -4, ('C', 'F'): -2, ('C', 'G'): -3,
-    ('C', 'H'): -3, ('C', 'I'): -1, ('C', 'K'): -3, ('C', 'L'): -1, ('C', 'M'): -1,
-    ('C', 'N'): -3, ('C', 'P'): -3, ('C', 'Q'): -3, ('C', 'R'): -3, ('C', 'S'): -1,
-    ('C', 'T'): -1, ('C', 'V'): -1, ('C', 'W'): -2, ('C', 'Y'): -2,
-    ('D', 'D'): 6, ('D', 'E'): 2, ('D', 'F'): -3, ('D', 'G'): -1, ('D', 'H'): -1,
-    ('D', 'I'): -3, ('D', 'K'): -1, ('D', 'L'): -4, ('D', 'M'): -3, ('D', 'N'): 1,
-    ('D', 'P'): -1, ('D', 'Q'): 0, ('D', 'R'): -2, ('D', 'S'): 0, ('D', 'T'): -1,
-    ('D', 'V'): -3, ('D', 'W'): -4, ('D', 'Y'): -3,
-    ('E', 'E'): 5, ('E', 'F'): -3, ('E', 'G'): -2, ('E', 'H'): 0, ('E', 'I'): -3,
-    ('E', 'K'): 1, ('E', 'L'): -3, ('E', 'M'): -2, ('E', 'N'): 0, ('E', 'P'): -1,
-    ('E', 'Q'): 2, ('E', 'R'): 0, ('E', 'S'): 0, ('E', 'T'): -1, ('E', 'V'): -2,
-    ('E', 'W'): -3, ('E', 'Y'): -2,
-    ('F', 'F'): 6, ('F', 'G'): -3, ('F', 'H'): -1, ('F', 'I'): 0, ('F', 'K'): -3,
-    ('F', 'L'): 0, ('F', 'M'): 0, ('F', 'N'): -3, ('F', 'P'): -4, ('F', 'Q'): -3,
-    ('F', 'R'): -3, ('F', 'S'): -2, ('F', 'T'): -2, ('F', 'V'): -1, ('F', 'W'): 1,
-    ('F', 'Y'): 3,
-    ('G', 'G'): 6, ('G', 'H'): -2, ('G', 'I'): -4, ('G', 'K'): -2, ('G', 'L'): -4,
-    ('G', 'M'): -3, ('G', 'N'): 0, ('G', 'P'): -2, ('G', 'Q'): -2, ('G', 'R'): -2,
-    ('G', 'S'): 0, ('G', 'T'): -2, ('G', 'V'): -3, ('G', 'W'): -2, ('G', 'Y'): -3,
-    ('H', 'H'): 8, ('H', 'I'): -3, ('H', 'K'): -1, ('H', 'L'): -3, ('H', 'M'): -2,
-    ('H', 'N'): 1, ('H', 'P'): -2, ('H', 'Q'): 0, ('H', 'R'): 0, ('H', 'S'): -1,
-    ('H', 'T'): -2, ('H', 'V'): -3, ('H', 'W'): -2, ('H', 'Y'): 2,
-    ('I', 'I'): 4, ('I', 'K'): -3, ('I', 'L'): 2, ('I', 'M'): 1, ('I', 'N'): -3,
-    ('I', 'P'): -3, ('I', 'Q'): -3, ('I', 'R'): -3, ('I', 'S'): -2, ('I', 'T'): -1,
-    ('I', 'V'): 3, ('I', 'W'): -3, ('I', 'Y'): -1,
-    ('K', 'K'): 5, ('K', 'L'): -2, ('K', 'M'): -1, ('K', 'N'): 0, ('K', 'P'): -1,
-    ('K', 'Q'): 1, ('K', 'R'): 2, ('K', 'S'): 0, ('K', 'T'): -1, ('K', 'V'): -2,
-    ('K', 'W'): -3, ('K', 'Y'): -2,
-    ('L', 'L'): 4, ('L', 'M'): 2, ('L', 'N'): -3, ('L', 'P'): -3, ('L', 'Q'): -2,
-    ('L', 'R'): -2, ('L', 'S'): -2, ('L', 'T'): -1, ('L', 'V'): 1, ('L', 'W'): -2,
-    ('L', 'Y'): -1,
-    ('M', 'M'): 5, ('M', 'N'): -2, ('M', 'P'): -2, ('M', 'Q'): 0, ('M', 'R'): -1,
-    ('M', 'S'): -1, ('M', 'T'): -1, ('M', 'V'): 1, ('M', 'W'): -1, ('M', 'Y'): -1,
-    ('N', 'N'): 6, ('N', 'P'): -2, ('N', 'Q'): 0, ('N', 'R'): 0, ('N', 'S'): 1,
-    ('N', 'T'): 0, ('N', 'V'): -3, ('N', 'W'): -4, ('N', 'Y'): -2,
-    ('P', 'P'): 7, ('P', 'Q'): -1, ('P', 'R'): -2, ('P', 'S'): -1, ('P', 'T'): -1,
-    ('P', 'V'): -2, ('P', 'W'): -4, ('P', 'Y'): -3,
-    ('Q', 'Q'): 5, ('Q', 'R'): 1, ('Q', 'S'): 0, ('Q', 'T'): -1, ('Q', 'V'): -2,
-    ('Q', 'W'): -2, ('Q', 'Y'): -1,
-    ('R', 'R'): 5, ('R', 'S'): -1, ('R', 'T'): -1, ('R', 'V'): -3, ('R', 'W'): -3,
-    ('R', 'Y'): -2,
-    ('S', 'S'): 4, ('S', 'T'): 1, ('S', 'V'): -2, ('S', 'W'): -3, ('S', 'Y'): -2,
-    ('T', 'T'): 5, ('T', 'V'): 0, ('T', 'W'): -2, ('T', 'Y'): -2,
-    ('V', 'V'): 4, ('V', 'W'): -3, ('V', 'Y'): -1,
-    ('W', 'W'): 11, ('W', 'Y'): 2,
-    ('Y', 'Y'): 7,
-}
+# Canonical BLOSUM62 matrix loaded from Biopython at import time.
+# Source: Bio.Align.substitution_matrices (Biopython ≥ 1.79), which ships the
+# original Henikoff & Henikoff (1992) matrix distributed by NCBI.
+BLOSUM62 = _subst_matrices.load("BLOSUM62")
+
+# Normalisation bounds derived from the matrix itself — no hardcoded numbers.
+_BLOSUM62_MIN: float = float(min(
+    BLOSUM62[a, b] for a in _STANDARD_AAS for b in _STANDARD_AAS
+))
+_BLOSUM62_MAX: float = float(max(
+    BLOSUM62[a, b] for a in _STANDARD_AAS for b in _STANDARD_AAS
+))
 
 
 def get_blosum_score(aa1: str, aa2: str) -> int:
     """Get BLOSUM62 substitution score."""
     aa1, aa2 = aa1.upper(), aa2.upper()
-    if (aa1, aa2) in BLOSUM62:
-        return BLOSUM62[(aa1, aa2)]
-    if (aa2, aa1) in BLOSUM62:
-        return BLOSUM62[(aa2, aa1)]
-    return 0  # Unknown
+    try:
+        return int(BLOSUM62[aa1, aa2])
+    except (KeyError, IndexError):
+        return 0  # Unknown / non-standard amino acid
 
 
 def extract_blosum_features(wt_aa: str, mut_aa: str) -> np.ndarray:
     """
     Extract BLOSUM62 features.
-    
+
     Returns
     -------
     np.ndarray
-        [blosum_score, normalized_score]
+        [blosum_score, blosum_normalized]
+        blosum_normalized is min-max scaled to [0, 1] over the 20 standard AAs.
     """
     score = get_blosum_score(wt_aa, mut_aa)
-    # Normalize: BLOSUM62 ranges roughly from -4 to 11
-    normalized = (score + 4) / 15.0
+    normalized = (score - _BLOSUM62_MIN) / (_BLOSUM62_MAX - _BLOSUM62_MIN)
     return np.array([score, normalized])
 
 
@@ -194,71 +186,23 @@ def extract_blosum_features(wt_aa: str, mut_aa: str) -> np.ndarray:
 # STRUCTURAL FEATURES
 # =============================================================================
 
-def load_structural_features(subunit: str = 'alpha') -> dict:
-    """
-    Load precomputed structural features from PDB 6BQN.
-    
-    Parameters
-    ----------
-    subunit : str
-        ENaC subunit: 'alpha', 'beta', 'gamma'
-    
-    Returns
-    -------
-    dict
-        Position -> {rsa, bfactor, dssp, ...}
-    """
-    # Try to load from data directory
-    structural_file = DATA_DIR / 'structural_features.json'
-    
-    if structural_file.exists():
-        with open(structural_file, 'r') as f:
-            data = json.load(f)
-        return data.get(subunit, {})
-    
-    # Return empty dict if not available
-    return {}
+# DSSP secondary-structure code groups (IUPAC/BioPython convention)
+_DSSP_HELIX_CODES: frozenset[str] = frozenset('HGI')  # alpha (H), 3-10 (G), pi (I)
+_DSSP_SHEET_CODES: frozenset[str] = frozenset('EB')   # extended strand (E), beta-bridge (B)
 
 
-def extract_structural_features(
-    position: int,
-    subunit: str = 'alpha',
-    structural_data: Optional[dict] = None,
-) -> np.ndarray:
+def _dssp_to_flags(ss: object) -> tuple[float, float, float]:
+    """Convert a DSSP single-letter code to (dssp_helix, dssp_sheet, dssp_coil) binary flags.
+
+    Unmappable / missing entries (None, NaN, or any non-string) map to pure coil
+    (0, 0, 1), consistent with the imputation strategy for disordered regions.
     """
-    Extract structural features for a position.
-    
-    Parameters
-    ----------
-    position : int
-        Residue position (1-indexed)
-    subunit : str
-        ENaC subunit
-    structural_data : dict, optional
-        Preloaded structural data
-    
-    Returns
-    -------
-    np.ndarray
-        [rsa, bfactor, dssp_helix, dssp_sheet, dssp_coil]
-    """
-    if structural_data is None:
-        structural_data = load_structural_features(subunit)
-    
-    pos_str = str(position)
-    
-    if pos_str in structural_data:
-        data = structural_data[pos_str]
-        return np.array([
-            data.get('rsa', 0.5),
-            data.get('bfactor', 0.5),
-            data.get('dssp_helix', 0),
-            data.get('dssp_sheet', 0),
-            data.get('dssp_coil', 1),
-        ])
-    
-    # Default values for unknown positions
-    return np.array([0.5, 0.5, 0, 0, 1])
+    if ss is None or not isinstance(ss, str):
+        return 0.0, 0.0, 1.0
+    helix = 1.0 if ss in _DSSP_HELIX_CODES else 0.0
+    sheet = 1.0 if ss in _DSSP_SHEET_CODES else 0.0
+    coil  = 0.0 if (helix or sheet) else 1.0
+    return helix, sheet, coil
 
 
 # =============================================================================
@@ -319,10 +263,9 @@ class EngineeredFeatureEncoder(BaseEstimator, TransformerMixin):
         self.include_species = include_species
         
         # Computed during fit
-        self.max_position_ = 700  # Default
+        self.max_position_ = 700  # Default, overridden by fit()
         self.feature_names_ = None
         self.n_features_ = None
-        self._structural_data = {}
     
     def fit(self, X: pd.DataFrame, y=None) -> 'EngineeredFeatureEncoder':
         """
@@ -339,12 +282,10 @@ class EngineeredFeatureEncoder(BaseEstimator, TransformerMixin):
             self.max_position_ = X['mutation_position'].max()
         elif 'position' in X.columns:
             self.max_position_ = X['position'].max()
-        
-        # Load structural data if needed
-        if self.include_structural:
-            for subunit in ['alpha', 'beta', 'gamma']:
-                self._structural_data[subunit] = load_structural_features(subunit)
-        
+
+        # Structural features are position → PDB lookups (no fit-time state needed);
+        # they are computed per-batch in transform().
+
         # Compute feature count and names
         self._compute_feature_info()
         
@@ -385,27 +326,41 @@ class EngineeredFeatureEncoder(BaseEstimator, TransformerMixin):
     def transform(self, X: pd.DataFrame) -> np.ndarray:
         """
         Transform data to feature matrix.
-        
+
         Parameters
         ----------
         X : pd.DataFrame
             Input data with required columns
-        
+
         Returns
         -------
         np.ndarray
             Feature matrix (n_samples, n_features)
         """
+        # Pre-compute structural features for all rows in a single PDB pass
+        # (avoids re-loading the structure file for every row).
+        struct_df: pd.DataFrame | None = None
+        if self.include_structural:
+            struct_df = get_structural_features(X)
+
         features = []
-        
         for idx, row in X.iterrows():
-            row_features = self._extract_row_features(row)
-            features.append(row_features)
-        
+            struct_row = struct_df.loc[idx] if struct_df is not None else None
+            features.append(self._extract_row_features(row, struct_row))
+
         return np.array(features)
     
-    def _extract_row_features(self, row: pd.Series) -> np.ndarray:
-        """Extract features for a single row."""
+    def _extract_row_features(self, row: pd.Series, struct_row: pd.Series | None = None) -> np.ndarray:
+        """Extract features for a single row.
+
+        Parameters
+        ----------
+        row : pd.Series
+            One row of the input DataFrame.
+        struct_row : pd.Series or None
+            Corresponding row from ``get_structural_features()`` output,
+            or None if structural features are disabled / unavailable.
+        """
         feat_list = []
         
         # Support both column naming conventions
@@ -428,11 +383,18 @@ class EngineeredFeatureEncoder(BaseEstimator, TransformerMixin):
             blosum_feats = extract_blosum_features(wt_aa, mut_aa)
             feat_list.append(blosum_feats)
         
-        # Structural
+        # Structural — read from the pre-computed struct_row slice
         if self.include_structural:
-            struct_data = self._structural_data.get(subunit, {})
-            struct_feats = extract_structural_features(position, subunit, struct_data)
-            feat_list.append(struct_feats)
+            if struct_row is not None:
+                rsa = struct_row.get('rsa', np.nan)
+                rsa = 1.0 if (rsa is None or (isinstance(rsa, float) and np.isnan(rsa))) else float(rsa)
+                b_factor = struct_row.get('b_factor', np.nan)
+                b_factor = 0.0 if (b_factor is None or (isinstance(b_factor, float) and np.isnan(b_factor))) else float(b_factor)
+                helix, sheet, coil = _dssp_to_flags(struct_row.get('ss_dssp'))
+            else:
+                # Fallback for unmappable / unavailable structural data
+                rsa, b_factor, helix, sheet, coil = 1.0, 0.0, 0.0, 0.0, 1.0
+            feat_list.append(np.array([rsa, b_factor, helix, sheet, coil]))
         
         # Position
         if self.include_position:
