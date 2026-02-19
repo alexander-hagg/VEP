@@ -9,13 +9,11 @@ This subpackage provides:
 from vep.features.engineered import (
     EngineeredFeatureEncoder,
     extract_aa_properties,
-    extract_structural_features,
     extract_blosum_features,
 )
 
 __all__ = [
     'EngineeredFeatureEncoder',
     'extract_aa_properties',
-    'extract_structural_features',
     'extract_blosum_features',
 ]
