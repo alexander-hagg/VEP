@@ -151,7 +151,7 @@ def plot_delta_heatmap(df: pd.DataFrame) -> None:
     pivot.columns = [ENCODING_LABELS[e] for e in pivot.columns]
 
     fig, ax = plt.subplots(figsize=(7, 5))
-    vmax = max(abs(pivot.values.min()), abs(pivot.values.max()))
+    vmax = max(abs(np.nanmin(pivot.values)), abs(np.nanmax(pivot.values)))
     sns.heatmap(
         pivot,
         annot=True,
