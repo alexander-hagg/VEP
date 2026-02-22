@@ -152,10 +152,11 @@ def plot_delta_heatmap(df: pd.DataFrame) -> None:
 
     fig, ax = plt.subplots(figsize=(7, 5))
     vmax = max(abs(np.nanmin(pivot.values)), abs(np.nanmax(pivot.values)))
+    annot_arr = pivot.map(lambda v: f"{v:.3f}" if pd.notna(v) else "")
     sns.heatmap(
         pivot,
-        annot=True,
-        fmt=".3f",
+        annot=annot_arr,
+        fmt="",
         center=0,
         cmap="RdYlGn",
         vmin=-vmax,
@@ -277,11 +278,14 @@ def plot_mouse_transfer_heatmap(df: pd.DataFrame) -> None:
         vmin=vmin, vcenter=random_baseline, vmax=vmax
     )
 
+    # Build annotation array that gracefully handles NaN cells
+    annot_arr = pivot.map(lambda v: f"{v:.3f}" if pd.notna(v) else "")
+
     fig, ax = plt.subplots(figsize=(7, 5))
     sns.heatmap(
         pivot,
-        annot=True,
-        fmt=".3f",
+        annot=annot_arr,
+        fmt="",
         cmap="RdYlGn",
         norm=norm,
         linewidths=0.5,
@@ -608,6 +612,32 @@ def _pretty_feature(name: str) -> str:
     return name
 
 
+# Preference order for feature importance model selection
+_IMPORTANCE_MODEL_PREFERENCE = ["catboost", "xgboost", "lightgbm", "random_forest"]
+
+
+def _find_importance_model(
+    dataset: str,
+    preferred: str = "catboost",
+) -> str:
+    """Find the best available tree model with importance files.
+
+    Falls back through ``_IMPORTANCE_MODEL_PREFERENCE`` when the preferred
+    model has no importance JSONs for the given dataset.
+    """
+    results_dir = RESULTS_DIR
+    candidates = (
+        [preferred] + [m for m in _IMPORTANCE_MODEL_PREFERENCE if m != preferred]
+    )
+    for model in candidates:
+        pattern = f"species_transfer_combined_{model}_{dataset}_*_importance.json"
+        if list(results_dir.glob(pattern)):
+            if model != preferred:
+                print(f"  ⚠ {preferred} importance not found; falling back to {model}")
+            return model
+    return preferred  # will show "no data" panels
+
+
 def plot_feature_importance(
     model: str = "catboost",
     dataset: str = "cleaned_nodup",
@@ -616,6 +646,7 @@ def plot_feature_importance(
     """Top-N SHAP feature importance for a model across 3 training conditions."""
     import json
 
+    model = _find_importance_model(dataset, preferred=model)
     results_dir = PROJECT_ROOT / "results" / "species_transfer"
     conditions = [
         ("human_only", "Human-only"),
