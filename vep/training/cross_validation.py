@@ -500,23 +500,32 @@ def _optimize_hyperparameters(
     --------------------
     We parallelise at exactly **one** level to avoid nested fork-bombs:
     - Optuna trials run **sequentially** (n_jobs=1).
-    - ``cross_val_score`` distributes CV folds across
-      ``min(n_jobs, n_folds)`` workers (no idle workers).
+    - For most models: ``cross_val_score`` distributes CV folds across
+      ``min(n_jobs, n_folds)`` workers; each model is single-threaded.
+    - For models with native C++ thread pools that segfault under fork()
+      (CatBoost): ``cross_val_score`` runs **sequentially** (n_jobs=1)
+      and the model uses its own ``thread_count`` for parallelism.
 
-    This avoids the catastrophic n_jobs × n_jobs process explosion that
-    previously caused segfaults with models using native C++ thread pools
-    (e.g. CatBoost, XGBoost, LightGBM).  Capping CV workers to the fold
-    count also limits cumulative memory from loky worker processes.
+    This avoids CatBoost's C++ runtime crash when loky forks the process.
     """
-    # Cap CV workers to the number of folds — no benefit from more workers
-    cv_n_jobs = min(n_jobs, n_folds)
+    # Models whose C++ runtimes segfault when forked by loky
+    _NATIVE_THREAD_MODELS = {'catboost'}
+
+    if model_name in _NATIVE_THREAD_MODELS:
+        # No forking — let the model's own thread pool handle parallelism
+        cv_n_jobs = 1
+        model_n_jobs = n_jobs
+    else:
+        # Fork CV folds across workers; model stays single-threaded
+        cv_n_jobs = min(n_jobs, n_folds)
+        model_n_jobs = 1
     
     def objective(trial):
         # Get hyperparameters for this trial
         params = get_hyperparameter_space(model_name, trial, encoding)
         
-        # Create model — single-threaded to avoid contention inside CV workers
-        model = get_model(model_name, params=params, random_state=seed, n_jobs=1)
+        # Create model — use model_n_jobs for native-thread models, 1 otherwise
+        model = get_model(model_name, params=params, random_state=seed, n_jobs=model_n_jobs)
         
         # Inner CV
         cv = StratifiedKFold(n_splits=n_folds, shuffle=True, random_state=seed)
@@ -1038,9 +1047,15 @@ def _train_and_evaluate_condition(
         X_train_scaled = scaler.fit_transform(X_train_scaled)
         X_test_scaled = scaler.transform(X_test_scaled)
     
-    # Distribute parallelism: CV workers get the folds, model threads get the rest
-    cv_n_jobs = min(n_jobs, n_inner_folds)
-    model_threads = max(1, n_jobs // cv_n_jobs)
+    # Distribute parallelism: avoid forking C++ models that segfault under fork()
+    _NATIVE_THREAD_MODELS = {'catboost'}
+
+    if model_name in _NATIVE_THREAD_MODELS:
+        cv_n_jobs = 1
+        model_threads = n_jobs
+    else:
+        cv_n_jobs = min(n_jobs, n_inner_folds)
+        model_threads = max(1, n_jobs // cv_n_jobs)
     
     # Inner HP optimization
     best_params = _optimize_hyperparameters(
