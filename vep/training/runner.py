@@ -10,6 +10,7 @@ This module provides:
 import argparse
 import gc
 import json
+import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -140,6 +141,145 @@ def precompute_feature_cache(
         print(f"  ✓ Cached {len(cache)}/{len(encodings)} encodings\n")
     
     return cache
+
+
+# =============================================================================
+# SUBPROCESS ISOLATION FOR C++ MODELS
+# =============================================================================
+# Models with heavy C++ runtimes (CatBoost, etc.) can accumulate internal state
+# that causes segfaults in long-running processes with many sequential experiments.
+# Running these models in a subprocess provides complete process isolation.
+
+_SUBPROCESS_ISOLATED_MODELS: set[str] = {'catboost'}
+
+
+def _run_species_transfer_in_subprocess(
+    model_name: str,
+    encoding: str,
+    data_source: str,
+    output_dir: Path,
+    n_outer_folds: int = 5,
+    n_inner_folds: int = 5,
+    n_trials: int = 50,
+    seeds: Optional[list[int]] = None,
+    n_jobs: int = -1,
+    verbose: int = 1,
+    save_models: bool = False,
+    compute_feature_importance: bool = False,
+) -> dict:
+    """
+    Run a species transfer experiment in a separate process.
+
+    This provides complete process isolation, preventing C++ runtime state from
+    tree-based models (CatBoost, XGBoost, LightGBM) from accumulating across
+    experiments within a single long-running process. The subprocess re-loads
+    data and re-encodes features from scratch.
+
+    Parameters
+    ----------
+    model_name : str
+        Model name (e.g., 'catboost')
+    encoding : str
+        Encoding strategy
+    data_source : str
+        Data source identifier
+    output_dir : Path
+        Directory where the result JSON will be saved
+    n_outer_folds : int
+        Outer CV folds
+    n_inner_folds : int
+        Inner CV folds
+    n_trials : int
+        Optuna trials per fold
+    seeds : list[int], optional
+        Random seeds
+    n_jobs : int
+        Parallel jobs
+    verbose : int
+        Verbosity level
+    save_models : bool
+        Whether to save models
+    compute_feature_importance : bool
+        Whether to compute SHAP importance
+
+    Returns
+    -------
+    dict
+        Experiment result dictionary
+
+    Raises
+    ------
+    RuntimeError
+        If the subprocess exits with a non-zero return code.
+    FileNotFoundError
+        If the subprocess did not produce the expected output file.
+    """
+    if not isinstance(model_name, str):
+        raise TypeError(f"model_name is {type(model_name)}, but expected str")
+    if not isinstance(output_dir, Path):
+        raise TypeError(f"output_dir is {type(output_dir)}, but expected Path")
+
+    output_file = output_dir / f'species_transfer_{encoding}_{model_name}_{data_source}.json'
+
+    # Build subprocess command
+    cmd: list[str] = [
+        sys.executable, '-m', 'vep.training.runner',
+        'species-transfer-single',
+        '--model', model_name,
+        '--encoding', encoding,
+        '--data-source', data_source,
+        '--outer-folds', str(n_outer_folds),
+        '--inner-folds', str(n_inner_folds),
+        '--n-trials', str(n_trials),
+        '--n-jobs', str(n_jobs),
+        '--verbose', str(verbose),
+    ]
+
+    # Fast path: if result already exists, read it directly without spawning
+    if output_file.exists():
+        if verbose:
+            print(f"  ⏭️  SKIPPING (subprocess) - Result already exists: {output_file.name}")
+        with open(output_file, 'r') as f:
+            return json.load(f)
+
+    if seeds is not None:
+        cmd.extend(['--seeds'] + [str(s) for s in seeds])
+    if output_dir is not None:
+        cmd.extend(['--output-dir', str(output_dir)])
+    if save_models:
+        cmd.append('--save-models')
+    if compute_feature_importance:
+        cmd.append('--feature-importance')
+
+    if verbose:
+        print(f"  🔀 Running in subprocess for process isolation ({model_name})")
+        print(f"  CMD: {' '.join(cmd)}")
+
+    # Run in subprocess — stdout/stderr inherit so user sees progress
+    proc = subprocess.run(cmd)
+
+    if proc.returncode != 0:
+        signal_name = ""
+        if proc.returncode < 0:
+            import signal
+            try:
+                signal_name = f" ({signal.Signals(-proc.returncode).name})"
+            except (ValueError, AttributeError):
+                pass
+        raise RuntimeError(
+            f"Subprocess failed for {model_name}/{encoding}/{data_source} "
+            f"with exit code {proc.returncode}{signal_name}. "
+            f"Check stdout/stderr above for details."
+        )
+
+    # Read result from the JSON file that the subprocess saved
+    if not output_file.exists():
+        raise FileNotFoundError(
+            f"Subprocess completed but result file not found: {output_file}"
+        )
+
+    with open(output_file, 'r') as f:
+        return json.load(f)
 
 
 # =============================================================================
@@ -852,22 +992,40 @@ def run_species_transfer_comparison(
             print(f"{'='*70}")
         
         try:
-            cached_data = feature_cache.get(encoding)
-            result = run_species_transfer_experiment(
-                model_name=model,
-                encoding=encoding,
-                data_source=data_source,
-                n_outer_folds=n_outer_folds,
-                n_inner_folds=n_inner_folds,
-                n_trials=n_trials,
-                seeds=seeds,
-                output_dir=output_dir,
-                n_jobs=n_jobs,
-                verbose=verbose,
-                _cached_features=cached_data,
-                save_models=save_models,
-                compute_feature_importance=compute_feature_importance,
-            )
+            # Use subprocess isolation for models with heavy C++ runtimes
+            # to prevent state accumulation that causes segfaults on HPC
+            if model in _SUBPROCESS_ISOLATED_MODELS:
+                result = _run_species_transfer_in_subprocess(
+                    model_name=model,
+                    encoding=encoding,
+                    data_source=data_source,
+                    output_dir=output_dir,
+                    n_outer_folds=n_outer_folds,
+                    n_inner_folds=n_inner_folds,
+                    n_trials=n_trials,
+                    seeds=seeds,
+                    n_jobs=n_jobs,
+                    verbose=verbose,
+                    save_models=save_models,
+                    compute_feature_importance=compute_feature_importance,
+                )
+            else:
+                cached_data = feature_cache.get(encoding)
+                result = run_species_transfer_experiment(
+                    model_name=model,
+                    encoding=encoding,
+                    data_source=data_source,
+                    n_outer_folds=n_outer_folds,
+                    n_inner_folds=n_inner_folds,
+                    n_trials=n_trials,
+                    seeds=seeds,
+                    output_dir=output_dir,
+                    n_jobs=n_jobs,
+                    verbose=verbose,
+                    _cached_features=cached_data,
+                    save_models=save_models,
+                    compute_feature_importance=compute_feature_importance,
+                )
             results.append(result)
         except Exception as e:
             print(f"  ERROR: {e}")
@@ -990,6 +1148,25 @@ def create_parser() -> argparse.ArgumentParser:
     species_transfer.add_argument('--n-jobs', type=int, default=-1, help='Parallel jobs')
     species_transfer.add_argument('--verbose', type=int, default=1, help='Verbosity')
     
+    # Single species transfer experiment (used by subprocess isolation)
+    sp_single = subparsers.add_parser(
+        'species-transfer-single',
+        help='Run a single species transfer experiment (used for subprocess isolation)',
+    )
+    sp_single.add_argument('--model', required=True, help='Model name')
+    sp_single.add_argument('--encoding', required=True, help='Encoding strategy')
+    sp_single.add_argument('--data-source', default='cleaned_nodup', help='Data source')
+    sp_single.add_argument('--outer-folds', type=int, default=5, help='Outer CV folds')
+    sp_single.add_argument('--inner-folds', type=int, default=5, help='Inner CV folds')
+    sp_single.add_argument('--n-trials', type=int, default=50, help='Optuna trials')
+    sp_single.add_argument('--seeds', nargs='+', type=int, default=None, help='Random seeds')
+    sp_single.add_argument('--output-dir', type=str, default=None, help='Output directory')
+    sp_single.add_argument('--n-jobs', type=int, default=-1, help='Parallel jobs')
+    sp_single.add_argument('--verbose', type=int, default=1, help='Verbosity')
+    sp_single.add_argument('--save-models', action='store_true', help='Save models')
+    sp_single.add_argument('--feature-importance', action='store_true',
+                           help='Compute feature importance')
+    
     return parser
 
 
@@ -1038,6 +1215,22 @@ def main(args=None):
             output_dir=parsed.output_dir,
             n_jobs=parsed.n_jobs,
             verbose=parsed.verbose,
+        )
+    
+    elif parsed.command == 'species-transfer-single':
+        run_species_transfer_experiment(
+            model_name=parsed.model,
+            encoding=parsed.encoding,
+            data_source=parsed.data_source,
+            n_outer_folds=parsed.outer_folds,
+            n_inner_folds=parsed.inner_folds,
+            n_trials=parsed.n_trials,
+            seeds=parsed.seeds,
+            output_dir=parsed.output_dir,
+            n_jobs=parsed.n_jobs,
+            verbose=parsed.verbose,
+            save_models=parsed.save_models,
+            compute_feature_importance=parsed.feature_importance,
         )
     
     elif parsed.command == 'aggregate':
