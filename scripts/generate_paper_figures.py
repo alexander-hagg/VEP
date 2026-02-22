@@ -3,7 +3,7 @@
 """
 Generate publication-quality figures for the ENaC VEP paper.
 
-Reads results/species_transfer/species_transfer_summary.csv and creates:
+Reads individual JSON result files from results/species_transfer/ and creates:
   1. Heatmap of Δ macro F1 (mixed − human-only) for all model×encoding
   2. Grouped bar chart of top models across training conditions
   3. Encoding comparison panel (box/strip plot per encoding)
@@ -11,9 +11,12 @@ Reads results/species_transfer/species_transfer_summary.csv and creates:
 Output: paper/figures/*.pdf
 
 Usage:
-    python scripts/generate_paper_figures.py
+    python scripts/generate_paper_figures.py                   # default: cleaned_nodup
+    python scripts/generate_paper_figures.py --dataset noah     # use noah dataset
 """
 
+import argparse
+import json as _json
 import os
 from pathlib import Path
 
@@ -27,9 +30,11 @@ import seaborn as sns
 
 # ── paths ──────────────────────────────────────────────────────────────
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-RESULTS_CSV = PROJECT_ROOT / "results" / "species_transfer" / "species_transfer_summary.csv"
+RESULTS_DIR = PROJECT_ROOT / "results" / "species_transfer"
 FIG_DIR = PROJECT_ROOT / "paper" / "figures"
 FIG_DIR.mkdir(parents=True, exist_ok=True)
+
+AVAILABLE_DATASETS = ["cleaned_nodup", "noah"]
 
 # ── style ──────────────────────────────────────────────────────────────
 sns.set_context("paper", font_scale=1.2)
@@ -74,17 +79,67 @@ ENCODING_LABELS = {
 }
 
 # ── load data ──────────────────────────────────────────────────────────
-df = pd.read_csv(RESULTS_CSV)
-print(f"Loaded {len(df)} rows from {RESULTS_CSV.name}")
+def load_species_transfer_results(dataset: str) -> pd.DataFrame:
+    """Load species transfer results from individual JSON files for a given dataset.
 
-# Keep only the four encodings used in the paper
-df = df[df["encoding"].isin(ENCODING_ORDER)].copy()
-print(f"Filtered to {len(df)} rows (4 encodings)")
+    Parameters
+    ----------
+    dataset : str
+        Dataset name to filter on (e.g. 'cleaned_nodup' or 'noah').
 
-# Ensure ordering
-df["model"] = pd.Categorical(df["model"], categories=MODEL_ORDER, ordered=True)
-df["encoding"] = pd.Categorical(df["encoding"], categories=ENCODING_ORDER, ordered=True)
-df = df.sort_values(["model", "encoding"]).reset_index(drop=True)
+    Returns
+    -------
+    pd.DataFrame
+        One row per model×encoding, with F1 scores and improvement metrics.
+    """
+    if not isinstance(dataset, str):
+        raise TypeError(f"dataset is {type(dataset)}, but expected str")
+
+    rows: list[dict] = []
+    for json_file in sorted(RESULTS_DIR.glob("species_transfer_*.json")):
+        # Skip hyperparams / importance sidecars
+        if "_hyperparams" in json_file.name or "_importance" in json_file.name:
+            continue
+        try:
+            with open(json_file, "r") as f:
+                data = _json.load(f)
+        except (_json.JSONDecodeError, KeyError):
+            continue
+
+        if data.get("dataset_name") != dataset:
+            continue
+
+        rows.append({
+            "model": data["model_name"],
+            "encoding": data["encoding"],
+            "human_only_f1": data["human_only_mean_f1"],
+            "human_only_std": data["human_only_std_f1"],
+            "mouse_only_f1": data["mouse_only_mean_f1"],
+            "mouse_only_std": data["mouse_only_std_f1"],
+            "mixed_f1": data["mixed_mean_f1"],
+            "mixed_std": data["mixed_std_f1"],
+            "n_human": data["n_human_samples"],
+            "n_mouse": data["n_mouse_samples"],
+        })
+
+    if not rows:
+        raise FileNotFoundError(
+            f"No species transfer results found for dataset '{dataset}' in {RESULTS_DIR}"
+        )
+
+    df = pd.DataFrame(rows)
+    df["mixed_vs_human"] = df["mixed_f1"] - df["human_only_f1"]
+    df["mouse_transfer"] = df["mouse_only_f1"]
+
+    # Keep only the four encodings used in the paper
+    df = df[df["encoding"].isin(ENCODING_ORDER)].copy()
+
+    # Ensure ordering
+    df["model"] = pd.Categorical(df["model"], categories=MODEL_ORDER, ordered=True)
+    df["encoding"] = pd.Categorical(df["encoding"], categories=ENCODING_ORDER, ordered=True)
+    df = df.sort_values(["model", "encoding"]).reset_index(drop=True)
+
+    return df
 
 
 # %% ── Figure 1: Delta heatmap ────────────────────────────────────────
@@ -667,16 +722,38 @@ def plot_feature_group_importance(
     print("  → feature_group_importance.pdf")
 
 
+# %% ── CLI ────────────────────────────────────────────────────────────
+def parse_args() -> argparse.Namespace:
+    """Parse command-line arguments."""
+    parser = argparse.ArgumentParser(
+        description="Generate publication-quality figures for the ENaC VEP paper.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument(
+        "--dataset",
+        choices=AVAILABLE_DATASETS,
+        default="cleaned_nodup",
+        help="Which dataset's results to use (default: cleaned_nodup)",
+    )
+    return parser.parse_args()
+
+
 # %% ── Main ───────────────────────────────────────────────────────────
 if __name__ == "__main__":
-    print("Generating paper figures …")
+    args = parse_args()
+    dataset = args.dataset
+
+    print(f"Generating paper figures (dataset={dataset}) …")
+    df = load_species_transfer_results(dataset)
+    print(f"  Loaded {len(df)} rows for '{dataset}'")
+
     plot_delta_heatmap(df)
     plot_top_models_bar(df)
     plot_encoding_comparison(df)
     plot_mouse_transfer_heatmap(df)
     print("\nGenerating feature importance figures …")
-    plot_feature_importance()
-    plot_feature_group_importance()
+    plot_feature_importance(dataset=dataset)
+    plot_feature_group_importance(dataset=dataset)
     print("\nGenerating LaTeX tables …")
     generate_top_results_table(df)
     generate_full_results_table(df)
