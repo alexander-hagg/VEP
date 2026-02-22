@@ -8,6 +8,7 @@ This module provides:
 """
 
 import argparse
+import gc
 import json
 import sys
 from datetime import datetime
@@ -877,6 +878,10 @@ def run_species_transfer_comparison(
                 'encoding': encoding,
                 'error': str(e),
             })
+        
+        # Force garbage collection between experiments to reclaim C++ memory
+        # pools from CatBoost/XGBoost/LightGBM that don't return to the OS
+        gc.collect()
     
     # Create summary DataFrame
     summary = pd.DataFrame([

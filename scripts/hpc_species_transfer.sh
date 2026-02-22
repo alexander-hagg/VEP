@@ -58,6 +58,14 @@ echo ""
 # - Engineered feature encodings (most interpretable)
 # - 10 seeds for robust statistics with small human sample size
 # - Full HP optimization (50 trials)
+
+# Background memory logger — writes RSS every 60s for post-mortem analysis
+(while true; do
+    echo "--- $(date) ---" >> "logs/mem_${SLURM_JOB_ID}.log"
+    free -h >> "logs/mem_${SLURM_JOB_ID}.log"
+    sleep 60
+done) &
+MEM_PID=$!
    
 python scripts/run_comparison.py \
     --species-transfer \
@@ -73,6 +81,9 @@ python scripts/run_comparison.py \
     --save-models
 
 EXIT_CODE=$?
+
+# Stop memory logger
+kill $MEM_PID 2>/dev/null
 
 echo ""
 echo "=========================================="

@@ -9,6 +9,7 @@ This module provides:
 
 from dataclasses import dataclass, field
 from typing import Any, Optional, Callable
+import gc
 import json
 import warnings
 from datetime import datetime
@@ -499,12 +500,16 @@ def _optimize_hyperparameters(
     --------------------
     We parallelise at exactly **one** level to avoid nested fork-bombs:
     - Optuna trials run **sequentially** (n_jobs=1).
-    - ``cross_val_score`` distributes CV folds across ``n_jobs`` workers.
+    - ``cross_val_score`` distributes CV folds across
+      ``min(n_jobs, n_folds)`` workers (no idle workers).
 
     This avoids the catastrophic n_jobs × n_jobs process explosion that
     previously caused segfaults with models using native C++ thread pools
-    (e.g. CatBoost, XGBoost, LightGBM).
+    (e.g. CatBoost, XGBoost, LightGBM).  Capping CV workers to the fold
+    count also limits cumulative memory from loky worker processes.
     """
+    # Cap CV workers to the number of folds — no benefit from more workers
+    cv_n_jobs = min(n_jobs, n_folds)
     
     def objective(trial):
         # Get hyperparameters for this trial
@@ -520,7 +525,7 @@ def _optimize_hyperparameters(
             warnings.simplefilter("ignore")
             # Parallelize CV folds across cores; model itself stays single-threaded
             scores = cross_val_score(
-                model, X, y, cv=cv, scoring='f1_macro', n_jobs=n_jobs
+                model, X, y, cv=cv, scoring='f1_macro', n_jobs=cv_n_jobs
             )
         
         return np.mean(scores)
@@ -545,6 +550,10 @@ def _optimize_hyperparameters(
     
     # Reconstruct params from best trial (to avoid extra Optuna-tracked params)
     best_params = get_hyperparameter_space(model_name, study.best_trial, encoding)
+    
+    # Free Optuna study and all trial objects (including cloned C++ models)
+    del study, storage, sampler
+    gc.collect()
     
     return best_params
 
@@ -1029,6 +1038,10 @@ def _train_and_evaluate_condition(
         X_train_scaled = scaler.fit_transform(X_train_scaled)
         X_test_scaled = scaler.transform(X_test_scaled)
     
+    # Distribute parallelism: CV workers get the folds, model threads get the rest
+    cv_n_jobs = min(n_jobs, n_inner_folds)
+    model_threads = max(1, n_jobs // cv_n_jobs)
+    
     # Inner HP optimization
     best_params = _optimize_hyperparameters(
         X_train_scaled, y_train,
@@ -1041,8 +1054,8 @@ def _train_and_evaluate_condition(
         verbose=verbose,
     )
     
-    # Train final model
-    model = get_model(model_name, params=best_params, random_state=seed, n_jobs=n_jobs)
+    # Train final model — use bounded thread count to avoid oversubscription
+    model = get_model(model_name, params=best_params, random_state=seed, n_jobs=model_threads)
     model.fit(X_train_scaled, y_train)
     
     # Predict on human test set
@@ -1066,6 +1079,13 @@ def _train_and_evaluate_condition(
     
     if verbose:
         print(f"    {condition}: F1={fold_f1:.4f} (train={len(y_train)}, test={len(y_test)})")
+    
+    # Free model and scaler to release C++ memory pools (CatBoost/XGBoost/LightGBM)
+    del model
+    if needs_scaling:
+        del scaler
+    del X_train_scaled, X_test_scaled
+    gc.collect()
     
     return ConditionFoldResult(
         fold_idx=fold_idx,
