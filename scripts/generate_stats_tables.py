@@ -53,7 +53,7 @@ ENCODING_LABELS = {
     "ordinal":  "Ordinal",
     "onehot":   "One-hot",
     "fullseq":  "Full-seq",
-    "combined": "Combined",
+    "combined": "Features",
 }
 ENCODING_ORDER = ["ordinal", "onehot", "fullseq", "combined"]
 

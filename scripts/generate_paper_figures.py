@@ -75,7 +75,7 @@ ENCODING_LABELS = {
     "ordinal": "Ordinal",
     "onehot": "One-hot",
     "fullseq": "Full-seq",
-    "combined": "Combined",
+    "combined": "Features",
 }
 
 # ── load data ──────────────────────────────────────────────────────────
@@ -537,7 +537,9 @@ def generate_dataset_stats() -> None:
 
 # %% ── Figure 5: Feature importance (SHAP) ───────────────────────────
 
-# Feature group mapping for combined encoding (68 features)
+# Feature group mapping for features encoding (50 deduplicated features)
+# Note: mapping includes the 18 dropped eng_ features as well so that
+# the lookup still works if old (pre-dedup) importance files are loaded.
 _COMBINED_GROUPS: dict[str, str] = {}
 # Engineered physicochemical (24)
 for prefix in ("eng_wt_", "eng_mt_", "eng_diff_"):
@@ -558,22 +560,23 @@ for suffix in ("_change",):
     for prop in ("hydrophobicity", "net_charge", "molecular_weight",
                  "polarity", "bulkiness"):
         _COMBINED_GROUPS[f"noah_aa_{prop}{suffix}"] = "Physicochemical"
-# Engineered structural (5)
-for f in ("eng_rsa", "eng_bfactor", "eng_dssp_helix", "eng_dssp_sheet",
-          "eng_dssp_coil"):
-    _COMBINED_GROUPS[f] = "Structural"
-# Noah structural (14)
-for f in ("noah_rsa", "noah_cbeta_density", "noah_b_factor", "noah_ss_dssp",
-          "noah_is_unmappable"):
-    _COMBINED_GROUPS[f] = "Structural"
+# Noah propensities → Physicochemical (9, reclassified from structural)
 for prefix in ("noah_wildtype_aa_", "noah_variant_aa_", "noah_aa_"):
     for prop in ("flexibility", "alpha_helix_propensity",
                  "beta_sheet_propensity"):
-        _COMBINED_GROUPS[f"{prefix}{prop}"] = "Structural"
+        _COMBINED_GROUPS[f"{prefix}{prop}"] = "Physicochemical"
 for suffix in ("_change",):
     for prop in ("flexibility", "alpha_helix_propensity",
                  "beta_sheet_propensity"):
-        _COMBINED_GROUPS[f"noah_aa_{prop}{suffix}"] = "Structural"
+        _COMBINED_GROUPS[f"noah_aa_{prop}{suffix}"] = "Physicochemical"
+# Engineered structural (5 — 2 dropped as duplicates, 3 DSSP kept)
+for f in ("eng_rsa", "eng_bfactor", "eng_dssp_helix", "eng_dssp_sheet",
+          "eng_dssp_coil"):
+    _COMBINED_GROUPS[f] = "Structural"
+# Noah structural (5)
+for f in ("noah_rsa", "noah_cbeta_density", "noah_b_factor", "noah_ss_dssp",
+          "noah_is_unmappable"):
+    _COMBINED_GROUPS[f] = "Structural"
 # Engineered sequential/evolutionary (8)
 for f in ("eng_blosum_score", "eng_blosum_normalized",
           "eng_position_normalized", "eng_subunit_alpha",
@@ -691,7 +694,7 @@ def plot_feature_importance(
 
     model_label = MODEL_LABELS.get(model, model)
     fig.suptitle(
-        f"Feature Importance ({model_label}, Combined Encoding, SHAP)",
+        f"Feature Importance ({model_label}, Features Encoding, SHAP)",
         fontsize=12, y=1.02,
     )
     fig.tight_layout()
@@ -744,7 +747,7 @@ def plot_feature_group_importance(
                         color=[GROUP_COLORS[g] for g in groups],
                         edgecolor="white", linewidth=0.5)
     ax.set_xlabel("Total SHAP Importance")
-    ax.set_title("Feature Group Importance (Combined Encoding)")
+    ax.set_title("Feature Group Importance (Features Encoding)")
     ax.legend(fontsize=8, loc="lower right")
     fig.tight_layout()
     fig.savefig(FIG_DIR / "feature_group_importance.pdf")

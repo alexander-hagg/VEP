@@ -272,7 +272,7 @@ def generate_table() -> str:
     lines.append(r"\begin{longtable}{@{}llll@{}}")
     lines.append(r"\caption{Hyperparameter search spaces and selected values "
                  r"(median across 50 runs; mixed-training condition) for all ten "
-                 r"classifiers with the combined encoding on the cleaned\_nodup dataset.}")
+                 r"classifiers with the features encoding on the cleaned\_nodup dataset.}")
     lines.append(r"\label{tab:hp_table} \\")
     lines.append(r"\toprule")
     lines.append(r"Model & Parameter & Search space & Selected \\")

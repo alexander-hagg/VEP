@@ -52,7 +52,7 @@ ENCODING_LABELS = {
     'fullseq': 'Full Sequence',
     'engineered': 'Engineered',
     'engineered_original': "Noah's Original Features",
-    'combined': 'Combined Features',
+    'combined': 'Features',
 }
 
 ENCODING_DESCRIPTIONS = {
@@ -61,7 +61,7 @@ ENCODING_DESCRIPTIONS = {
     'fullseq': 'Integer-encoded full mutant protein sequence (699 features)',
     'engineered': 'Domain knowledge features: AA properties, BLOSUM scores, structural features (37 features)',
     'engineered_original': "Noah's exact 31 features: AA properties (16), AA changes (8), BLOSUM62 (1), aligned position (1), PDB structural features (5)",
-    'combined': "Combined features: Engineered (37) + Noah's Original (31) = 68 features total",
+    'combined': "Deduplicated feature encoding: 50 features (33 physicochemical, 8 structural, 9 sequential/evolutionary)",
 }
 
 MODEL_LABELS = {
@@ -129,7 +129,7 @@ ENCODING_ABBREV = {
     'fullseq': 'FullSeq',
     'engineered': 'Eng',
     'engineered_original': 'EngOrig',
-    'combined': 'Comb',
+    'combined': 'Feat',
 }
 
 
@@ -3373,12 +3373,12 @@ def generate_html_report(
                 </div>
                 
                 <div class="encoding-item" style="border-left-color: #17becf;">
-                    <h4>1c. Combined Features</h4>
-                    <p><strong>68 features</strong> combining both engineered approaches:</p>
+                    <h4>1c. Features</h4>
+                    <p><strong>50 deduplicated features</strong> (33 physicochemical, 8 structural, 9 sequential/evolutionary):</p>
                     <ul style="margin-left: 20px; font-size: 0.85rem;">
-                        <li>37 Engineered features (our domain-driven approach)</li>
+                        <li>19 engineered features (domain-driven, unique to this pipeline)</li>
                         <li>31 Noah's Original features (thesis approach with PDB data)</li>
-                        <li>Allows model to learn optimal combination</li>
+                        <li>18 duplicate engineered features removed</li>
                     </ul>
                     <p style="margin-top: 10px; font-style: italic;">Approach: Ensemble of both domain-driven representations</p>
                 </div>
