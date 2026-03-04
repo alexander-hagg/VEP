@@ -70,12 +70,12 @@ MEM_PID=$!
 python scripts/run_comparison.py \
     --species-transfer \
     --models logistic_regression svm_rbf svm_linear random_forest lightgbm knn mlp gaussian_nb xgboost catboost\
-    --encodings ordinal onehot fullseq engineered engineered_original combined \
-    --data-sources noah cleaned_nodup \
+    --encodings ordinal onehot fullseq combined \
+    --data-sources cleaned_nodup \
     --outer-folds 5 \
     --inner-folds 5 \
     --n-trials 50 \
-    --n-jobs 64 \
+    --n-jobs 50 \
     --verbose 1 \
     --feature-importance \
     --save-models
