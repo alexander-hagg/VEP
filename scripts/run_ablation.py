@@ -64,15 +64,17 @@ from vep.training.runner import _encode_features
 #     position_normalized, subunit_{alpha,beta,gamma}, species_{mouse,human}
 #
 # ─── ``engineered_original`` (Noah's encoder, 31 features) ───────────
-#   physicochemical (15): 5 properties × {wt, variant, Δ}
+#   physicochemical (24): 5 properties × {wt, variant, Δ}
 #     hydrophobicity, net_charge, molecular_weight, polarity, bulkiness
-#   structural (14): rsa, cbeta_density, b_factor, ss_dssp, is_unmappable,
-#     3 propensity properties × {wt, variant, Δ}
+#     + 3 propensities × {wt, variant, Δ}
 #     (flexibility, alpha_helix_propensity, beta_sheet_propensity)
+#   structural (5): rsa, cbeta_density, b_factor, ss_dssp, is_unmappable
 #   sequential_evolutionary (2): blosum62_score, aligned_position
 #
-# ─── ``combined`` (68 features) ──────────────────────────────────────
+# ── ``combined`` (50 deduplicated features) ──────────────────────────
 #   Prefixed concatenation: eng_{engineered} + noah_{engineered_original}
+#   18 duplicate eng_ features removed (see CombinedFeatureEncoder)
+#   Physicochemical: 33  |  Structural: 8  |  Sequential/evolutionary: 9
 
 ABLATION_GROUP_NAMES = ["physicochemical", "structural", "sequential_evolutionary"]
 
@@ -103,7 +105,7 @@ _ENGINEERED_GROUPS: dict[str, list[str]] = {
 _NOAH_PHYSCHEM_PROPS = [
     "hydrophobicity", "net_charge", "molecular_weight", "polarity", "bulkiness",
 ]
-_NOAH_STRUCT_PROPS = [
+_NOAH_PROPENSITY_PROPS = [
     "flexibility", "alpha_helix_propensity", "beta_sheet_propensity",
 ]
 
@@ -112,22 +114,26 @@ _NOAH_GROUPS: dict[str, list[str]] = {
         [f"wildtype_aa_{p}" for p in _NOAH_PHYSCHEM_PROPS]
         + [f"variant_aa_{p}" for p in _NOAH_PHYSCHEM_PROPS]
         + [f"aa_{p}_change" for p in _NOAH_PHYSCHEM_PROPS]
-    ),  # 15 features
-    "structural": (
-        ["rsa", "cbeta_density", "b_factor", "ss_dssp", "is_unmappable"]
-        + [f"wildtype_aa_{p}" for p in _NOAH_STRUCT_PROPS]
-        + [f"variant_aa_{p}" for p in _NOAH_STRUCT_PROPS]
-        + [f"aa_{p}_change" for p in _NOAH_STRUCT_PROPS]
-    ),  # 14 features
+        + [f"wildtype_aa_{p}" for p in _NOAH_PROPENSITY_PROPS]
+        + [f"variant_aa_{p}" for p in _NOAH_PROPENSITY_PROPS]
+        + [f"aa_{p}_change" for p in _NOAH_PROPENSITY_PROPS]
+    ),  # 24 features (15 + 9 propensities reclassified here)
+    "structural": [
+        "rsa", "cbeta_density", "b_factor", "ss_dssp", "is_unmappable",
+    ],  # 5 features
     "sequential_evolutionary": [
         "blosum62_score", "aligned_position",
     ],  # 2 features
 }
 
-# Combined just prefixes the above
+# Combined: prefix and then drop the 18 duplicate eng_ features
+from vep.features.noah_original import CombinedFeatureEncoder as _CombEnc
+_DUPLICATE_ENG = set(_CombEnc._DUPLICATE_ENG_FEATURES)
+
 _COMBINED_GROUPS: dict[str, list[str]] = {
     group: (
-        [f"eng_{f}" for f in _ENGINEERED_GROUPS[group]]
+        [f"eng_{f}" for f in _ENGINEERED_GROUPS[group]
+         if f"eng_{f}" not in _DUPLICATE_ENG]
         + [f"noah_{f}" for f in _NOAH_GROUPS[group]]
     )
     for group in ABLATION_GROUP_NAMES

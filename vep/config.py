@@ -98,22 +98,22 @@ INT_TO_AA = {i: aa for aa, i in AA_TO_INT.items()}
 # For per-encoder groups, see scripts/run_ablation.py.
 FEATURE_GROUPS = {
     'physicochemical': {
-        'desc': 'AA physicochemical properties (wt/variant/delta)',
+        'desc': 'AA physicochemical properties (wt/variant/delta) + propensities',
         'engineered': 24,   # 8 AAIndex props × {wt, mt, diff}
         'noah': 15,          # 5 props × {wt, variant, Δ}
-        'combined': 39,
+        'combined': 33,      # 24 eng kept − 15 dup + 15 noah + 9 propensities
     },
     'structural': {
-        'desc': '3-D structural features (RSA, DSSP, B-factor, propensities)',
+        'desc': '3-D structural features (RSA, DSSP, B-factor, etc.)',
         'engineered': 5,     # rsa, bfactor, dssp_helix/sheet/coil
         'noah': 14,          # rsa, cbeta, b_factor, ss_dssp, unmappable + 3 propensities×3
-        'combined': 19,
+        'combined': 8,       # 3 eng DSSP kept + 5 noah (rsa, cbeta, bfactor, ss_dssp, unmappable)
     },
     'sequential_evolutionary': {
         'desc': 'Sequence context, conservation, metadata',
         'engineered': 8,     # blosum×2, position, subunit×3, species×2
         'noah': 2,           # blosum62_score, aligned_position
-        'combined': 10,
+        'combined': 9,       # 7 eng kept − 1 blosum dup + 2 noah + 1 aligned_position
     },
 }
 
@@ -163,7 +163,7 @@ ENCODING_STRATEGIES = {
     'fullseq': 'Full sequence encoding (complete mutant sequence)',
     'engineered': 'Engineered features (8 AAIndex properties, 37 features)',
     'engineered_original': 'Original thesis features (5 AA properties, 31 features)',
-    'combined': 'Concatenation of engineered + engineered_original (68 features)',
+    'combined': 'Deduplicated concatenation of engineered + engineered_original (50 features)',
 }
 
 

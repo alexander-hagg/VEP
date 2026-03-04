@@ -356,24 +356,38 @@ class NoahOriginalFeatureEncoder(BaseEstimator, TransformerMixin):
 
 class CombinedFeatureEncoder(BaseEstimator, TransformerMixin):
     """
-    Combined Feature Encoder (68 features)
-    ======================================
-    
+    Combined Feature Encoder (50 deduplicated features)
+    ===================================================
+
     Combines features from both:
     - EngineeredFeatureEncoder (37 features): Our domain-driven features
     - NoahOriginalFeatureEncoder (31 features): Noah's exact thesis features
-    
-    This provides the most comprehensive feature set by combining:
-    - Our 8 AA properties (normalized) with Noah's 8 properties (different normalization)
-    - Both structural feature calculations
-    - BLOSUM scores from both approaches
-    - Position features from both
-    
-    Total: 68 features (37 + 31)
-    
-    Note: Some features may be correlated/redundant, but this allows the model
-    to learn which representation is most useful.
+
+    After concatenation, 18 duplicate ``eng_`` features are dropped.
+    The duplicates arise because six amino-acid scales (hydrophobicity,
+    polarity, molecular_weight, charge, and secondary_structure_preference /
+    alpha_helix_propensity — all sharing AAIndex accessions with the noah set)
+    plus RSA, B-factor, and raw BLOSUM62 are computed by both pipelines.
+    We keep the ``noah_`` (raw-value) variant of each duplicate.
+
+    Final: 50 features (19 eng_ + 31 noah_)
+        - Physicochemical: 33
+        - Structural: 8
+        - Sequential / evolutionary: 9
     """
+
+    # 18 eng_ features to drop (duplicated by noah_ equivalents)
+    _DUPLICATE_ENG_FEATURES: list[str] = [
+        # RSA, B-factor, BLOSUM62 raw
+        "eng_rsa",
+        "eng_bfactor",
+        "eng_blosum_score",
+        # 5 shared AA scales × {wt, mt, diff} = 15
+        *[f"eng_{prefix}_{prop}"
+          for prefix in ("wt", "mt", "diff")
+          for prop in ("hydrophobicity", "polarity", "molecular_weight",
+                       "charge", "secondary_structure_preference")],
+    ]
     
     def __init__(self):
         """Initialize combined encoder."""
@@ -408,13 +422,17 @@ class CombinedFeatureEncoder(BaseEstimator, TransformerMixin):
         _ = self._engineered_encoder.fit_transform(X, y)
         _ = self._noah_encoder.fit_transform(X, y)
         
-        # Calculate total features
-        self.n_features_ = self._engineered_encoder.n_features_ + self._noah_encoder.n_features_
-        
         # Combine feature names with prefixes to avoid collision
         engineered_names = [f"eng_{name}" for name in self._engineered_encoder.get_feature_names_out()]
         noah_names = [f"noah_{name}" for name in self._noah_encoder.feature_names_]
-        self.feature_names_ = engineered_names + noah_names
+        all_names = engineered_names + noah_names
+
+        # Drop duplicate eng_ features
+        drop_set = set(self._DUPLICATE_ENG_FEATURES)
+        self.feature_names_ = [n for n in all_names if n not in drop_set]
+
+        # Calculate total features (after dedup)
+        self.n_features_ = len(self.feature_names_)
         
         self._fitted = True
         return self
@@ -431,7 +449,7 @@ class CombinedFeatureEncoder(BaseEstimator, TransformerMixin):
         Returns
         -------
         np.ndarray
-            Combined feature matrix (n_samples, 68)
+            Combined feature matrix (n_samples, 50)
         """
         if not self._fitted:
             raise RuntimeError("Encoder not fitted. Call fit() first.")
@@ -444,7 +462,16 @@ class CombinedFeatureEncoder(BaseEstimator, TransformerMixin):
         X_noah = self._noah_encoder.transform(X)
         
         # Concatenate horizontally
-        return np.hstack([X_engineered, X_noah])
+        X_combined = np.hstack([X_engineered, X_noah])
+
+        # Build full (pre-dedup) name list to find column indices to drop
+        engineered_names = [f"eng_{name}" for name in self._engineered_encoder.get_feature_names_out()]
+        noah_names = [f"noah_{name}" for name in self._noah_encoder.feature_names_]
+        all_names = engineered_names + noah_names
+
+        drop_set = set(self._DUPLICATE_ENG_FEATURES)
+        keep_idx = [i for i, n in enumerate(all_names) if n not in drop_set]
+        return X_combined[:, keep_idx]
     
     def fit_transform(self, X: pd.DataFrame, y=None, **kwargs) -> np.ndarray:
         """Fit and transform in one step."""
@@ -481,16 +508,13 @@ class CombinedFeatureEncoder(BaseEstimator, TransformerMixin):
         
         return {
             'total_features': self.n_features_,
-            'engineered_features': self._engineered_encoder.n_features_,
-            'noah_features': self._noah_encoder.n_features_,
+            'deduplicated': True,
+            'dropped_duplicates': len(self._DUPLICATE_ENG_FEATURES),
+            'engineered_features_kept': sum(1 for n in self.feature_names_ if n.startswith('eng_')),
+            'noah_features': sum(1 for n in self.feature_names_ if n.startswith('noah_')),
             'groups': {
-                'engineered': {
-                    'count': self._engineered_encoder.n_features_,
-                    'description': 'Our domain-driven features (AA props, BLOSUM, structural, position, subunit, species)'
-                },
-                'noah_original': {
-                    'count': self._noah_encoder.n_features_,
-                    'description': "Noah's thesis features (AA props, changes, BLOSUM62, aligned position, PDB structural)"
-                }
-            }
+                'physicochemical': 33,
+                'structural': 8,
+                'sequential_evolutionary': 9,
+            },
         }
