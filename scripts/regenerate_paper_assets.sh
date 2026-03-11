@@ -10,11 +10,10 @@
 # Usage:  bash scripts/regenerate_paper_assets.sh
 #         (run from the repository root)
 
-set -euo pipefail
+
 
 # ── Activate conda environment ──────────────────────────────────────────
-eval "$(conda shell.bash hook)"
-conda activate vep
+mamba activate vep
 
 # ── Resolve repo root (one level up from this script) ───────────────────
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
