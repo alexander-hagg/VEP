@@ -114,14 +114,12 @@ def wilcoxon_pvalue(a: np.ndarray, b: np.ndarray) -> float:
 
 
 def pvalue_str(p: float) -> str:
-    """Format p-value for LaTeX table."""
+    """Format p-value for LaTeX table (text mode)."""
     if np.isnan(p):
         return "---"
     if p < 0.001:
-        return "$<$0.001"
-    if p < 0.01:
-        return f"${p:.3f}$"
-    return f"${p:.3f}$"
+        return "{<}0.001"
+    return f"{p:.3f}"
 
 
 def mean_perclass_f1(seed_results: list, condition: str) -> dict:
@@ -200,7 +198,7 @@ def generate_wilcoxon_table(records: list[dict]) -> None:
             if sig:
                 n_sig += 1
 
-            delta_s = f"${delta:+.3f}$"
+            delta_s = f"{delta:+.3f}".replace("-", "$-$")
             p_s     = pvalue_str(p)
 
             if sig:
