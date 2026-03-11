@@ -348,7 +348,7 @@ def generate_ablation_table(
         r"\begin{table*}[htb]",
         r"  \centering",
         r"  \small",
-        r"  \\caption{Leave-one-group-out feature ablation for the features",
+        r"  \caption{Leave-one-group-out feature ablation for the features",
         r"    encoding. Values are macro \fone{}; $\Delta$\% is the relative",
         r"    change when a feature group is removed. The mean row summarises",
         r"    across all ten models.}",
