@@ -301,6 +301,43 @@ def plot_mouse_transfer_heatmap(df: pd.DataFrame) -> None:
     print("  → mouse_transfer_heatmap.pdf")
 
 
+# %% ── Figure 4b: Human-only F1 heatmap ──────────────────────────────
+def plot_human_F1_heatmap(df: pd.DataFrame) -> None:
+    """Heatmap of human-only macro F1 for every model×encoding."""
+    pivot = df.pivot(index="model", columns="encoding", values="human_only_f1")
+    pivot = pivot.loc[MODEL_ORDER, ENCODING_ORDER]
+    pivot.index = [MODEL_LABELS[m] for m in pivot.index]
+    pivot.columns = [ENCODING_LABELS[e] for e in pivot.columns]
+
+    # Diverging colormap centred on the random baseline (0.328)
+    random_baseline = 0.328
+    vmin, vmax = 0.15, 0.50
+    norm = plt.matplotlib.colors.TwoSlopeNorm(
+        vmin=vmin, vcenter=random_baseline, vmax=vmax
+    )
+
+    annot_arr = pivot.map(lambda v: f"{v:.3f}" if pd.notna(v) else "")
+
+    fig, ax = plt.subplots(figsize=(7, 5))
+    sns.heatmap(
+        pivot,
+        annot=annot_arr,
+        fmt="",
+        cmap="RdYlGn",
+        norm=norm,
+        linewidths=0.5,
+        cbar_kws={"label": r"Macro $F_1$"},
+        ax=ax,
+    )
+    ax.set_xlabel("Encoding")
+    ax.set_ylabel("Model")
+    ax.set_title(r"Human-Only Training: Macro $F_1$")
+    fig.savefig(FIG_DIR / "human_f1_heatmap.pdf")
+    fig.savefig(FIG_DIR / "human_f1_heatmap.png")
+    plt.close(fig)
+    print("  → human_f1_heatmap.pdf")
+
+
 # %% ── LaTeX table: top results ──────────────────────────────────────
 def generate_top_results_table(df: pd.DataFrame, top_n: int = 5) -> None:
     """Generate LaTeX table with top results + largest Δ rows."""
@@ -658,6 +695,7 @@ def plot_feature_importance(
     ]
 
     fig, axes = plt.subplots(1, 3, figsize=(14, 5), sharey=False)
+    global_xmax = 0.0
     for ax, (cond, title) in zip(axes, conditions):
         fname = results_dir / f"species_transfer_combined_{model}_{dataset}_{cond}_importance.json"
         if not fname.exists():
@@ -685,6 +723,14 @@ def plot_feature_importance(
         ax.set_yticklabels(top_labels, fontsize=7.5)
         ax.set_xlabel("Mean |SHAP|")
         ax.set_title(title)
+
+        # Track maximum x value across panels for shared range
+        panel_xmax = (top_means + top_stds).max() if len(top_means) > 0 else 0
+        global_xmax = max(global_xmax, panel_xmax)
+
+    # Apply shared x-axis range across all panels
+    for ax in axes:
+        ax.set_xlim(0, global_xmax * 1.05)
 
     # Legend
     from matplotlib.patches import Patch
@@ -785,6 +831,7 @@ if __name__ == "__main__":
     plot_top_models_bar(df)
     plot_encoding_comparison(df)
     plot_mouse_transfer_heatmap(df)
+    plot_human_F1_heatmap(df)
     print("\nGenerating feature importance figures …")
     plot_feature_importance(dataset=dataset)
     plot_feature_group_importance(dataset=dataset)
