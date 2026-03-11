@@ -315,14 +315,16 @@ def generate_perclass_table(records: list[dict]) -> None:
 # ─────────────────────────────────────────────────────────────────────────
 
 def append_wilcoxon_macros(n_sig: int, n_total: int, records: list[dict]) -> None:
-    """Add \\nSigImprove, \\nWilcoxonTotal, and best-p macros to stats.tex."""
+    """Add \\nSigImprove, \\nWilcoxonTotal, best-p macros, and transfer count
+    macros to stats.tex."""
     stats_path = TABLES_DIR / "stats.tex"
     existing = stats_path.read_text()
 
     # Find best significant improvement (smallest p, positive delta)
     best_p = 1.0
     best_delta = 0.0
-    best_label = ""
+    best_model = ""
+    best_encoding = ""
     for r in records:
         delta = r["mixed_mean"] - r["human_mean"]
         if delta <= 0:
@@ -333,10 +335,8 @@ def append_wilcoxon_macros(n_sig: int, n_total: int, records: list[dict]) -> Non
         if p < best_p:
             best_p = p
             best_delta = delta
-            best_label = (
-                MODEL_LABELS.get(r["model"], r["model"])
-                + "/" + ENCODING_LABELS.get(r["encoding"], r["encoding"])
-            )
+            best_model = MODEL_LABELS.get(r["model"], r["model"])
+            best_encoding = ENCODING_LABELS.get(r["encoding"], r["encoding"])
 
     # Count significant degradations
     n_sig_deg = 0
@@ -346,6 +346,24 @@ def append_wilcoxon_macros(n_sig: int, n_total: int, records: list[dict]) -> Non
         if (not np.isnan(p)) and p < ALPHA and delta < 0:
             n_sig_deg += 1
 
+    # Feature encoding transfer counts
+    feat_records = [r for r in records if r["encoding"] == "combined"]
+    n_feat_mouse_above = sum(1 for r in feat_records if r["mouse_mean"] > 0.328)
+    n_feat_pos_delta = sum(
+        1 for r in feat_records if r["mixed_mean"] - r["human_mean"] > 0
+    )
+
+    # Ordinal encoding transfer counts
+    ord_records = [r for r in records if r["encoding"] == "ordinal"]
+    n_ord_mouse_above = sum(1 for r in ord_records if r["mouse_mean"] > 0.328)
+    n_ord_pos_delta = sum(
+        1 for r in ord_records if r["mixed_mean"] - r["human_mean"] > 0
+    )
+
+    # Mouse-only feature encoding range
+    feat_mouse_scores = [(r["mouse_mean"], r) for r in feat_records]
+    worst_mouse = min(feat_mouse_scores, key=lambda x: x[0])
+
     new_macros = (
         f"\n% Wilcoxon test summary\n"
         f"\\newcommand{{\\nSigImprove}}{{{n_sig}}}\n"
@@ -353,23 +371,33 @@ def append_wilcoxon_macros(n_sig: int, n_total: int, records: list[dict]) -> Non
         f"\\newcommand{{\\nWilcoxonTotal}}{{{n_total}}}\n"
         f"\\newcommand{{\\bestSigP}}{{${best_p:.3f}$}}\n"
         f"\\newcommand{{\\bestSigDelta}}{{${best_delta:+.3f}$}}\n"
+        f"\\newcommand{{\\bestSigModel}}{{{best_model}}}\n"
+        f"\\newcommand{{\\bestSigEncoding}}{{{best_encoding}}}\n"
+        f"\n% Feature encoding transfer counts\n"
+        f"\\newcommand{{\\nFeatMouseAboveBaseline}}{{{n_feat_mouse_above}}}\n"
+        f"\\newcommand{{\\nFeatPositiveDelta}}{{{n_feat_pos_delta}}}\n"
+        f"\\newcommand{{\\nOrdMouseAboveBaseline}}{{{n_ord_mouse_above}}}\n"
+        f"\\newcommand{{\\nOrdPositiveDelta}}{{{n_ord_pos_delta}}}\n"
+        f"\n% Mouse-only feature encoding range\n"
+        f"\\newcommand{{\\worstMouseFeatF}}{{${worst_mouse[0]:.3f}$}}\n"
+        f"\\newcommand{{\\worstMouseFeatModel}}"
+        f"{{{MODEL_LABELS.get(worst_mouse[1]['model'], worst_mouse[1]['model'])}}}\n"
     )
 
-    # Avoid duplicate insertion
-    if "\\nSigImprove" not in existing:
-        stats_path.write_text(existing + new_macros)
-        print(f"  → macros appended to paper/tables/stats.tex")
-    else:
-        # Replace the block
+    # Avoid duplicate insertion — strip any existing block from Wilcoxon onwards
+    if "\\nSigImprove" in existing:
         import re
         cleaned = re.sub(
-            r"\n% Wilcoxon test summary\n.*?\\newcommand\{\\bestSigDelta\}.*?\n",
+            r"\n% Wilcoxon test summary\n.*",
             "",
             existing,
             flags=re.DOTALL,
         )
-        stats_path.write_text(cleaned + new_macros)
-        print(f"  → Wilcoxon macros updated in paper/tables/stats.tex")
+    else:
+        cleaned = existing
+
+    stats_path.write_text(cleaned + new_macros)
+    print(f"  → Wilcoxon + transfer macros written to paper/tables/stats.tex")
 
 
 # ─────────────────────────────────────────────────────────────────────────

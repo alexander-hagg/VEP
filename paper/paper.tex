@@ -236,7 +236,7 @@ We evaluated four encodings of increasing complexity:
   
   \item \textbf{Full-sequence (fullseq):} integer-encoded padded full-length mutant sequence.
   
-  \item \textbf{Combined engineered features:} an integrated feature vector of 50~features comprising 33~physicochemical, 8~structural, and 9~sequential/evolutionary features as described in the preceding subsections.
+  \item \textbf{Engineered features:} an integrated feature vector of 50~features comprising 33~physicochemical, 8~structural, and 9~sequential/evolutionary features as described in the preceding subsections.
 \end{enumerate}
 
 \subsection{Models}
@@ -250,10 +250,9 @@ Where supported, balanced class weighting was enabled to mitigate the class imba
 Models sensitive to feature scale (LR, SVM-linear, SVM-RBF, KNN, MLP) were preceded by a \texttt{RobustScaler} (scikit-learn) fitted on training data only. Tree-based models (RF, LightGBM, XGBoost, CatBoost) and GNB were trained on unscaled features.
 
 \paragraph{Hyperparameter optimisation.}
-Hyperparameters were optimised via Optuna\cite{Akiba2019} using the Tree-structured Parzen Estimator (TPE) sampler with 50 trials per inner cross-validation loop. Optuna trials ran sequentially to avoid nested parallelism; within each trial, cross-validation folds were distributed across available CPU cores via scikit-learn's \texttt{cross\_val\_score} (\texttt{n\_jobs}). The complete hyperparameter search spaces for all ten models are listed in Table~S2 (Supporting Information).
+Hyperparameters were optimised via Optuna\cite{Akiba2019} using the Tree-structured Parzen Estimator (TPE) sampler with 50 trials per inner cross-validation loop. Optuna trials ran sequentially to avoid nested parallelism; within each trial, cross-validation folds were distributed across available CPU cores via scikit-learn's \texttt{cross\_val\_score} (\texttt{n\_jobs}). The complete hyperparameter search spaces for all ten models are listed in Table~\ref{tab:hp_table} (Supporting Information).
 
 \subsection{Species-Transfer Cross-Validation}
-\todo[inline]{AH: I am rerunning some of the experiments}
 
 To enable direct comparison of the three training conditions on identical test data, we designed a \emph{species-transfer} cross-validation protocol:
 \begin{enumerate}
@@ -309,52 +308,60 @@ All experiments were run on an HPC cluster using a single node with 64 CPU cores
 %% ===================================================================
 \section{Results}
 
-\subsection{Overview of Species-Transfer Performance}
+All ten classifiers were evaluated with four encodings under three training conditions (human-only, mixed, mouse-only), yielding \nTotalConfigs{} configurations. Each configuration was averaged over 50 runs (5 folds $\times$ 10 seeds). The complete results are provided in the Supporting Information (Table~\ref{tab:full_results}).
 
-Table~\ref{tab:top_results} summarises the top-performing model--encoding combinations for each training condition. All ten models $\times$ four encodings were evaluated, yielding 40 configurations with results averaged over 50 runs (5 folds $\times$ 10 seeds). The complete results are provided in the Supporting Information (Table~S1).
+\subsection{Overall Performance}
+
+Figure~\ref{fig:f1_absolute} shows macro \fone{} heatmaps for the human-only and mouse-only (transfer) training conditions. In the human-only setting, the ordinal encoding outperforms other encodings for most models. For mouse-only transfer, the feature encoding yields the best cross-species generalisation, although SVM-RBF with ordinal encoding also transfers well.
+
+\begin{figure}[htb]
+  \centering
+  \includegraphics[width=0.48\columnwidth]{figures/human_f1_heatmap.pdf}
+  \includegraphics[width=0.48\columnwidth]{figures/mouse_transfer_heatmap.pdf}
+  \caption{Human-only (left) and mouse-only (right, transfer) heatmap showing macro \fone{} on human test folds when models are trained exclusively on human/mouse data. The diverging colour scale is centred on the random baseline ($F_1 = 0.328$): green cells indicate above-random transfer, red cells indicate below-random performance.}
+  \label{fig:f1_absolute}
+\end{figure}
+
+Table~\ref{tab:top_results} summarises the top-performing model--encoding combinations. The highest macro \fone{} is achieved by \bestHumanModel{} with \bestHumanEncoding{} encoding in the human-only setting (\bestHumanF{}), followed by \bestMixedModel{} with \bestMixedEncoding{} encoding in the mixed setting (\bestMixedF{}). Both substantially exceed the random baseline of $0.328$.
 
 \input{tables/top_results}
 
-\paragraph{Best Overall Performance.}
-The highest macro \fone{} for a single training condition is achieved by \bestHumanModel{} with \bestHumanEncoding{} encoding in the human-only setting (\bestHumanF{}), followed by \bestMixedModel{} with \bestMixedEncoding{} encoding in the mixed setting (\bestMixedF{}). Both substantially exceed the random baseline of $0.328$.
+\subsection{Cross-species Augmentation}
 
-\paragraph{Effect of Cross-species Augmentation.}
-Across all \nTotalConfigs{} configurations, \nPositiveDelta{} show a positive $\Delta$
-(mixed $>$ human-only) (Figure~\ref{fig:delta}). The overall mean $\Delta$ is \meanDelta{}, indicating a modest but consistent benefit of mixed training. Gradient-boosted trees (CatBoost, XGBoost, LightGBM) benefit most: \bestDeltaModel{}/\bestDeltaEncoding{} shows the largest single improvement ($\Delta =$ \bestDeltaVal{}, from \bestDeltaFrom{} to \bestDeltaTo{}). In contrast, models that already perform strongly on the small human-only data -- notably SVM-RBF/ordinal and RF/ordinal -- show negligible or slightly negative $\Delta$ values, suggesting that these models may already saturate the available signal from the limited human training set.
+\paragraph{Effect of Mixed Training.}
+Across all \nTotalConfigs{} configurations, \nPositiveDelta{} show a positive $\Delta$ (mixed $>$ human-only), as shown in Figure~\ref{fig:delta}. The overall mean $\Delta$ is \meanDelta{}, indicating no consistent benefit of mixed training across all configurations. The largest single improvement is \bestDeltaVal{} (\bestDeltaModel{}/\bestDeltaEncoding{}, from \bestDeltaFrom{} to \bestDeltaTo{}). Models that already perform strongly on human-only data -- for example SVM-RBF/ordinal and RF/ordinal -- show negligible or slightly negative $\Delta$ values, suggesting that they may already saturate the available signal from the limited human training set.
 
-\paragraph{Statistical Significance of Cross-species Augmentation.}
-To assess whether the observed improvements are statistically reliable, we applied the two-sided Wilcoxon signed-rank test to the 10 paired seed-averaged \fone{} scores for each of the \nWilcoxonTotal{} model--encoding configurations. Of the \nWilcoxonTotal{} configurations, \nSigImprove{} show a statistically significant improvement when switching from human-only to mixed training ($p < 0.05$,\ $\Delta > 0$). The strongest single significant gain is \bestSigDelta{} for SVM-RBF with the combined encoding (\bestSigP{}). Table~\ref{tab:wilcoxon} reports $\Delta$ and $p$ for all configurations; bold entries denote significant improvements and italic entries denote significant degradations. The significant improvements cluster almost exclusively in the combined encoding, which reinforces the conclusion that engineered physicochemical and structural features are necessary to realise the benefit of cross-species augmentation. Several configurations show statistically significant \emph{degradation}, mostly in the full-sequence encoding, confirming that adding mouse data can \emph{hurt} when features are species-specific.
+\begin{figure}[htb]
+  \centering
+  \includegraphics[width=0.48\columnwidth]{figures/delta_heatmap.pdf}
+  \caption{Change in macro \fone{} when switching from human-only to mixed training ($\Delta = F_1^{\text{mixed}} - F_1^{\text{human}}$) for all 40 model--encoding combinations. Green cells indicate improvement from cross-species augmentation; red cells indicate degradation.}
+  \label{fig:delta}
+\end{figure}
+
+\paragraph{Statistical Significance.}
+To assess whether the observed improvements are statistically reliable, we applied the two-sided Wilcoxon signed-rank test to the 10 paired seed-averaged \fone{} scores for each of the \nWilcoxonTotal{} configurations. Of these, \nSigImprove{} show a statistically significant improvement ($p < 0.05$,\ $\Delta > 0$), while \nSigDegrade{} show a significant degradation. The strongest significant gain is \bestSigDelta{} for \bestSigModel{} with \bestSigEncoding{} encoding ($p =$ \bestSigP{}). Table~\ref{tab:wilcoxon} reports $\Delta$ and $p$ for all configurations; bold entries denote significant improvements and italic entries denote significant degradations. The significant improvements are distributed across encodings, with ordinal encoding accounting for three of the eight. The significant degradations occur mostly in the one-hot and full-sequence encodings (three each), confirming that adding mouse data can \emph{hurt} when the encoding captures species-specific rather than species-invariant information.
 
 \input{tables/wilcoxon}
 
-The mouse-only training condition provides insight into how well functional annotations transfer across species. The encoding choice is decisive: with the combined engineered feature set, \emph{all ten} models trained exclusively on mouse data exceed the random baseline ($F_1 = 0.328$) when evaluated on human test variants, with scores ranging from $0.380$ (GNB) to \bestMouseF{} (\bestMouseModel{}). By contrast, with the full-sequence encoding none of the ten models reaches the baseline (range $0.163$--$0.277$), and with one-hot encoding only three out of ten do. Ordinal encoding occupies an intermediate position (six out of ten above baseline). This gradient -- combined $\gg$ ordinal $>$ one-hot $\gg$ full-sequence -- demonstrates that cross-species transfer is not an intrinsic property of the data but is \emph{enabled} by feature engineering that captures species-invariant biology.
+\paragraph{Mouse-only Transfer.}
+The mouse-only training condition provides insight into how well functional annotations transfer across species. The encoding choice is decisive: with the feature set, all ten models trained exclusively on mouse data exceed the random baseline ($F_1 = 0.328$) when evaluated on human test variants, with scores ranging from \worstMouseFeatF{} (\worstMouseFeatModel{}) to \bestMouseF{} (\bestMouseModel{}). By contrast, with the full-sequence encoding none of the ten models reaches the baseline (range $0.163$--$0.277$), and with one-hot encoding only three out of ten do. Ordinal encoding occupies an intermediate position (\nOrdMouseAboveBaseline{} out of ten above baseline). This gradient -- features $\gg$ ordinal $>$ one-hot $\gg$ full-sequence -- demonstrates that cross-species transfer is not an intrinsic property of the data but is \emph{enabled} by feature engineering that captures species-invariant biology.
 
-The same pattern holds for augmentation benefit. Adding mouse data to human training improves all ten models under the combined encoding (positive $\Delta$ for 10/10 configurations), whereas it degrades most models under full-sequence encoding (positive $\Delta$ for only 4/10). Thus, engineered physicochemical and structural features are not merely an alternative encoding; they are a prerequisite for effective cross-species data augmentation.
+Under the feature encoding, adding mouse data to human training yields a positive $\Delta$ for \nFeatPositiveDelta{}/10 configurations, compared to \nOrdPositiveDelta{}/10 for ordinal and only 4/10 for full-sequence encoding. Thus, engineered physicochemical and structural features are not merely an alternative encoding; they facilitate effective cross-species data augmentation.
 
 \subsection{Encoding Comparison}
 
 Figure~\ref{fig:encoding} illustrates how encoding choice affects performance across training conditions.
 
 \paragraph{Simple Encodings are Competitive.}
-Ordinal encoding achieves the highest human-only \fone{} for SVM-RBF ($0.499$), RF ($0.487$), and LightGBM ($0.487$), and the highest mixed \fone{} for CatBoost ($0.493$). This result is notable because ordinal encoding uses only four features (mutation position, wild-type and variant amino acid identity, and species), whereas the combined engineered feature set comprises 50~features.
+Ordinal encoding achieves the highest human-only \fone{} for SVM-RBF ($0.499$), RF ($0.487$), and LightGBM ($0.487$), and the highest mixed \fone{} for CatBoost ($0.493$). This is notable because ordinal encoding uses only four features (mutation position, wild-type and variant amino acid identity, and species), whereas the feature set comprises 50 unique features.
 
-\paragraph{Engineered Features are Essential for Cross-species Transfer.
+\paragraph{Engineered Features Enable Cross-species Transfer.
 \todo{Take Home message}}
-\begin{figure}[htb]
-  \centering
-  \includegraphics[width=\columnwidth]{figures/mouse_transfer_heatmap.pdf}
-  \caption{Mouse-only transfer heatmap showing macro \fone{} on human test folds when models are trained exclusively on mouse data. The diverging colour scale is centred on the random baseline ($F_1 = 0.328$): green cells indicate above-random transfer, red cells indicate below-random performance.}
-  \label{fig:mouse_transfer}
-\end{figure}
-The combined encoding is the only encoding for which mouse-only training consistently exceeds the random baseline (10/10 models) and for which mixed training consistently outperforms human-only training (10/10 models). Ordinal encoding shows mixed results (6/10 and 7/10, respectively), while one-hot and full-sequence encodings largely fail at cross-species transfer (Table~\ref{tab:top_results}, Figure~\ref{fig:delta}). This indicates that physicochemical and structural features provide a species-independent feature space in which mouse-derived patterns generalise to human variants, which is confirmed when testing performance of models trained on mouse-only data and evaluated on human data (see Figure~\ref{fig:mouse_transfer})
+
+The feature encoding is the only encoding for which mouse-only training consistently exceeds the random baseline (\nFeatMouseAboveBaseline{}/10 models). Ordinal encoding shows mixed results (\nOrdMouseAboveBaseline{}/10 above baseline), while one-hot (3/10) and full-sequence (0/10) encodings largely fail at cross-species transfer (Table~\ref{tab:top_results}, Figure~\ref{fig:delta}). This indicates that physicochemical and structural features provide a species-independent feature space in which mouse-derived patterns generalise to human variants.
 
 \paragraph{Full-sequence Encoding Underperforms.}
-The full-sequence encoding consistently yields the lowest \fone{} scores across all models (e.g., CatBoost/fullseq: $0.327$ mixed, $0.393$ human-only), likely because the high dimensionality ($>$700 features after padding) overwhelms the limited training data.
-
-\paragraph{Per-class Breakdown Reveals a Consistent Class Difficulty Hierarchy.}
-Table~\ref{tab:perclass_f1} reports the per-class \fone{} for the best model under each encoding and training condition. Across all 12 condition--encoding combinations, GoF is the most reliably predicted class (range $0.277$--$0.653$), followed by NnE (range $0.270$--$0.576$), while LoF consistently achieves the lowest \fone{} (range $0.209$--$0.434$). The difficulty of LoF prediction is consistent with its smaller class size (53 human variants out of 80 total): the model sees fewer examples per fold, making it susceptible to underfitting. Notably, the mouse-only condition with full-sequence encoding collapses for GoF and NnE (both near $0.27$), illustrating that the full-sequence encoding fails entirely at cross-species transfer. In contrast, the combined encoding under mouse-only training achieves \fone{}(GoF) $= 0.653$ and \fone{}(NnE) $= 0.433$, demonstrating that the engineered features capture species-invariant class-discriminative structure.
-
-\input{tables/perclass_f1}
+The full-sequence encoding consistently yields the lowest \fone{} scores across all models (e.g., CatBoost/full-seq: $0.327$ mixed, $0.393$ human-only), likely because the high dimensionality ($>$700 features after padding) overwhelms the limited training data.
 
 \begin{figure}[htb]
   \centering
@@ -363,25 +370,33 @@ Table~\ref{tab:perclass_f1} reports the per-class \fone{} for the best model und
   \label{fig:encoding}
 \end{figure}
 
-\begin{figure}[htb]
-  \centering
-  \includegraphics[width=\columnwidth]{figures/delta_heatmap.pdf}
-  \caption{Change in macro \fone{} when switching from human-only to mixed training ($\Delta = F_1^{\text{mixed}} - F_1^{\text{human}}$) for all 40 model--encoding combinations. Green cells indicate improvement from cross-species augmentation; red cells indicate degradation.}
-  \label{fig:delta}
-\end{figure}
+\subsection{Per-class Analysis}
+
+Table~\ref{tab:perclass_f1} reports the per-class \fone{} for the best model under each encoding and training condition. Across all 12 condition--encoding combinations, GoF is the most reliably predicted class (range $0.277$--$0.670$), followed by NnE (range $0.270$--$0.576$), while LoF consistently achieves the lowest \fone{} (range $0.209$--$0.434$). The difficulty of LoF prediction is consistent with its small representation in the human evaluation set: only \nHumanLoF{} of the \nHuman{} human variants are LoF, meaning the model sees very few positive LoF examples per fold. Notably, the mouse-only condition with full-sequence encoding collapses for GoF and NnE (both near $0.27$), illustrating that the full-sequence encoding fails entirely at cross-species transfer. In contrast, the feature encoding under mouse-only training achieves \fone{}(GoF) $= 0.670$ and \fone{}(NnE) $= 0.406$, demonstrating that the engineered features capture species-invariant class-discriminative structure.
+
+\input{tables/perclass_f1}
+
+
 
 \subsection{Model Family Comparison}
 
-Gradient-boosted tree ensembles (CatBoost, XGBoost, LightGBM) collectively yield the highest mixed-training scores and benefit most from data augmentation. CatBoost shows the widest range of $\Delta$ values across encodings (from $-0.066$ for fullseq to $+0.057$ for combined), indicating strong encoding sensitivity. SVM-RBF and RF perform best in the human-only setting but show more modest gains from augmentation, possibly  because kernel methods and bagging ensembles are less sensitive to sample size increases in this regime. Linear models (LR, SVM-linear) achieve lower absolute \fone{} scores but show consistent positive $\Delta$ values, suggesting they are able to exploit the additional mouse samples. GNB and KNN show the smallest effects in either direction. MLP performance is moderate and variable, likely reflecting sensitivity to the limited sample size.
+Figure~\ref{fig:top_models} compares the top model--encoding combinations across training conditions. Gradient-boosted tree ensembles (CatBoost, XGBoost, LightGBM) collectively yield the highest mixed-training scores and benefit most from data augmentation. CatBoost shows the widest range of $\Delta$ values across encodings (from $-0.066$ for the full-sequence encoding to $+0.058$ for the feature encoding), indicating strong encoding sensitivity. SVM-RBF and RF perform best in the human-only setting but show more modest gains from augmentation, possibly because kernel methods and bagging ensembles are less sensitive to sample size increases in this regime. Linear models (LR, SVM-linear) achieve lower absolute \fone{} scores but show consistent positive $\Delta$ values, suggesting they are able to exploit the additional mouse samples. GNB and KNN show the smallest effects in either direction. MLP performance is moderate and variable, likely reflecting sensitivity to the limited sample size.
+
+\begin{figure}[htb]
+  \centering
+  \includegraphics[width=\columnwidth]{figures/top_models_bar.pdf}
+  \caption{Top six model--encoding combinations ranked by mixed-training macro \fone{}, evaluated across three training conditions (human-only, mouse-only, mixed). Error bars show standard deviation across 50 runs. Baselines: random $= 0.328$ (dashed), majority $= 0.206$ (dotted).}
+  \label{fig:top_models}
+\end{figure}
 
 \subsection{Feature Importance}
 
-Figure~\ref{fig:importance} shows the top 15 features ranked by mean absolute \gls{shap} value for CatBoost with the combined encoding across the three training conditions. Across all conditions, structural features -- particularly C$_\beta$ density, relative solvent accessibility, and B-factor -- rank among the most important predictors, confirming that the three-dimensional context of the mutation site is critical for distinguishing functional effects. Physicochemical $\Delta$ features (wild-type minus variant properties such as isoelectric-point change, volume change, and secondary-structure preference) also contribute substantially. Under human-only training, the normalised mutation position and BLOSUM62 score gain relative importance, consistent with the smaller training set favouring lower-dimensional discriminative signals. The prominence of structural features in the combined encoding helps explain why this encoding enables cross-species transfer: structural context is conserved between human and mouse \gls{enac} orthologs and provides species-invariant information about the functional environment of each mutation site.
+Figure~\ref{fig:importance} shows the top 15 features ranked by mean absolute \gls{shap} value for CatBoost with the feature encoding across the three training conditions. Across all conditions, structural features -- particularly C$_\beta$ density, relative solvent accessibility, and B-factor -- rank among the most important predictors, confirming that the three-dimensional context of the mutation site is critical for distinguishing functional effects. Physicochemical $\Delta$ features (wild-type minus variant properties such as isoelectric-point change, volume change, and secondary-structure preference) also contribute substantially. Under human-only training, the normalised mutation position and BLOSUM62 score gain relative importance, consistent with the smaller training set favouring lower-dimensional discriminative signals. The prominence of structural features in the feature encoding helps explain why this encoding enables cross-species transfer: structural context is conserved between human and mouse \gls{enac} orthologs and provides species-invariant information about the functional environment of each mutation site.
 
 \begin{figure*}[htb]
   \centering
   \includegraphics[width=\textwidth]{figures/feature_importance.pdf}
-  \caption{Top 15 features by mean absolute \gls{shap} value for CatBoost with the combined encoding under three training conditions. Bars are coloured by feature group: physicochemical (blue), structural (orange), sequential/evolutionary (green). Error bars show standard deviations across 50 runs (5 folds $\times$ 10 seeds).}
+  \caption{Top 15 features by mean absolute \gls{shap} value for CatBoost with the feature encoding under three training conditions. Bars are coloured by feature group: physicochemical (blue), structural (orange), sequential/evolutionary (green). Error bars show standard deviations across 50 runs (5 folds $\times$ 10 seeds).}
   \label{fig:importance}
   \todo[inline]{Fix x axis ranges}
   \todo[inline]{TODO NOAH: talk about nC$\beta$ importance}
@@ -390,25 +405,29 @@ Figure~\ref{fig:importance} shows the top 15 features ranked by mean absolute \g
 
 \subsection{Feature Group Ablation}
 
-To quantify the contribution of each feature category within the combined encoding, we performed a leave-one-group-out ablation study\cite{Meyes2019} across all ten models under the same species-transfer \gls{cv} protocol described above. The 50~features of the combined encoding were partitioned into three groups -- physicochemical (33), structural (8), and sequential/evolutionary (9) -- and each group was removed in turn while retaining the remaining features.
+To quantify the contribution of each feature category within the feature encoding, we performed a leave-one-group-out ablation study\cite{Meyes2019} across all ten models under the same species-transfer \gls{cv} protocol. The 50~features were partitioned into three groups -- physicochemical (33), structural (8), and sequential/evolutionary (9) -- and each group was removed in turn while retaining the remaining features.
 
-Table~\ref{tab:ablation} and Figure~\ref{fig:ablation} summarise the relative change in macro~\fone{} upon group removal across all three training conditions.
+Table~\ref{tab:ablation} and Figure~\ref{fig:ablation} summarise both the absolute macro~\fone{} and the relative change upon group removal across all three training conditions.
 
 \paragraph{Structural Features are Indispensable.}
-Removing structural features (\gls{rsa}, B-factor, DSSP, C$_\beta$ density) causes the largest and most consistent performance drop. The effect intensifies with cross-species transfer: the mean relative $\Delta$ is $-3.6\%$ for human-only, $-9.7\%$ for mixed, and $-13.1\%$ for mouse-only training. In the mouse-only condition, all ten models degrade, with drops up to $-24\%$ (CatBoost and XGBoost). This gradient confirms that structure-derived features are the primary enabler of cross-species generalisation, consistent with their species-invariant nature: \gls{rsa} and contact density are computed from the shared human cryo-EM structure (PDB: 6BQN), making them equally informative for both species.
+Removing structural features (\gls{rsa}, B-factor, DSSP, C$_\beta$ density) causes a consistent performance drop: the mean relative $\Delta$ is \ablStructHuman{}\% for human-only, \ablStructMixed{}\% for mixed, and \ablStructMouse{}\% for mouse-only training. In each condition, at least eight of the ten models degrade upon structural feature removal, with the largest single drops observed for CatBoost ($-19\%$) and RF ($-18\%$) under mouse-only training. The consistency of this effect across all conditions confirms that structure-derived features are a core predictor of mutation effects. Since \gls{rsa} and contact density are computed from the shared human cryo-EM structure (PDB: 6BQN), they are equally informative for both species, making them a reliable signal regardless of training data composition.
 
-\paragraph{Physicochemical Features are Dispensable or Even Harmful for Simple Models.}
-Removing the 33~physicochemical features has near-zero mean effect across all conditions (mean $\Delta$: $+7.8\%$ human-only, $+0.3\%$ mixed, $-1.1\%$ mouse-only). In the human-only setting, five models actually \emph{improve} when physicochemical features are removed (e.g., SVM-Lin $+23\%$, GNB $+22\%$, KNN $+21\%$), suggesting that these 33~features introduce noise that overwhelms low-capacity models trained on only ${\sim}64$~human samples. Gradient-boosted trees (CatBoost, XGBoost) are the only models that consistently degrade upon physicochemical removal, indicating they can exploit these features when sufficient data is available.
+\paragraph{Physicochemical Features are Redundant and Even Harmful.}
+Removing the 33~physicochemical features reveals a striking pattern: performance \emph{improves} under human-only training (mean $\Delta$: \ablPhyschemHuman{}\%) and mixed training (mean $\Delta$: \ablPhyschemMixed{}\%), while it degrades under mouse-only training (mean $\Delta$: \ablPhyschemMouse{}\%). In the human-only setting, all ten models improve when physicochemical features are removed, with the largest gains for KNN ($+39\%$) and CatBoost ($+20\%$). This indicates that these 33~features introduce noise that overwhelms models trained on only ${\sim}64$~human samples per fold.
+
+The absolute \fone{} scores after physicochemical removal are noteworthy: \ablBestAbsModel{} achieves \ablBestAbsF{} under \ablBestAbsCond{} training (\ablBestAbsDeltaPct{}\%) -- the single highest macro~\fone{} observed in this study, surpassing the overall best mixed result of \bestMixedF{}. Several other models also exceed $0.49$ after removal (CatBoost $0.510$ mixed, CatBoost $0.500$ human-only, LightGBM $0.492$ mixed). These results suggest that a reduced feature set of structural and sequential/evolutionary features (17~features total) outperforms the full 50-feature set for the current dataset.
+
+Only under mouse-only training, where physicochemical features provide discriminative signal that compensates for the absence of human data, does removal lead to a mean degradation (7/10 models affected).
 
 \paragraph{Sequential/Evolutionary Features Contribute Moderately.}
-Removing the nine sequential/evolutionary features (BLOSUM62, position, species and subunit indicators) has a moderate mean effect ($-0.3\%$ human-only, $-3.6\%$ mixed, $-3.4\%$ mouse-only). The effect is model-dependent: SVM-Lin drops $-20\%$ in the mixed condition, while CatBoost \emph{improves} by $+6\%$, suggesting that tree models can reconstruct positional information from other features.
+Removing the nine sequential/evolutionary features (BLOSUM62, position, species and subunit indicators) has a moderate and condition-dependent mean effect (\ablSeqHuman{}\% human-only, \ablSeqMixed{}\% mixed, \ablSeqMouse{}\% mouse-only). The effect is model-dependent: SVM-Lin drops $-17\%$ in the mixed condition, while GNB \emph{improves} by $+12\%$, suggesting that the impact of these features varies with model capacity.
 
 \input{tables/ablation}
 
 \begin{figure*}[htb]
   \centering
   \includegraphics[width=\textwidth]{figures/ablation_combined.pdf}
-  \caption{Relative change in macro~\fone{} when each feature group is removed from the combined encoding (leave-one-group-out ablation). Panels show results per training condition; the rightmost panel summarises the mean $\pm$ \gls{sem} across all ten models. Negative values indicate performance degradation upon feature removal.}
+  \caption{Relative change in macro~\fone{} when each feature group is removed from the feature encoding (leave-one-group-out ablation). Panels show results per training condition; the rightmost panel summarises the mean $\pm$ \gls{sem} across all ten models. Negative values indicate performance degradation upon feature removal.}
   \label{fig:ablation}
 \end{figure*}
 
@@ -422,7 +441,7 @@ Model-dependent.}
 The central finding of this study is that augmenting human \gls{enac} training data with mouse variants can improve three-class \gls{vep}, but the magnitude and even the direction of the effect depend on the choice of model and encoding. Gradient-boosted trees -- which are known to benefit from larger training sets due to their ability to model complex interactions\cite{Ke2017, Geron2019} -- show the clearest and most consistent improvements. This is consistent with the general machine-learning principle that high-capacity models require more data to avoid overfitting, and cross-species augmentation provides exactly this additional data. In contrast, SVM-RBF with its implicit regularisation via the kernel trick appears to extract maximal information from the small human-only dataset.
 
 \paragraph{Feature Engineering Encodes Transferable Biology.}
-The most striking finding of this study is that cross-species transfer is encoding-dependent: mouse-only models exceed the random baseline for all ten classifiers under the combined encoding but for none under full-sequence encoding. This observation is mechanistically intuitive. Engineered features such as hydrophobicity change, charge reversal, solvent accessibility, and secondary structure context are conserved between human and mouse \gls{enac} orthologs. A model that learns to associate, for example, large hydrophobicity changes at buried positions with \lof{} from mouse data will likely generalise to human variants at homologous sites. By contrast, sequence-based encodings implicitly encode species-specific residue identities that may hamper transfer. \gls{shap} analysis of the combined encoding further supports this interpretation: structural features (C$_\beta$ density, \gls{rsa}, B-factor) consistently rank among the most important predictors (Figure~\ref{fig:importance}), and these features are derived from the conserved human \gls{enac} structure (PDB: 6BQN) shared across both species. The leave-one-group-out ablation (Table~\ref{tab:ablation}, Figure~\ref{fig:ablation}) corroborates this finding quantitatively: removing structural features degrades mouse-only performance by a mean of $13\%$ (all ten models affected), compared to near-zero mean impact from removing physicochemical features. The condition-dependent gradient -- structural features matter most for mouse-only ($-13\%$), less for mixed ($-10\%$), and least for human-only ($-4\%$) -- suggests that structural features encode precisely the species-invariant information that enables cross-species transfer.
+The most striking finding of this study is that cross-species transfer is encoding-dependent: mouse-only models exceed the random baseline for all ten classifiers under the feature encoding but for none under full-sequence encoding. This observation is mechanistically intuitive. Engineered features such as hydrophobicity change, charge reversal, solvent accessibility, and secondary structure context are conserved between human and mouse \gls{enac} orthologs. A model that learns to associate, for example, large hydrophobicity changes at buried positions with \lof{} from mouse data will likely generalise to human variants at homologous sites. By contrast, sequence-based encodings implicitly encode species-specific residue identities that may hamper transfer. \gls{shap} analysis of the feature encoding further supports this interpretation: structural features (C$_\beta$ density, \gls{rsa}, B-factor) consistently rank among the most important predictors (Figure~\ref{fig:importance}), and these features are derived from the conserved human \gls{enac} structure (PDB: 6BQN) shared across both species. The leave-one-group-out ablation (Table~\ref{tab:ablation}, Figure~\ref{fig:ablation}) corroborates this finding quantitatively: removing structural features degrades performance by a mean of \ablStructHuman{}\% (human-only), \ablStructMixed{}\% (mixed), and \ablStructMouse{}\% (mouse-only), with at least eight of ten models affected in each condition. Remarkably, removing physicochemical features \emph{improves} mean performance under human-only (\ablPhyschemHuman{}\%) and mixed (\ablPhyschemMixed{}\%) training, with the reduced 17-feature set yielding the single highest macro~\fone{} in the entire study (\ablBestAbsModel{}: \ablBestAbsF{}). This suggests that, for the current dataset, structural and sequential/evolutionary features alone capture the signal needed for accurate prediction, while the 33~physicochemical features introduce noise that degrades most models.
 
 \paragraph{Simple Encodings Suffice for Single-species Prediction.}
 The strong performance of ordinal encoding in the human-only setting (SVM-RBF: $0.499$) suggests that, for small datasets, models can learn effective decision boundaries from position and identity alone, without the noise introduced by high-dimensional feature vectors. This finding is relevant for practitioners who may lack access to structural data or computational resources to compute structural features.
@@ -437,9 +456,9 @@ necessarily lack structural context. Second, the functional labels (GoF/LoF/NnE)
 %% ===================================================================
 \section{Conclusion}
 
-We have shown that cross-species data augmentation -- pooling mouse and human \gls{enac} mutation data -- can improve variant effect prediction for human \gls{enac}, with improvements in macro \fone{} of up to 10 percentage points for specific model--encoding combinations. Gradient-boosted tree ensembles benefit most from augmentation, while SVMs with RBF kernels achieve the highest single-condition performance on human-only data. Simple ordinal encodings are competitive with the rich combined feature set in the single-species regime, but engineered physicochemical and structural features enable the strongest cross-species transfer. A leave-one-group-out ablation study confirms that structural features -- derived from the conserved human \gls{enac} cryo-EM structure -- are the single most important feature category, followed by physicochemical and sequential/evolutionary features.
+We have shown that cross-species data augmentation -- pooling mouse and human \gls{enac} mutation data -- can improve variant effect prediction for human \gls{enac}, with improvements in macro \fone{} of up to 10 percentage points for specific model--encoding combinations. Gradient-boosted tree ensembles benefit most from augmentation, while SVMs with RBF kernels achieve the highest single-condition performance on human-only data. Simple ordinal encodings are competitive with the feature set in the single-species regime, but engineered physicochemical and structural features enable the strongest cross-species transfer. A leave-one-group-out ablation study confirms that structural features -- derived from the conserved human \gls{enac} cryo-EM structure -- are the single most important feature category, while removing the 33~physicochemical features actually improves performance under human-only and mixed training, yielding the highest overall macro~\fone{} observed in this study.
 
-These findings have practical implications for \gls{vep} in data-scarce settings: researchers studying any single ion channel or protein family may benefit from incorporating homologous data from model organisms, provided that careful cross-validation designs are used to quantify the transfer effect and they use structural and sequential/evolutionary features.
+These findings have practical implications for \gls{vep} in data-scarce settings: researchers studying any single ion channel or protein family may benefit from incorporating homologous data from model organisms, provided that careful cross-validation designs are used to quantify the transfer effect and that feature encodings emphasise species-invariant properties such as structural context.
 
 Future work should include: (i)~integration of protein language model embeddings as an
 alternative encoding; (ii)~comparison with general-purpose \glspl{vep} such as AlphaMissense,\cite{Cheng2023} which may serve as both competitor and complementary feature source; and (iii)~extension to other ion channel families (e.g., voltage-gated K$^+$ and Na$^+$ channels) to evaluate the generalisability of the cross-species augmentation strategy.
