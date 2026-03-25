@@ -76,9 +76,9 @@ UNIPROT_IDS = {
 
 # Label mapping
 LABEL_MAPPING = {
-    "loss-of-function": 0,
-    "no-net-effect": 1,
-    "gain-of-function": 2,
+    "loss-of-function": -1,
+    "no-net-effect": 0,
+    "gain-of-function": 1,
 }
 
 LABEL_NAMES = {v: k for k, v in LABEL_MAPPING.items()}
