@@ -62,14 +62,72 @@ result = nested_cross_validation(
 print(f"F1: {result.overall_mean_f1:.4f} ± {result.overall_std_f1:.4f}")
 ```
 
-## Running Full Comparison
+## Running Experiments
+
+### Local runs
 
 ```bash
-# Run all models × all encodings × both datasets
-python scripts/run_comparison.py
+# All models × all encodings × default dataset (cleaned_nodup)
+python scripts/experiments/run_comparison.py
 
-# Generate HTML report
-python scripts/generate_report.py
+# Species-transfer experiment (human-only vs mouse-only vs mixed)
+python scripts/experiments/run_comparison.py --species-transfer
+
+# Specific models, encodings, and dataset
+python scripts/experiments/run_comparison.py \
+    --models random_forest lightgbm \
+    --encodings ordinal engineered \
+    --data-sources cleaned_nodup cleaned_noconflict
+
+# Feature-group ablation study
+python scripts/experiments/run_ablation.py --data-source cleaned_nodup
+```
+
+### Datasets
+
+| `--data-sources` value | Samples | Description |
+|------------------------|---------|-------------|
+| `cleaned_nodup` | 322 | **Default** — exact and conflicting duplicates removed (keep-first) |
+| `cleaned_noconflict` | 286 | Conflict-free — additionally removes 36 mutations with contradictory labels |
+| `noah` | 337 | Noah's thesis dataset (for comparison) |
+| `original` | 502 | Raw mutation database |
+
+Before using `cleaned_noconflict`, generate the file once:
+
+```bash
+python scripts/data/analyze_duplicates.py
+```
+
+### HPC / SLURM
+
+All SLURM scripts live in `scripts/hpc/`. Submit from the **repository root**:
+
+```bash
+# Main species-transfer experiment
+sbatch scripts/hpc/hpc_species_transfer.sh
+
+# Species-transfer on conflict-free dataset (sensitivity check)
+sbatch scripts/hpc/hpc_species_transfer_noconflict.sh
+
+# Feature-group ablation
+sbatch scripts/hpc/hpc_ablation.sh
+
+# Feature-group ablation on conflict-free dataset
+sbatch scripts/hpc/hpc_ablation_noconflict.sh
+```
+
+### Paper assets
+
+```bash
+# Regenerate all figures, tables, and LaTeX macros
+bash scripts/hpc/regenerate_paper_assets.sh
+
+# Individual scripts (run from repo root)
+python scripts/paper/generate_paper_figures.py
+python scripts/paper/generate_stats_tables.py
+python scripts/paper/generate_ablation_figures.py
+python scripts/paper/generate_report.py          # HTML report
+python scripts/paper/generate_hp_table.py        # Hyperparameter table
 ```
 
 ## Project Structure
@@ -91,9 +149,26 @@ VEP/
 │       ├── evaluation.py     # Metrics and aggregation
 │       └── runner.py         # Experiment runner
 ├── scripts/                  # Execution scripts
-│   ├── run_comparison.py     # Run comparison experiments
-│   ├── generate_report.py    # Generate HTML report
-│   └── hpc_job.sh            # SLURM job script
+│   ├── experiments/          # Runnable experiment scripts
+│   │   ├── run_comparison.py # Main comparison (models × encodings × datasets)
+│   │   └── run_ablation.py   # Feature-group leave-one-out ablation
+│   ├── hpc/                  # SLURM job scripts
+│   │   ├── hpc_species_transfer.sh
+│   │   ├── hpc_species_transfer_noconflict.sh
+│   │   ├── hpc_ablation.sh
+│   │   ├── hpc_ablation_noconflict.sh
+│   │   └── regenerate_paper_assets.sh
+│   ├── paper/                # Figure and table generation
+│   │   ├── generate_paper_figures.py
+│   │   ├── generate_stats_tables.py
+│   │   ├── generate_ablation_figures.py
+│   │   ├── generate_report.py
+│   │   ├── generate_hp_table.py
+│   │   ├── generate_species_comparison_report.py
+│   │   └── apply_glossaries.py
+│   └── data/                 # Data processing utilities
+│       ├── analyze_duplicates.py   # Audit + generate noconflict CSV
+│       └── export_combined_feature_inventory.py
 ├── data/                     # Data files
 │   ├── mutant_data.csv       # Raw mutation database (502 entries)
 │   ├── wildtype_sequences.json
@@ -101,10 +176,13 @@ VEP/
 │   │   ├── structure_files/  # PDB 6BQN structure and DSSP
 │   │   └── wildtype_fastas/  # UniProt wildtype sequences
 │   └── processed/            # Cleaned datasets
-│       ├── cleaned_mutations.csv       # Filtered (362 entries)
-│       ├── cleaned_mutations_nodup.csv # No duplicates (322 entries)
-│       ├── noah_cleaned.csv            # Noah's dataset (337 entries)
-│       └── wildtype_msa.fasta          # MSA for position alignment
+│       ├── cleaned_mutations.csv            # Filtered (362 entries)
+│       ├── cleaned_mutations_nodup.csv      # No duplicates (322 entries)
+│       ├── cleaned_mutations_noconflict.csv # Conflict-free (286 entries)
+│       ├── noah_cleaned.csv                 # Noah's dataset (337 entries)
+│       ├── duplicate_audit.csv              # Full duplicate audit log
+│       ├── conflicting_annotations.csv      # 36 conflict groups
+│       └── wildtype_msa.fasta               # MSA for position alignment
 ├── results/                  # Experiment outputs
 │   ├── comparison/           # Result JSON files
 │   └── test_report_two_datasets.html
@@ -113,11 +191,14 @@ VEP/
 
 ## Datasets
 
-| Dataset | Samples | Duplicates | Use |
-|---------|---------|------------|-----|
-| `original` | 502 | 32.7% | Raw data |
-| `cleaned_nodup` | 322 | 0% | **Recommended** - no data leakage |
-| `noah` | 337 | 15.7% | Noah's thesis (for comparison only) |
+| Dataset | Samples | Description |
+|---------|---------|-------------|
+| `original` | 502 | Raw mutation database |
+| `cleaned_nodup` | 322 | **Default** — exact + conflicting dups removed (keep-first) |
+| `cleaned_noconflict` | 286 | Conflict-free — 36 irresolvable-label mutations also removed |
+| `noah` | 337 | Noah's thesis dataset (for comparison only) |
+
+`cleaned_noconflict` is generated by `scripts/data/analyze_duplicates.py` and is not tracked in git. Run it once after cloning.
 
 ## Models
 
