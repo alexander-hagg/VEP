@@ -30,7 +30,7 @@ import pandas as pd
 import seaborn as sns
 
 # ── paths ──────────────────────────────────────────────────────────────
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 RESULTS_DIR = PROJECT_ROOT / "results" / "ablation"
 FIG_DIR = PROJECT_ROOT / "paper" / "figures"
 TABLE_DIR = PROJECT_ROOT / "paper" / "tables"

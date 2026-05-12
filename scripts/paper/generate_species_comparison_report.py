@@ -1318,7 +1318,7 @@ def main():
     args = parser.parse_args()
     
     # Resolve paths relative to project root
-    project_root = Path(__file__).parent.parent
+    project_root = Path(__file__).parent.parent.parent
     data_path = project_root / args.data
     msa_path = project_root / args.msa
     output_path = project_root / args.output

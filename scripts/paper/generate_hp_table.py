@@ -19,8 +19,8 @@ import numpy as np
 # ---------------------------------------------------------------------------
 # Config
 # ---------------------------------------------------------------------------
-RESULTS_DIR = Path(__file__).resolve().parent.parent / "results" / "species_transfer"
-OUTPUT_FILE = Path(__file__).resolve().parent.parent / "paper" / "tables" / "hp_table.tex"
+RESULTS_DIR = Path(__file__).resolve().parent.parent.parent / "results" / "species_transfer"
+OUTPUT_FILE = Path(__file__).resolve().parent.parent.parent / "paper" / "tables" / "hp_table.tex"
 
 DATASET = "cleaned_nodup"
 ENCODINGS = ["ordinal", "onehot", "fullseq", "combined"]

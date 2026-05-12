@@ -33,7 +33,7 @@ import numpy as np
 import pandas as pd
 
 # Ensure project root is importable
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 from vep.config import (
     FEATURE_GROUPS,

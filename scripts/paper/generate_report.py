@@ -599,7 +599,7 @@ def load_and_compare_datasets() -> dict:
         - Statistical comparisons
     """
     # Define file paths
-    project_root = Path(__file__).parent.parent
+    project_root = Path(__file__).parent.parent.parent
     noah_file = project_root / "data" / "processed" / "noah_cleaned.csv"
     cleaned_nodup_file = project_root / "data" / "processed" / "cleaned_mutations_nodup.csv"
     
@@ -756,7 +756,7 @@ def load_all_datasets() -> dict:
     - Class distributions
     - Species/subunit distributions
     """
-    project_root = Path(__file__).parent.parent
+    project_root = Path(__file__).parent.parent.parent
     
     # Load datasets
     noah_file = project_root / "data" / "processed" / "noah_cleaned.csv"
@@ -2171,7 +2171,7 @@ def create_dataset_comparison_plots() -> tuple:
     """
     try:
         # Try to load CSV files directly
-        base_path = Path(__file__).parent.parent / "data" / "processed"
+        base_path = Path(__file__).parent.parent.parent / "data" / "processed"
         noah_file = base_path / "noah_cleaned.csv"
         cleaned_file = base_path / "cleaned_mutations_nodup.csv"
         

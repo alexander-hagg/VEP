@@ -67,7 +67,7 @@ echo ""
 done) &
 MEM_PID=$!
    
-python scripts/run_comparison.py \
+python scripts/experiments/run_comparison.py \
     --species-transfer \
     --models logistic_regression svm_rbf svm_linear random_forest lightgbm knn mlp gaussian_nb xgboost catboost\
     --encodings ordinal onehot fullseq combined \
@@ -94,7 +94,7 @@ if [ $EXIT_CODE -eq 0 ]; then
     echo "✓ Species transfer experiment completed successfully"
     echo ""
     echo "Results saved to: results/species_transfer/"
-    echo "Run 'python scripts/generate_report.py' to include in HTML report"
+    echo "Run 'python scripts/paper/generate_report.py' to include in HTML report"
 else
     echo "✗ FAILED: Species transfer experiment"
 fi

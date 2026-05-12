@@ -40,6 +40,7 @@ NOAH_CLEANED_FILE = PROCESSED_DATA_DIR / "noah_cleaned.csv"
 # Processed/cached data
 CLEANED_MUTATION_FILE = PROCESSED_DATA_DIR / "cleaned_mutations.csv"
 CLEANED_NODUP_MUTATION_FILE = PROCESSED_DATA_DIR / "cleaned_mutations_nodup.csv"
+CLEANED_NOCONFLICT_FILE = PROCESSED_DATA_DIR / "cleaned_mutations_noconflict.csv"
 
 
 # =============================================================================
@@ -75,7 +76,7 @@ REQUIRED_COLUMNS = [
 # =============================================================================
 
 def load_mutation_data(
-    source: Literal['original', 'cleaned', 'cleaned_nodup', 'noah'] = 'cleaned_nodup',
+    source: Literal['original', 'cleaned', 'cleaned_nodup', 'cleaned_noconflict', 'noah'] = 'cleaned_nodup',
     species: Optional[list[str]] = None,
     subunits: Optional[list[str]] = None,
     effects: Optional[list[str]] = None,
@@ -92,6 +93,8 @@ def load_mutation_data(
         - 'original': Raw mutation data (data/mutant_data.csv)
         - 'cleaned': Processed and cleaned data (keeps conflicting annotations)
         - 'cleaned_nodup': Cleaned data with all exact duplicates removed (keeps first)
+        - 'cleaned_noconflict': cleaned_nodup minus all mutation identities with
+          conflicting effect labels (36 identities, conflict-free label set)
         - 'noah': Noah's pre-cleaned dataset
     species : list[str], optional
         Filter by species (e.g., ['human', 'mouse'])
@@ -125,6 +128,13 @@ def load_mutation_data(
             # Fall back to cleaning on the fly
             df = load_mutation_data(source='original')
             df = clean_mutation_data(df, remove_duplicate_mutations=True)
+    elif source == 'cleaned_noconflict':
+        if not CLEANED_NOCONFLICT_FILE.exists():
+            raise FileNotFoundError(
+                f"Conflict-free dataset not found at {CLEANED_NOCONFLICT_FILE}. "
+                "Run scripts/data/analyze_duplicates.py to generate it."
+            )
+        df = pd.read_csv(CLEANED_NOCONFLICT_FILE, sep=';')
     elif source == 'cleaned':
         # Alias for cleaned_nodup (backward compatibility)
         return load_mutation_data(
@@ -147,7 +157,7 @@ def load_mutation_data(
             reverse_label_map = {0: 'loss-of-function', 1: 'no-net-effect', 2: 'gain-of-function'}
             df['effect'] = df['effect'].map(reverse_label_map)
     else:
-        raise ValueError(f"Unknown source: {source}. Use 'original', 'cleaned', 'cleaned_nodup', or 'noah'.")
+        raise ValueError(f"Unknown source: {source}. Use 'original', 'cleaned', 'cleaned_nodup', 'cleaned_noconflict', or 'noah'.")
     
     # Apply filters
     if species is not None:
