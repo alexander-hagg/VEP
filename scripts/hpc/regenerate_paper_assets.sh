@@ -17,7 +17,7 @@ mamba activate vep
 
 # ── Resolve repo root (one level up from this script) ───────────────────
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 cd "$REPO_ROOT"
 
 echo "=== Regenerating paper assets ==="
@@ -27,17 +27,17 @@ echo ""
 
 # ── Step 1: Figures + base stats.tex macros ─────────────────────────────
 echo "── [1/3] generate_paper_figures.py ──"
-python scripts/generate_paper_figures.py
+python scripts/paper/generate_paper_figures.py
 echo ""
 
 # ── Step 2: Wilcoxon table + transfer macros (appends to stats.tex) ─────
 echo "── [2/3] generate_stats_tables.py ──"
-python scripts/generate_stats_tables.py
+python scripts/paper/generate_stats_tables.py
 echo ""
 
 # ── Step 3: Ablation figures/table + ablation macros (appends to stats.tex) ──
 echo "── [3/3] generate_ablation_figures.py ──"
-python scripts/generate_ablation_figures.py
+python scripts/paper/generate_ablation_figures.py
 echo ""
 
 echo "=== Done. All paper assets regenerated. ==="

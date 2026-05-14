@@ -33,7 +33,7 @@ import numpy as np
 import pandas as pd
 
 # Ensure project root is importable
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
 from vep.config import (
     FEATURE_GROUPS,
@@ -359,7 +359,10 @@ def parse_args() -> argparse.Namespace:
         default=["engineered_original", "engineered", "combined"],
         help="Encodings (must produce named features)",
     )
-    p.add_argument("--data-source", default="cleaned_nodup")
+    p.add_argument(
+        "--data-source", default="cleaned_nodup",
+        choices=["original", "cleaned", "cleaned_nodup", "cleaned_noconflict", "noah"],
+    )
     p.add_argument("--outer-folds", type=int, default=5)
     p.add_argument("--inner-folds", type=int, default=5)
     p.add_argument("--n-trials", type=int, default=50)

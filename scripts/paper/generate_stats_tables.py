@@ -27,7 +27,7 @@ import pandas as pd
 from scipy.stats import wilcoxon
 
 # ── paths ───────────────────────────────────────────────────────────────
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 RESULTS_DIR  = PROJECT_ROOT / "results" / "species_transfer"
 TABLES_DIR   = PROJECT_ROOT / "paper" / "tables"
 TABLES_DIR.mkdir(parents=True, exist_ok=True)

@@ -24,7 +24,7 @@ from pathlib import Path
 import pandas as pd
 
 # Add parent directory to path for vep import
-sys.path.insert(0, str(Path(__file__).parent.parent))
+sys.path.insert(0, str(Path(__file__).parent.parent.parent))
 
 from vep.config import DEFAULT_SEEDS, RESULTS_DIR, SPECIES_TRANSFER_SEEDS
 from vep.training.runner import run_comparison, run_experiment, run_species_transfer_comparison
@@ -53,7 +53,7 @@ def main():
         '--data-sources',
         nargs='+',
         default=['cleaned_nodup'],
-        choices=['original', 'cleaned', 'cleaned_nodup', 'noah'],
+        choices=['original', 'cleaned', 'cleaned_nodup', 'cleaned_noconflict', 'noah'],
         help='Data sources to use (default: cleaned_nodup). Can specify multiple: --data-sources cleaned_nodup noah',
     )
     parser.add_argument(
