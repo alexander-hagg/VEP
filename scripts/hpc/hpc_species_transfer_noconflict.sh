@@ -86,9 +86,8 @@ python scripts/experiments/run_comparison.py \
     --outer-folds 5 \
     --inner-folds 5 \
     --n-trials 50 \
-    --n-jobs 50 \
+    --n-jobs 60 \
     --verbose 1 \
-    --feature-importance \
     --save-models \
     --output-dir results/species_transfer_noconflict
 
@@ -106,7 +105,27 @@ if [ $EXIT_CODE -eq 0 ]; then
     echo "✓ Species transfer (conflict-free) experiment completed successfully"
     echo ""
     echo "Results saved to: results/species_transfer_noconflict/"
-    echo "Run 'python scripts/paper/generate_report.py' to include in HTML report"
+
+    # --- Post-hoc feature importance ---
+    # Feature importance is computed after the CV loop so that seeds can run
+    # in parallel during training (inline importance forces sequential seeds).
+    echo ""
+    echo "Computing post-hoc feature importance from saved models..."
+    python scripts/experiments/compute_feature_importance_posthoc.py \
+        --output-dir results/species_transfer_noconflict \
+        --models logistic_regression svm_rbf svm_linear random_forest lightgbm knn mlp gaussian_nb xgboost catboost \
+        --encodings ordinal onehot fullseq combined \
+        --data-sources cleaned_noconflict \
+        --outer-folds 5
+
+    IMPORTANCE_EXIT=$?
+    if [ $IMPORTANCE_EXIT -eq 0 ]; then
+        echo "✓ Post-hoc feature importance computed"
+        echo ""
+        echo "Run 'python scripts/paper/generate_report.py' to include in HTML report"
+    else
+        echo "⚠ Feature importance step failed (exit $IMPORTANCE_EXIT) — main results are still valid"
+    fi
 else
     echo "✗ FAILED: Species transfer (conflict-free) experiment"
 fi
