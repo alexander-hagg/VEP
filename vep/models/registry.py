@@ -451,14 +451,16 @@ def get_hyperparameter_space(
 
 def _hp_logistic_regression(trial: 'optuna.Trial', dim: str) -> dict:
     """Hyperparameter space for Logistic Regression."""
-    # For multiclass, liblinear only supports l2 penalty
-    # Use saga for both l1 and l2 (supports multiclass for both)
     penalty = trial.suggest_categorical('penalty', ['l1', 'l2'])
-    
+
+    # lbfgs converges much faster than saga on l2, especially for high-dim
+    # encodings (fullseq: 699 features). saga is only needed for l1.
+    solver = 'saga' if penalty == 'l1' else 'lbfgs'
+
     return {
         'C': trial.suggest_float('C', 1e-4, 1e4, log=True),
         'penalty': penalty,
-        'solver': 'saga',  # saga supports multiclass with both l1 and l2
+        'solver': solver,
         'max_iter': trial.suggest_int('max_iter', 500, 2000),
         'class_weight': 'balanced',
     }
@@ -552,14 +554,23 @@ def _hp_xgboost(trial: 'optuna.Trial', dim: str) -> dict:
 
 def _hp_catboost(trial: 'optuna.Trial', dim: str) -> dict:
     """Hyperparameter space for CatBoost."""
+    # Depth complexity is O(2^depth) per tree. With only ~228 training samples,
+    # depth > 8 massively overfits and is very slow (especially on fullseq).
+    max_depth = 6 if dim == 'high' else 8
+
+    # border_count controls split candidates per feature. With 699 fullseq
+    # features, border_count=255 means ~178k candidates per tree — far too
+    # many for this dataset size. 64 is sufficient for high-dim encodings.
+    max_border = 64 if dim == 'high' else 128
+
     return {
         'iterations': trial.suggest_int('iterations', 50, 300),
-        'depth': trial.suggest_int('depth', 3, 10),
+        'depth': trial.suggest_int('depth', 3, max_depth),
         'learning_rate': trial.suggest_float('learning_rate', 0.01, 0.3, log=True),
         'l2_leaf_reg': trial.suggest_float('l2_leaf_reg', 1e-5, 10, log=True),
         'bagging_temperature': trial.suggest_float('bagging_temperature', 0, 1),
         'random_strength': trial.suggest_float('random_strength', 1e-5, 10, log=True),
-        'border_count': trial.suggest_int('border_count', 32, 255),
+        'border_count': trial.suggest_int('border_count', 32, max_border),
         'auto_class_weights': trial.suggest_categorical('auto_class_weights', ['Balanced', 'SqrtBalanced', None]),
         'verbose': False,
     }
