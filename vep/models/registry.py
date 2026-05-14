@@ -457,11 +457,17 @@ def _hp_logistic_regression(trial: 'optuna.Trial', dim: str) -> dict:
     # encodings (fullseq: 699 features). saga is only needed for l1.
     solver = 'saga' if penalty == 'l1' else 'lbfgs'
 
+    # For lbfgs, max_iter should not be tuned — it is a quasi-Newton solver
+    # that stops when the gradient norm is small, not at a fixed iteration count.
+    # Capping it prematurely causes ConvergenceWarnings without improving speed.
+    # For saga (l1), keep it tunable since saga's convergence is iteration-dependent.
+    max_iter = trial.suggest_int('max_iter', 500, 2000) if solver == 'saga' else 5000
+
     return {
         'C': trial.suggest_float('C', 1e-4, 1e4, log=True),
         'penalty': penalty,
         'solver': solver,
-        'max_iter': trial.suggest_int('max_iter', 500, 2000),
+        'max_iter': max_iter,
         'class_weight': 'balanced',
     }
 
