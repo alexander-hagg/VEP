@@ -52,8 +52,9 @@ from sklearn.preprocessing import RobustScaler
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(_REPO_ROOT))
 
+from vep.config import SPECIES_TRANSFER_SEEDS
 from vep.data.loader import load_mutation_data, load_wildtype_sequences
-from vep.models.registry import AVAILABLE_MODELS, SPECIES_TRANSFER_SEEDS
+from vep.models.registry import AVAILABLE_MODELS
 from vep.training.evaluation import FeatureImportanceAnalyzer, is_tree_model
 from vep.training.runner import _encode_features_with_species
 
