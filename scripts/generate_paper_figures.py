@@ -462,6 +462,7 @@ def generate_summary_stats(df: pd.DataFrame) -> None:
     best_mixed = df.loc[df["mixed_f1"].idxmax()]
     best_human = df.loc[df["human_only_f1"].idxmax()]
     best_delta = df.loc[df["mixed_vs_human"].idxmax()]
+    worst_delta = df.loc[df["mixed_vs_human"].idxmin()]
     best_mouse = df.loc[df["mouse_only_f1"].idxmax()]
     n_positive_delta = int((df["mixed_vs_human"] > 0).sum())
     n_total = len(df)
@@ -489,6 +490,7 @@ def generate_summary_stats(df: pd.DataFrame) -> None:
         f"\\newcommand{{\\bestMouseEncoding}}{{{ENCODING_LABELS[best_mouse['encoding']]}}}",
         f"\\newcommand{{\\bestMouseF}}{{${best_mouse['mouse_only_f1']:.3f}$}}",
         "",
+        f"\\newcommand{{\\worstDeltaVal}}{{${worst_delta['mixed_vs_human']:+.3f}$}}",
         f"\\newcommand{{\\nPositiveDelta}}{{{n_positive_delta}}}",
         f"\\newcommand{{\\nTotalConfigs}}{{{n_total}}}",
         f"\\newcommand{{\\meanDelta}}{{${mean_delta:+.3f}$}}",
