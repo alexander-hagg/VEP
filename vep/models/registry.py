@@ -464,7 +464,7 @@ def _hp_logistic_regression(trial: 'optuna.Trial', dim: str) -> dict:
     max_iter = trial.suggest_int('max_iter', 500, 2000) if solver == 'saga' else 5000
 
     return {
-        'C': trial.suggest_float('C', 1e-4, 1e4, log=True),
+        'C': trial.suggest_float('C', 1e-4, 1e2, log=True),  # 1e4 → 1e2: very large C causes non-convergence on small (≈60-sample) folds with high-dim encodings
         'penalty': penalty,
         'solver': solver,
         'max_iter': max_iter,

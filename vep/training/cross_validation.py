@@ -39,9 +39,15 @@ try:
 except ImportError:
     OPTUNA_AVAILABLE = False
 
-# Suppress sklearn deprecation warnings
+# Suppress sklearn deprecation and convergence warnings
+# These are expected during HP search (solver/max_iter combinations that
+# don't converge are simply poor trials — Optuna discards them naturally).
+from sklearn.exceptions import ConvergenceWarning
 warnings.filterwarnings('ignore', message=".*'penalty' was deprecated.*", category=FutureWarning)
 warnings.filterwarnings('ignore', message=".*'n_jobs' has no effect.*", category=FutureWarning)
+warnings.filterwarnings('ignore', category=ConvergenceWarning)
+warnings.filterwarnings('ignore', message=".*Inconsistent values.*l1_ratio.*", category=UserWarning)
+warnings.filterwarnings('ignore', message=".*lbfgs failed to converge.*", category=UserWarning)
 
 
 # =============================================================================
