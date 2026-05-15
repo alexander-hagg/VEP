@@ -700,7 +700,7 @@ def plot_feature_importance(
     import json
 
     model = _find_importance_model(dataset, preferred=model)
-    results_dir = PROJECT_ROOT / "results" / "species_transfer"
+    results_dir = RESULTS_DIR
     conditions = [
         ("human_only", "Human-only"),
         ("mouse_only", "Mouse-only"),
@@ -769,7 +769,7 @@ def plot_feature_group_importance(
     """Aggregate importance by feature group across models and conditions."""
     import json
 
-    results_dir = PROJECT_ROOT / "results" / "species_transfer"
+    results_dir = RESULTS_DIR
     models_to_use = ["catboost", "xgboost", "random_forest", "lightgbm"]
     conditions = ["human_only", "mouse_only", "mixed"]
     cond_labels = {"human_only": "Human-only", "mouse_only": "Mouse-only",
@@ -824,9 +824,13 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--dataset",
-        choices=AVAILABLE_DATASETS,
         default="cleaned_nodup",
         help="Which dataset's results to use (default: cleaned_nodup)",
+    )
+    parser.add_argument(
+        "--results-dir",
+        default=None,
+        help="Path to species-transfer results directory (default: results/species_transfer)",
     )
     return parser.parse_args()
 
@@ -836,7 +840,14 @@ if __name__ == "__main__":
     args = parse_args()
     dataset = args.dataset
 
+    if args.results_dir is not None:
+        import sys as _sys
+        _mod = _sys.modules[__name__]
+        RESULTS_DIR = Path(args.results_dir)
+        _mod.RESULTS_DIR = RESULTS_DIR
+
     print(f"Generating paper figures (dataset={dataset}) …")
+    print(f"  Results dir: {RESULTS_DIR}")
     df = load_species_transfer_results(dataset)
     print(f"  Loaded {len(df)} rows for '{dataset}'")
 

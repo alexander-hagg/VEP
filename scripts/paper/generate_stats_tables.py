@@ -403,6 +403,29 @@ def append_wilcoxon_macros(n_sig: int, n_total: int, records: list[dict]) -> Non
 # ─────────────────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":
+    import argparse as _ap
+    import sys as _sys
+    _parser = _ap.ArgumentParser(description="Generate statistical tables for the VEP paper")
+    _parser.add_argument(
+        "--dataset", default=None,
+        help="Dataset suffix to filter on (default: cleaned_nodup)",
+    )
+    _parser.add_argument(
+        "--results-dir", default=None,
+        help="Path to species-transfer results directory (default: results/species_transfer)",
+    )
+    _args = _parser.parse_args()
+
+    _mod = _sys.modules[__name__]
+    if _args.results_dir is not None:
+        RESULTS_DIR = Path(_args.results_dir)
+        _mod.RESULTS_DIR = RESULTS_DIR
+    if _args.dataset is not None:
+        DATASET_SUFFIX = _args.dataset
+        _mod.DATASET_SUFFIX = DATASET_SUFFIX
+
+    print(f"Results dir   : {RESULTS_DIR}")
+    print(f"Dataset suffix: {DATASET_SUFFIX}")
     print("Loading results …")
     records = load_all_results()
     print(f"  Loaded {len(records)} model×encoding records")

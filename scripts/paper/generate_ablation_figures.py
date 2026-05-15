@@ -704,5 +704,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Generate ablation figures/tables")
     parser.add_argument("--data-source", default="cleaned_nodup")
     parser.add_argument("--encoding", default="combined")
+    parser.add_argument(
+        "--results-dir", default=None,
+        help="Path to ablation results directory (default: results/ablation)",
+    )
     args = parser.parse_args()
+    if args.results_dir is not None:
+        import sys as _sys
+        _sys.modules[__name__].RESULTS_DIR = Path(args.results_dir)
     main(args.data_source, args.encoding)
