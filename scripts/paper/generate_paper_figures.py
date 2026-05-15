@@ -45,6 +45,8 @@ plt.rcParams.update({
     "figure.dpi": 300,
     "savefig.dpi": 300,
     "savefig.bbox": "tight",
+    "pdf.fonttype": 42,      # TrueType fonts → editable text in Illustrator
+    "ps.fonttype": 42,       # same for PS pipeline
     "axes.labelsize": 11,
     "xtick.labelsize": 9,
     "ytick.labelsize": 9,
