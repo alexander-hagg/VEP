@@ -17,7 +17,7 @@ WILDTYPE_FASTA_DIR = DATA_DIR / "raw" / "wildtype_fastas"
 WILDTYPE_MSA_FILE = DATA_DIR / "processed" / "wildtype_msa.fasta"
 
 # PDB structure
-PDB_ID = "6BQN"
+PDB_ID = "6WTH"
 
 # UniProt IDs for ENaC subunits
 UNIPROT_IDS = {
