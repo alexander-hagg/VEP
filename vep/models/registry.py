@@ -467,28 +467,26 @@ def get_hyperparameter_space(
 
 
 def _hp_logistic_regression(trial: 'optuna.Trial', dim: str) -> dict:
-    """Hyperparameter space for Logistic Regression."""
-    penalty = trial.suggest_categorical('penalty', ['l1', 'l2'])
+    """Hyperparameter space for Logistic Regression with ElasticNet.
 
-    # lbfgs converges much faster than saga on l2, especially for high-dim
-    # encodings (fullseq: 699 features). saga is only needed for l1.
-    solver = 'saga' if penalty == 'l1' else 'lbfgs'
+    Uses a continuous ``l1_ratio`` in [0, 1] so Optuna can choose between
+    pure Ridge (0), pure Lasso (1), or any ElasticNet mix in between.
+    Pure L1 can arbitrarily drop correlated features; pure L2 keeps all
+    of them.  ElasticNet gets the best of both worlds, which matters for
+    medium/high-dim encodings where features are correlated (e.g. the 8
+    AAIndex properties).
 
-    # For lbfgs, max_iter should not be tuned — it is a quasi-Newton solver
-    # that stops when the gradient norm is small, not at a fixed iteration count.
-    # Capping it prematurely causes ConvergenceWarnings without improving speed.
-    # For saga (l1), keep it tunable since saga's convergence is iteration-dependent.
-    max_iter = trial.suggest_int('max_iter', 500, 2000) if solver == 'saga' else 5000
-
-    # Cap C for high-dimensional encodings to prevent overfitting
-    # with few samples (e.g. 64 train × 699 features).  Small C = strong reg.
+    ``solver='saga'`` is the only solver that supports ElasticNet.
+    """
+    # Cap C for high-dimensional encodings (e.g. 64 train × 699 features).
+    # Small C = strong regularisation.
     c_max = 1.0 if dim == 'high' else 100.0
 
     return {
         'C': trial.suggest_float('C', 1e-4, c_max, log=True),
-        'l1_ratio': 1.0 if penalty == 'l1' else 0.0,
-        'solver': solver,
-        'max_iter': max_iter,
+        'l1_ratio': trial.suggest_float('l1_ratio', 0.0, 1.0),
+        'solver': 'saga',
+        'max_iter': trial.suggest_int('max_iter', 500, 2000),
         'class_weight': 'balanced',
     }
 
@@ -530,43 +528,42 @@ def _hp_svm_linear(trial: 'optuna.Trial', dim: str) -> dict:
 
 
 def _hp_random_forest(trial: 'optuna.Trial', dim: str) -> dict:
-    """Hyperparameter space for Random Forest."""
-    # Cap depth: 2^depth leaves grows fast.  With ~64 train samples and
-    # min_samples_leaf ≈ 3, depth > 10 encourages leaf-wise memorisation.
-    # For high-dim encodings, further restrict to avoid spurious splits.
-    depth_max = 8 if dim == 'high' else 10
+    """Hyperparameter space for Random Forest.
 
-    # min_samples_leaf as fraction: 0.05 × 64 ≈ 3 samples (a reasonable
-    # minimum).  0.02 × 64 ≈ 1 sample encourages pure memorisation.
-    leaf_min = 0.05 if dim == 'high' else 0.03
+    Depth and leaf constraints are set for the smallest inner fold
+    (~51 samples, human-only).  Depth 5 means at most 32 leaves;
+    min_samples_leaf = 0.10 forces at least ~5 samples per leaf.
+    """
+    depth_max = 4 if dim == 'high' else 5
+    leaf_min  = 0.10 if dim == 'high' else 0.05
 
     return {
         'n_estimators': trial.suggest_int('n_estimators', 50, 500),
-        'max_depth': trial.suggest_int('max_depth', 3, depth_max),
+        'max_depth': trial.suggest_int('max_depth', 2, depth_max),
         'min_samples_split': trial.suggest_float('min_samples_split', 0.05, 0.2),
-        'min_samples_leaf': trial.suggest_float('min_samples_leaf', leaf_min, 0.1),
+        'min_samples_leaf': trial.suggest_float('min_samples_leaf', leaf_min, 0.20),
         'max_features': trial.suggest_categorical('max_features', ['sqrt', 'log2', None]),
         'class_weight': 'balanced',
     }
 
 
 def _hp_lightgbm(trial: 'optuna.Trial', dim: str) -> dict:
-    """Hyperparameter space for LightGBM."""
-    # num_leaves is the effective tree capacity.  2^max_depth bounds the max,
-    # but LightGBM grows leaf-wise so num_leaves can exceed 2^depth — dangerous
-    # with small samples.  24 leaves × ~64 samples ≈ 2.7 samples/leaf on average.
-    leaves_max = 24 if dim == 'high' else 48
+    """Hyperparameter space for LightGBM.
 
-    # min_child_samples: 5 is fine for full-dataset folds (~258), but human-only
-    # folds (~64) won't reach the upper end of the old range (50).
-    child_max = 25 if dim == 'high' else 50
+    ``num_leaves`` is the effective tree capacity — LightGBM grows leaf-wise
+    so it can easily exceed 2^depth.  Capped at 15 leaves so that even on
+    the smallest inner fold (~51 samples) each leaf has ~3.4 samples on
+    average, preventing pure memorisation.
+    """
+    leaves_max = 10 if dim == 'high' else 15
+    child_max  = 10 if dim == 'high' else 20
 
     return {
         'n_estimators': trial.suggest_int('n_estimators', 50, 300),
-        'max_depth': trial.suggest_int('max_depth', 3, 8),
-        'num_leaves': trial.suggest_int('num_leaves', 5, leaves_max),
+        'max_depth': trial.suggest_int('max_depth', 2, 6),
+        'num_leaves': trial.suggest_int('num_leaves', 3, leaves_max),
         'learning_rate': trial.suggest_float('learning_rate', 0.01, 0.2, log=True),
-        'min_child_samples': trial.suggest_int('min_child_samples', 5, child_max),
+        'min_child_samples': trial.suggest_int('min_child_samples', 2, child_max),
         'subsample': trial.suggest_float('subsample', 0.5, 0.9),
         'colsample_bytree': trial.suggest_float('colsample_bytree', 0.5, 0.9),
         'reg_alpha': trial.suggest_float('reg_alpha', 1e-5, 1, log=True),
@@ -577,37 +574,38 @@ def _hp_lightgbm(trial: 'optuna.Trial', dim: str) -> dict:
 
 
 def _hp_knn(trial: 'optuna.Trial', dim: str) -> dict:
-    """Hyperparameter space for KNN."""
-    # n_neighbors ≤ 20 avoids underfitting on the smallest training folds
-    # (human-only outer fold: ~64 train, inner fold: ~51 — k=30 would
-    # smooth beyond meaningful structure).
-    n_max = 20 if dim == 'high' else 25
+    """Hyperparameter space for KNN.
+
+    ``n_neighbors`` is capped at 11 so k never exceeds the minority class
+    (LOF) count in the human-only inner fold (~10-11 samples).
+    """
+    n_max = 9 if dim == 'high' else 11
     return {
-        'n_neighbors': trial.suggest_int('n_neighbors', 5, n_max),
+        'n_neighbors': trial.suggest_int('n_neighbors', 3, n_max),
         'weights': trial.suggest_categorical('weights', ['uniform', 'distance']),
         'metric': trial.suggest_categorical('metric', ['euclidean', 'manhattan', 'minkowski']),
     }
 
 
 def _hp_xgboost(trial: 'optuna.Trial', dim: str) -> dict:
-    """Hyperparameter space for XGBoost."""
-    # max_depth: 2^depth leaf capacity for ~64 train samples. depth=10
-    # (1024 leaves) encourages memorisation; restrict for high-dim.
-    depth_max = 6 if dim == 'high' else 8
+    """Hyperparameter space for XGBoost.
 
-    # min_child_weight: sum of instance weights.  With ~64 samples and
-    # balanced weights, weight=5 means at least 5 samples per leaf.
-    child_max = 5 if dim == 'high' else 8
+    Depth is kept low — even depth 4 (16 leaves) with only ~51 training
+    samples is already 3 samples/leaf on average.  Depth 1 (decision
+    stumps) is deliberately included; stump ensembles often perform
+    surprisingly well at this sample size.
+    """
+    depth_max = 3 if dim == 'high' else 4
 
     return {
         'n_estimators': trial.suggest_int('n_estimators', 50, 300),
-        'max_depth': trial.suggest_int('max_depth', 2, depth_max),
+        'max_depth': trial.suggest_int('max_depth', 1, depth_max),
         'learning_rate': trial.suggest_float('learning_rate', 0.01, 0.3, log=True),
         'subsample': trial.suggest_float('subsample', 0.5, 1.0),
         'colsample_bytree': trial.suggest_float('colsample_bytree', 0.5, 1.0),
         'reg_alpha': trial.suggest_float('reg_alpha', 1e-5, 1, log=True),
         'reg_lambda': trial.suggest_float('reg_lambda', 1e-5, 1, log=True),
-        'min_child_weight': trial.suggest_int('min_child_weight', 1, child_max),
+        'min_child_weight': trial.suggest_int('min_child_weight', 1, 5),
         'gamma': trial.suggest_float('gamma', 1e-5, 1, log=True),
         'eval_metric': 'mlogloss',
         'verbosity': 0,
@@ -615,19 +613,18 @@ def _hp_xgboost(trial: 'optuna.Trial', dim: str) -> dict:
 
 
 def _hp_catboost(trial: 'optuna.Trial', dim: str) -> dict:
-    """Hyperparameter space for CatBoost."""
-    # Depth complexity is O(2^depth) per tree. With only ~64 human train samples
-    # (or ~228 full), depth > 6 encourages leaf-wise memorisation.
-    max_depth = 5 if dim == 'high' else 7
+    """Hyperparameter space for CatBoost.
 
-    # border_count controls split candidates per feature. With 699 fullseq
-    # features, border_count=255 means ~178k candidates per tree — far too
-    # many for this dataset size. 64 is sufficient for high-dim encodings.
+    Depth is kept low (max 3-4 leaves), aligning with the XGBoost
+    space.  CatBoost's ordered boosting provides some additional
+    protection against overfitting, but the sample size dominates.
+    """
+    max_depth = 2 if dim == 'high' else 4
     max_border = 64 if dim == 'high' else 128
 
     return {
         'iterations': trial.suggest_int('iterations', 50, 300),
-        'depth': trial.suggest_int('depth', 2, max_depth),
+        'depth': trial.suggest_int('depth', 1, max_depth),
         'learning_rate': trial.suggest_float('learning_rate', 0.01, 0.3, log=True),
         'l2_leaf_reg': trial.suggest_float('l2_leaf_reg', 1e-5, 10, log=True),
         'bagging_temperature': trial.suggest_float('bagging_temperature', 0, 1),
@@ -641,21 +638,19 @@ def _hp_catboost(trial: 'optuna.Trial', dim: str) -> dict:
 def _hp_mlp(trial: 'optuna.Trial', dim: str) -> dict:
     """Hyperparameter space for MLP Neural Network.
 
-    The architecture is aggressively restricted because the smallest
-    training folds have only ~64 samples.  Even a single hidden layer
-    of 64 units already has O(n_features × 64 + 64 × 3) parameters —
-    comparable to the sample size for high-dim encodings.
+    The architecture is aggressively restricted: a single hidden layer
+    with at most 16 units.  For fullseq (699 features) this is still
+    ~11k parameters for ~51 training samples — hence the strong L2
+    upper bound (alpha=10) to penalise large weights.
     """
-    # Single hidden layer: multi-layer nets are not identifiable at this scale.
-    n_units = trial.suggest_int('n_units', 8, 64)
-    # L2 regularisation is critical at this sample size
-    alpha_max = 1.0 if dim == 'high' else 0.1
+    n_units_max = 10 if dim == 'high' else 16
+    alpha_max = 10.0 if dim == 'high' else 1.0
 
     return {
-        'hidden_layer_sizes': (n_units,),
+        'hidden_layer_sizes': (trial.suggest_int('n_units', 2, n_units_max),),
         'activation': trial.suggest_categorical('activation', ['relu', 'tanh']),
         'solver': 'adam',
-        'alpha': trial.suggest_float('alpha', 1e-4, alpha_max, log=True),
+        'alpha': trial.suggest_float('alpha', 1e-3, alpha_max, log=True),
         'learning_rate_init': trial.suggest_float('learning_rate_init', 1e-4, 1e-2, log=True),
         'batch_size': trial.suggest_categorical('batch_size', [8, 16, 32]),
         'max_iter': trial.suggest_int('max_iter', 200, 500),
