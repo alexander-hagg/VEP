@@ -400,7 +400,7 @@ def nested_cross_validation(
                 X_test = scaler.transform(X_test)
             
             # Inner HP optimization
-            best_params, top_params = _optimize_hyperparameters(
+            best_params = _optimize_hyperparameters(
                 X_train, y_train,
                 model_name=model_name,
                 encoding=encoding,
@@ -411,36 +411,25 @@ def nested_cross_validation(
                 verbose=verbose > 1,
             )
             
-            # Train ensemble of top-5 models and average predictions
-            # to reduce variance on small test folds (~16 human samples).
-            models = []
-            for params in [best_params] + top_params[:4]:
-                m = get_model(model_name, params=params, random_state=seed, n_jobs=n_jobs)
-                m.fit(X_train, y_train)
-                models.append(m)
+            # Train final model with best params; allow multi-core here to speed the final fit
+            model = get_model(model_name, params=best_params, random_state=seed, n_jobs=n_jobs)
+            model.fit(X_train, y_train)
             
-            # Average probability predictions
-            if hasattr(models[0], 'predict_proba'):
-                probas = np.mean([m.predict_proba(X_test) for m in models], axis=0)
-                y_pred = np.argmax(probas, axis=1)
-            else:
-                # Fallback: majority vote for models without predict_proba
-                preds = np.array([m.predict(X_test) for m in models])
-                y_pred = np.apply_along_axis(lambda x: np.bincount(x).argmax(), axis=0, arr=preds)
-            
+            # Predict
+            y_pred = model.predict(X_test)
             fold_f1 = f1_score(y_test, y_pred, average='macro')
             
-            # Save best model (first in ensemble) for reproducibility
+            # Optional: save model to disk
             saved_model_path: Optional[str] = None
             if save_models and model_save_dir is not None:
                 model_file = model_save_dir / f'seed{seed}_fold{fold_idx}.joblib'
-                joblib_dump(models[0], model_file)
+                joblib_dump(model, model_file)
                 saved_model_path = str(model_file)
             
-            # Optional: compute feature importance (using best single model)
+            # Optional: compute feature importance
             if importance_analyzer is not None:
                 try:
-                    importance_analyzer.add_fold_result(models[0], X_test, feature_names, y_test=y_test)
+                    importance_analyzer.add_fold_result(model, X_test, feature_names, y_test=y_test)
                 except Exception as e:
                     if verbose:
                         print(f"  Warning: feature importance failed for fold {fold_idx}: {e}")
@@ -529,7 +518,6 @@ def _optimize_hyperparameters(
     This avoids CatBoost's C++ runtime crash when loky forks the process.
     """
     n_feats = X.shape[1]
-    n_samps = X.shape[0]
     # Models whose C++ runtimes segfault when forked by loky
     _NATIVE_THREAD_MODELS = {'catboost'}
 
@@ -544,7 +532,7 @@ def _optimize_hyperparameters(
     
     def objective(trial):
         # Get hyperparameters for this trial
-        params = get_hyperparameter_space(model_name, trial, encoding, n_features=n_feats, n_samples=n_samps)
+        params = get_hyperparameter_space(model_name, trial, encoding, n_features=n_feats)
         
         # Create model — use model_n_jobs for native-thread models, 1 otherwise
         model = get_model(model_name, params=params, random_state=seed, n_jobs=model_n_jobs)
@@ -580,21 +568,13 @@ def _optimize_hyperparameters(
     )
     
     # Reconstruct params from best trial (to avoid extra Optuna-tracked params)
-    best_params = get_hyperparameter_space(model_name, study.best_trial, encoding, n_features=n_feats, n_samples=n_samps)
-    
-    # Collect top-5 parameter sets for ensembling (reduces variance on small test folds)
-    top_n = min(5, len(study.trials))
-    top_trials = sorted(study.trials, key=lambda t: t.value if t.value is not None else -np.inf, reverse=True)[:top_n]
-    top_params = [
-        get_hyperparameter_space(model_name, t, encoding, n_features=n_feats, n_samples=n_samps)
-        for t in top_trials
-    ]
+    best_params = get_hyperparameter_space(model_name, study.best_trial, encoding, n_features=n_feats)
     
     # Free Optuna study and all trial objects (including cloned C++ models)
     del study, storage, sampler
     gc.collect()
     
-    return best_params, top_params
+    return best_params
 
 
 # =============================================================================
@@ -1088,7 +1068,7 @@ def _train_and_evaluate_condition(
         model_threads = max(1, n_jobs // cv_n_jobs)
     
     # Inner HP optimization
-    best_params, top_params = _optimize_hyperparameters(
+    best_params = _optimize_hyperparameters(
         X_train_scaled, y_train,
         model_name=model_name,
         encoding=encoding,
@@ -1099,35 +1079,25 @@ def _train_and_evaluate_condition(
         verbose=verbose,
     )
     
-    # Train ensemble of top-5 models and average predictions
-    # to reduce variance on small test folds (~16 human samples).
-    models = []
-    for params in [best_params] + top_params[:4]:
-        m = get_model(model_name, params=params, random_state=seed, n_jobs=model_threads)
-        m.fit(X_train_scaled, y_train)
-        models.append(m)
+    # Train final model — use bounded thread count to avoid oversubscription
+    model = get_model(model_name, params=best_params, random_state=seed, n_jobs=model_threads)
+    model.fit(X_train_scaled, y_train)
     
-    # Average probability predictions
-    if hasattr(models[0], 'predict_proba'):
-        probas = np.mean([m.predict_proba(X_test_scaled) for m in models], axis=0)
-        y_pred = np.argmax(probas, axis=1)
-    else:
-        preds = np.array([m.predict(X_test_scaled) for m in models])
-        y_pred = np.apply_along_axis(lambda x: np.bincount(x).argmax(), axis=0, arr=preds)
-    
+    # Predict on human test set
+    y_pred = model.predict(X_test_scaled)
     fold_f1 = f1_score(y_test, y_pred, average='macro')
     
-    # Save best model (first in ensemble) for reproducibility
+    # Optional: save model to disk
     saved_model_path: Optional[str] = None
     if save_models and model_save_dir is not None:
         model_file = model_save_dir / f'{condition}_seed{seed}_fold{fold_idx}.joblib'
-        joblib_dump(models[0], model_file)
+        joblib_dump(model, model_file)
         saved_model_path = str(model_file)
     
-    # Optional: compute feature importance (using best single model)
+    # Optional: compute feature importance
     if importance_analyzer is not None:
         try:
-            importance_analyzer.add_fold_result(models[0], X_test_scaled, feature_names, y_test=y_test)
+            importance_analyzer.add_fold_result(model, X_test_scaled, feature_names, y_test=y_test)
         except Exception as e:
             if verbose:
                 print(f"    Warning: feature importance failed for {condition} fold {fold_idx}: {e}")
@@ -1135,8 +1105,8 @@ def _train_and_evaluate_condition(
     if verbose:
         print(f"    {condition}: F1={fold_f1:.4f} (train={len(y_train)}, test={len(y_test)})")
     
-    # Free models and scaler to release C++ memory pools (CatBoost/XGBoost/LightGBM)
-    del models
+    # Free model and scaler to release C++ memory pools (CatBoost/XGBoost/LightGBM)
+    del model
     if needs_scaling:
         del scaler
     del X_train_scaled, X_test_scaled
