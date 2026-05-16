@@ -46,7 +46,7 @@ def main():
     parser.add_argument(
         '--encodings',
         nargs='+',
-        default=['ordinal', 'onehot', 'fullseq', 'engineered', 'engineered_original', 'combined'],
+        default=['ordinal', 'onehot', 'fullseq', 'combined'],
         help='Encoding strategies to compare',
     )
     parser.add_argument(
@@ -128,7 +128,7 @@ def main():
     
     # Expand "all" keyword for encodings
     if 'all' in args.encodings:
-        args.encodings = ['ordinal', 'onehot', 'fullseq', 'engineered', 'engineered_original', 'combined']
+        args.encodings = ['ordinal', 'onehot', 'fullseq', 'combined']
     
     # Apply quick settings
     if args.quick:
@@ -237,7 +237,7 @@ def main():
     print("Domain-driven vs Data-driven:")
     print("-"*70)
     
-    domain_results = valid_results[valid_results['encoding'] == 'engineered']
+    domain_results = valid_results[valid_results['encoding'] == 'combined']
     data_results = valid_results[valid_results['encoding'].isin(['ordinal', 'onehot', 'fullseq'])]
     
     if len(domain_results) > 0 and len(data_results) > 0:

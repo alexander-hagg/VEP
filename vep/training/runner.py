@@ -25,6 +25,7 @@ from vep.config import (
     DEFAULT_SEEDS,
     PRIMARY_SEED,
     SPECIES_TRANSFER_SEEDS,
+    PDB_ID,
 )
 from vep.data.loader import load_mutation_data, load_wildtype_sequences, get_dataset
 from vep.data.encoders import get_encoder
@@ -38,6 +39,23 @@ from vep.training.cross_validation import (
     save_hyperparameters,
 )
 from vep.training.evaluation import compute_metrics, aggregate_results
+
+
+# =============================================================================
+# PDB SYNC — ensure noah_features config matches the global experiment config
+# =============================================================================
+
+def _sync_pdb_id() -> None:
+    """Propagate ``vep.config.PDB_ID`` to ``vep.features.noah_features.config``.
+    
+    The structural feature code reads its ``PDB_ID`` from
+    ``vep.features.noah_features.config`` via a dynamic module reference,
+    while the experiment framework sets it in ``vep.config``.  This function
+    ensures the two stay in sync before any domain-driven encoder is invoked.
+    """
+    import vep.features.noah_features.config as _noah_cfg
+    if _noah_cfg.PDB_ID != PDB_ID:
+        _noah_cfg.PDB_ID = PDB_ID
 
 
 # =============================================================================
@@ -59,6 +77,10 @@ def _encode_features(
         (X, y, n_features, feature_names)
         feature_names is None for sequence-based encodings.
     """
+    # Sync PDB_ID before domain-driven encodings touch the structure
+    if encoding in ('engineered', 'engineered_original', 'combined'):
+        _sync_pdb_id()
+    
     feature_names: Optional[list[str]] = None
     
     if encoding == 'engineered':
@@ -346,6 +368,8 @@ def run_experiment(
         print(f"\n{'='*60}")
         print(f"Experiment: {model_name} / {encoding}")
         print(f"Data source: {data_source}")
+        from vep.config import PDB_ID
+        print(f"Structure: {PDB_ID}")
         print(f"{'='*60}")
     
     # Use cached features if provided, otherwise compute them
@@ -520,7 +544,7 @@ def run_comparison(
     
     if encodings is None:
         # Compare all encodings
-        encodings = ['ordinal', 'onehot', 'fullseq', 'engineered']
+        encodings = ['ordinal', 'onehot', 'fullseq', 'combined']
     
     if seeds is None:
         seeds = DEFAULT_SEEDS
@@ -550,6 +574,8 @@ def run_comparison(
     if verbose:
         print(f"\n{'='*70}")
         print(f"📊 EXPERIMENT STATUS: {data_source.upper()} DATASET")
+        from vep.config import PDB_ID
+        print(f"🧬 Structure: {PDB_ID}")
         print(f"{'='*70}")
         print(f"  ✅ Completed: {len(completed)}/{len(models) * len(encodings)} experiments")
         print(f"  ⏳ Pending:   {len(pending)}/{len(models) * len(encodings)} experiments")
@@ -954,7 +980,7 @@ def run_species_transfer_comparison(
         models = ['random_forest', 'lightgbm']
     
     if encodings is None:
-        encodings = ['engineered', 'engineered_original', 'combined']
+        encodings = ['combined']
     
     if seeds is None:
         seeds = SPECIES_TRANSFER_SEEDS
@@ -973,6 +999,8 @@ def run_species_transfer_comparison(
     if verbose:
         print(f"\n{'='*70}")
         print(f"📊 SPECIES TRANSFER COMPARISON: {data_source.upper()}")
+        from vep.config import PDB_ID
+        print(f"🧬 Structure: {PDB_ID}")
         print(f"{'='*70}")
         print(f"  Models: {models}")
         print(f"  Encodings: {encodings}")

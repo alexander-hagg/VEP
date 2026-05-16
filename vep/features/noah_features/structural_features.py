@@ -21,9 +21,7 @@ from Bio.PDB.Polypeptide import is_aa, protein_letters_3to1
 from Bio.PDB.Structure import Structure
 from scipy.spatial import cKDTree
 
-from vep.features.noah_features.config import (
-    FILL_VALUES, MAX_ASA, PDB_ID, STRUCTURE_DIR, SUBUNIT_TO_CHAIN
-)
+from vep.features.noah_features import config as _noah_cfg
 from vep.features.noah_features.position_features import load_uniprot_sequences
 
 
@@ -113,7 +111,7 @@ def build_wildtype_to_structure_maps(
 
     for seq_key, seq_record in uniprot_seqs.items():
         species, subunit = seq_key.split("_", 1)
-        chain_id = SUBUNIT_TO_CHAIN[subunit]
+        chain_id = _noah_cfg.SUBUNIT_TO_CHAIN[subunit]
 
         try:
             pdb_chain = structure[0][chain_id]
@@ -177,22 +175,22 @@ def load_data_resources(structure_dir: Optional[Path] = None) -> dict[str, Any]:
             - 'max_asa_scale': Maximum ASA values for RSA calculation
     """
     if structure_dir is None:
-        structure_dir = STRUCTURE_DIR
+        structure_dir = _noah_cfg.STRUCTURE_DIR
     
     structure_dir = Path(structure_dir)
     resources = {}
 
     # Load PDB structure
-    cif_filepath = structure_dir / f"{PDB_ID}.cif"
+    cif_filepath = structure_dir / f"{_noah_cfg.PDB_ID}.cif"
     if not cif_filepath.exists():
         raise FileNotFoundError(f"PDB CIF file not found: {cif_filepath}")
 
     parser = MMCIFParser(QUIET=True)
-    structure = parser.get_structure(PDB_ID, str(cif_filepath))
+    structure = parser.get_structure(_noah_cfg.PDB_ID, str(cif_filepath))
     resources["structure"] = structure
 
     # Load DSSP data
-    dssp_filepath = structure_dir / f"{PDB_ID}.dssp"
+    dssp_filepath = structure_dir / f"{_noah_cfg.PDB_ID}.dssp"
     if not dssp_filepath.exists():
         raise FileNotFoundError(f"DSSP file not found: {dssp_filepath}")
 
@@ -208,7 +206,7 @@ def load_data_resources(structure_dir: Optional[Path] = None) -> dict[str, Any]:
     resources["mmcif_ss_dict"] = mmcif_ss_dict
 
     # Add MAX_ASA scale
-    resources["max_asa_scale"] = MAX_ASA
+    resources["max_asa_scale"] = _noah_cfg.MAX_ASA
 
     return resources
 
@@ -234,7 +232,7 @@ def get_ss_from_struct(
         if pdb_res_id is None:
             return np.nan
 
-        chain_id = SUBUNIT_TO_CHAIN[subunit]
+        chain_id = _noah_cfg.SUBUNIT_TO_CHAIN[subunit]
         ss_key = (chain_id, pdb_res_id[1])
         return mmcif_ss_dict.get(ss_key, np.nan)
 
@@ -262,7 +260,7 @@ def get_ss_from_dssp(
         if pdb_res_id is None:
             return np.nan
 
-        chain_id = SUBUNIT_TO_CHAIN[subunit]
+        chain_id = _noah_cfg.SUBUNIT_TO_CHAIN[subunit]
         dssp_key = (chain_id, pdb_res_id)
 
         if dssp_key in dssp_dict:
@@ -294,7 +292,7 @@ def get_rsa(
         if pdb_res_id is None:
             return np.nan
 
-        chain_id = SUBUNIT_TO_CHAIN[subunit]
+        chain_id = _noah_cfg.SUBUNIT_TO_CHAIN[subunit]
         dssp_key = (chain_id, pdb_res_id)
 
         if dssp_key not in dssp_dict:
@@ -358,7 +356,7 @@ def get_cbeta_density(
         if pdb_res_id is None:
             return np.nan
 
-        chain_id = SUBUNIT_TO_CHAIN[subunit]
+        chain_id = _noah_cfg.SUBUNIT_TO_CHAIN[subunit]
 
         try:
             pdb_chain = structure[0][chain_id]
@@ -421,7 +419,7 @@ def get_b_factor(
         alignment_map = master_maps[map_key]
         pdb_res_id = alignment_map.get(position)
 
-        chain_id = SUBUNIT_TO_CHAIN.get(subunit)
+        chain_id = _noah_cfg.SUBUNIT_TO_CHAIN.get(subunit)
         if chain_id is None:
             return np.nan
 

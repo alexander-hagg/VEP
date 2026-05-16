@@ -62,7 +62,7 @@ PRIMARY_SEED = 42
 # =============================================================================
 
 # PDB structure for ENaC
-PDB_ID = "6WTH" # Use better resolved updated structure instead of "6BQN"
+PDB_ID = "6WTH_6BQN"  or "6BQN" or "6WTH" or "6WTH_6BQN"
 
 # UniProt IDs for ENaC subunits
 UNIPROT_IDS = {

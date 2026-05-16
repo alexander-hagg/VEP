@@ -25,7 +25,7 @@ from sklearn.utils.parallel import Parallel, delayed
 from joblib import dump as joblib_dump
 from tqdm import tqdm
 
-from vep.config import DEFAULT_SEEDS, PRIMARY_SEED, SPECIES_TRANSFER_SEEDS
+from vep.config import DEFAULT_SEEDS, PRIMARY_SEED, SPECIES_TRANSFER_SEEDS, PDB_ID
 from vep.models.registry import get_model, get_hyperparameter_space, AVAILABLE_MODELS
 from vep.training.evaluation import (
     FeatureImportanceAnalyzer,
@@ -162,6 +162,7 @@ class SpeciesTransferResult:
     n_outer_folds: int
     n_inner_folds: int
     n_seeds: int
+    pdb_id: str = PDB_ID
     timestamp: str = field(default_factory=lambda: datetime.now().isoformat())
     
     def to_dict(self) -> dict:
@@ -188,6 +189,7 @@ class SpeciesTransferResult:
             'n_outer_folds': self.n_outer_folds,
             'n_inner_folds': self.n_inner_folds,
             'n_seeds': self.n_seeds,
+            'pdb_id': self.pdb_id,
             'timestamp': self.timestamp,
             # Detailed per-seed results
             'seed_results': [
@@ -237,6 +239,7 @@ class NestedCVResult:
     n_outer_folds: int
     n_inner_folds: int
     n_seeds: int
+    pdb_id: str = PDB_ID
     timestamp: str = field(default_factory=lambda: datetime.now().isoformat())
     
     def to_dict(self) -> dict:
@@ -253,6 +256,7 @@ class NestedCVResult:
             'n_outer_folds': self.n_outer_folds,
             'n_inner_folds': self.n_inner_folds,
             'n_seeds': self.n_seeds,
+            'pdb_id': self.pdb_id,
             'timestamp': self.timestamp,
             'seed_results': [
                 {
