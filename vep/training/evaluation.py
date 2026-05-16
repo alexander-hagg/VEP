@@ -97,7 +97,7 @@ def compute_per_class_metrics(
     pd.DataFrame
         Metrics per class
     """
-    report = classification_report(y_true, y_pred, output_dict=True)
+    report = classification_report(y_true, y_pred, output_dict=True, zero_division=0)
     
     # Convert to DataFrame
     rows = []
