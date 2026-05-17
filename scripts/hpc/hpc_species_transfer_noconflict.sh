@@ -70,6 +70,13 @@ echo "  Seeds: 10 (for statistical robustness)"
 echo "  Data: cleaned_noconflict"
 echo ""
 
+# ── Resolve PDB_ID and output directory ─────────────────────────────
+PDB_ID_VALUE=$(python -c "from vep.config import PDB_ID; print(PDB_ID)")
+OUTPUT_DIR=$(python scripts/hpc/resolve_outdir.py --experiment species_transfer)
+echo "  PDB structure: $PDB_ID_VALUE"
+echo "  Output:        $OUTPUT_DIR"
+echo ""
+
 # Background memory logger — writes RSS every 60s for post-mortem analysis
 (while true; do
     echo "--- $(date) ---" >> "logs/mem_nc_${SLURM_JOB_ID}.log"
@@ -89,7 +96,7 @@ python scripts/experiments/run_comparison.py \
     --n-jobs 60 \
     --verbose 1 \
     --save-models \
-    --output-dir results/species_transfer_noconflict
+    --output-dir "$OUTPUT_DIR"
 
 EXIT_CODE=$?
 
@@ -112,7 +119,7 @@ if [ $EXIT_CODE -eq 0 ]; then
     echo ""
     echo "Computing post-hoc feature importance from saved models..."
     python scripts/experiments/compute_feature_importance_posthoc.py \
-        --output-dir results/species_transfer_noconflict \
+        --output-dir "$OUTPUT_DIR" \
         --models logistic_regression svm_rbf svm_linear random_forest lightgbm knn mlp gaussian_nb xgboost catboost \
         --encodings ordinal onehot fullseq combined \
         --data-sources cleaned_noconflict \

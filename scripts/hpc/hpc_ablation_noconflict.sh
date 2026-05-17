@@ -7,10 +7,10 @@
 #SBATCH --time=72:00:00
 #SBATCH --mem=128G
 #SBATCH --partition=hpc
-# ===========================================================================
+# =============================================================================
 #  Feature-group ablation — Conflict-Free Dataset
-#  Replicates the main ablation study using cleaned_noconflict, which removes
-#  all 36 mutation identities with irresolvably conflicting effect labels.
+#  Resolves the PDB structure from vep/config.py (PDB_ID) and auto-increments
+#  an output directory: results/<PDB_ID>/run_<N>/ablation/
 #
 #  Prerequisites:
 #    Run scripts/data/analyze_duplicates.py to generate
@@ -33,6 +33,10 @@ if [ ! -f "data/processed/cleaned_mutations_noconflict.csv" ]; then
     exit 1
 fi
 
+# ── Resolve PDB_ID and output directory ─────────────────────────────
+PDB_ID_VALUE=$(python -c "from vep.config import PDB_ID; print(PDB_ID)")
+OUTPUT_DIR=$(python scripts/hpc/resolve_outdir.py --experiment ablation)
+
 echo "============================================================"
 echo "VEP FEATURE-GROUP ABLATION (Conflict-Free Dataset)"
 echo "Date:       $(date)"
@@ -40,6 +44,8 @@ echo "Host:       $(hostname)"
 echo "Job ID:     ${SLURM_JOB_ID}"
 echo "CPUs:       ${SLURM_NTASKS_PER_NODE}"
 echo "Memory:     128 GB"
+echo "PDB:        $PDB_ID_VALUE"
+echo "Output:     $OUTPUT_DIR"
 echo "============================================================"
 
 # ── Run ablation ─────────────────────────────────────────────────────
