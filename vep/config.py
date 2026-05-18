@@ -62,7 +62,13 @@ PRIMARY_SEED = 42
 # =============================================================================
 
 # PDB structure for ENaC
-PDB_ID = "6WTH_6BQN"  or "6BQN" or "6WTH" or "6WTH_6BQN"
+# Can be overridden at runtime via the PDB_ID environment variable:
+#   PDB_ID=6BQN python ...
+#   sbatch --export=PDB_ID=6BQN script.sh
+# options: 6BQN, 6WTH, 6WTH_6BQN (combined)
+import os as _os
+PDB_ID: str = _os.environ.get("PDB_ID", "6WTH_6BQN")
+del _os
 
 # UniProt IDs for ENaC subunits
 UNIPROT_IDS = {

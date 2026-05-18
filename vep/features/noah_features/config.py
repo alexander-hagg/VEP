@@ -2,9 +2,13 @@
 Configuration constants for Noah's feature extraction.
 
 These were originally in configs/globals.py in Noah's thesis code.
+PDB_ID is imported from the top-level vep/config.py — single source of truth.
 """
 
 from pathlib import Path
+
+# PDB structure — single source of truth in vep/config.py
+from vep.config import PDB_ID
 
 # Project paths
 NOAH_FEATURES_DIR = Path(__file__).parent
@@ -15,9 +19,6 @@ DATA_DIR = VEP_ROOT / "data"
 STRUCTURE_DIR = DATA_DIR / "raw" / "structure_files"
 WILDTYPE_FASTA_DIR = DATA_DIR / "raw" / "wildtype_fastas"
 WILDTYPE_MSA_FILE = DATA_DIR / "processed" / "wildtype_msa.fasta"
-
-# PDB structure
-PDB_ID = "6WTH"
 
 # UniProt IDs for ENaC subunits
 UNIPROT_IDS = {
