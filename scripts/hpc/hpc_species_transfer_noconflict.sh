@@ -9,17 +9,18 @@
 #SBATCH --partition=hpc
 
 # Usage:
-#   sbatch --export=PDB_ID=6BQN   scripts/hpc/hpc_species_transfer_noconflict.sh
-#   sbatch --export=PDB_ID=6WTH   scripts/hpc/hpc_species_transfer_noconflict.sh
-#   sbatch --export=PDB_ID=6WTH_6BQN scripts/hpc/hpc_species_transfer_noconflict.sh
+#   sbatch --export=PDB_ID=6BQN              scripts/hpc/hpc_species_transfer_noconflict.sh
+#   sbatch --export=PDB_ID=6WTH              scripts/hpc/hpc_species_transfer_noconflict.sh
+#   sbatch --export=PDB_ID=6WTH_6BQN        scripts/hpc/hpc_species_transfer_noconflict.sh
+#   sbatch --export=PDB_ID=6WTH_6BQN_fixed  scripts/hpc/hpc_species_transfer_noconflict.sh
 
 if [ -z "$PDB_ID" ]; then
     echo "ERROR: PDB_ID not set. Submit with --export=PDB_ID=..."
     exit 1
 fi
 case "$PDB_ID" in
-    6BQN|6WTH|6WTH_6BQN) ;;
-    *) echo "ERROR: PDB_ID must be 6BQN, 6WTH, or 6WTH_6BQN"; exit 1 ;;
+    6BQN|6WTH|6WTH_6BQN|6WTH_6BQN_fixed) ;;
+    *) echo "ERROR: PDB_ID must be 6BQN, 6WTH, 6WTH_6BQN, or 6WTH_6BQN_fixed"; exit 1 ;;
 esac
 
 source /home/ahagg2s/miniforge3/bin/activate vep
