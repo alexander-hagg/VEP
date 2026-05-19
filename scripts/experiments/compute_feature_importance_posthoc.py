@@ -73,6 +73,7 @@ def compute_posthoc_importance(
     seeds: list[int],
     n_outer_folds: int,
     verbose: bool = True,
+    models_dir: Path | None = None,
 ) -> None:
     """
     Compute and save post-hoc feature importance for one (model, encoding, data_source).
@@ -86,18 +87,22 @@ def compute_posthoc_importance(
     data_source : str
         Data source identifier (e.g. 'cleaned_noconflict').
     output_dir : Path
-        Directory that contains both the result JSONs and the models/ subdirectory.
+        Directory where importance outputs (JSON/PNG) are written.
     seeds : list[int]
         The same seeds that were used during training.
     n_outer_folds : int
         The same number of outer CV folds used during training.
     verbose : bool
         Whether to print progress.
+    models_dir : Path | None
+        Directory that contains the saved models/ subdirectory from training.
+        Defaults to output_dir when not specified (legacy behaviour).
     """
     tag = f"{model_name}/{encoding}/{data_source}"
 
     # --- Check saved model directory ---
-    model_dir = output_dir / 'models' / f'{model_name}_{encoding}_{data_source}'
+    _model_search_root = models_dir if models_dir is not None else output_dir
+    model_dir = _model_search_root / 'models' / f'{model_name}_{encoding}_{data_source}'
     if not model_dir.exists():
         if verbose:
             print(f"  [{tag}] No saved models found — skipping")
@@ -240,7 +245,12 @@ def _parse_args() -> argparse.Namespace:
     )
     p.add_argument(
         '--output-dir', type=Path, required=True,
-        help='Directory that contains saved models and result JSONs',
+        help='Directory where importance outputs (JSON/PNG/PDF) are written',
+    )
+    p.add_argument(
+        '--models-dir', type=Path, default=None,
+        help='Directory containing the saved models/ subdirectory from training '
+             '(defaults to --output-dir for backwards compatibility)',
     )
     p.add_argument(
         '--models', nargs='+',
@@ -297,6 +307,7 @@ def main() -> None:
                 seeds=args.seeds,
                 n_outer_folds=args.outer_folds,
                 verbose=args.verbose,
+                models_dir=args.models_dir,
             )
         except Exception as e:
             print(f'  ERROR: {e}')
