@@ -372,6 +372,10 @@ def parse_args() -> argparse.Namespace:
         "--quick", action="store_true",
         help="Quick mode: 1 seed, 10 trials, 3 folds",
     )
+    p.add_argument(
+        "--output-dir", default=None,
+        help="Directory to write results (default: results/ablation)",
+    )
     return p.parse_args()
 
 
@@ -399,5 +403,6 @@ if __name__ == "__main__":
         seeds=seeds,
         n_jobs=args.n_jobs,
         verbose=args.verbose,
+        output_dir=args.output_dir,
     )
     print(f"\nDone. {len(summary)} ablation results collected.")

@@ -44,6 +44,7 @@ python scripts/experiments/run_ablation.py \
     --data-source cleaned_noconflict \
     --outer-folds 5 --inner-folds 5 \
     --n-trials 50 --n-jobs 64 \
-    --verbose 1
+    --verbose 1 \
+    --output-dir "$OUTPUT_DIR"
 
 echo "End: $(date) — exit=$?"
