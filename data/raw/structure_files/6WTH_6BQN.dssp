@@ -1,6 +1,6 @@
-==== Secondary Structure Definition by the program DSSP, NKI version 4.6.1                         ==== DATE=2026-05-20        .
+==== Secondary Structure Definition by the program DSSP, NKI version 4.6.1                         ==== DATE=2026-05-21        .
 REFERENCE M.L. HEKKELMAN ET AL, PROTEIN SCIENCE 34.8 (2025) e70208; W. KABSCH AND C.SANDER, BIOPOLYMERS 22 (1983) 2577-2637    .
-HEADER    xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx            6WTH_6BQ                                                         .
+HEADER    xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx            nohd                                                             .
 COMPND    MOL_ID: 1; MOLECULE: ; CHAIN: A; MOL_ID: 2; MOLECULE: ; CHAIN: B; MOL_ID: 3; MOLECULE: ; CHAIN: C                    .
 SOURCE    MOL_ID: 1; MOL_ID: 2; MOL_ID: 3                                                                                      .
 AUTHOR                                                                                                                         .
