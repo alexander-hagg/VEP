@@ -68,6 +68,17 @@ PRIMARY_SEED = 42
 # options: 6BQN, 6WTH, 6WTH_6BQN (combined)
 import os as _os
 PDB_ID: str = _os.environ.get("PDB_ID", "6WTH_6BQN")
+
+# Pseudo-resolution of terminal IDR gap variants.
+# When True, positions outside the PDB ATOM range (N- and C-terminal disordered
+# tails) receive: ss_dssp="-" (coil/7), b_factor=chain_max, is_unmappable=0.
+# Set to False to reproduce pre-v1 behaviour (all unmapped positions treated
+# identically, ss_dssp=0/α-helix, is_unmappable=1).
+# Can also be overridden via the PSEUDO_RESOLUTION environment variable:
+#   PSEUDO_RESOLUTION=0 python ...
+PSEUDO_RESOLUTION: bool = _os.environ.get("PSEUDO_RESOLUTION", "1") != "0"
+PSEUDO_RESOLUTION_VERSION: str = "v1"
+
 del _os
 
 # UniProt IDs for ENaC subunits

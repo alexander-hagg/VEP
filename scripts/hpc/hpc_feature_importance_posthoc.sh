@@ -9,10 +9,10 @@
 #SBATCH --partition=hpc
 
 # Usage:
-#   sbatch --export=PDB_ID=6BQN   scripts/hpc/hpc_feature_importance_posthoc.sh
-#   sbatch --export=PDB_ID=6WTH   scripts/hpc/hpc_feature_importance_posthoc.sh
-#   sbatch --export=PDB_ID=6WTH_6BQN scripts/hpc/hpc_feature_importance_posthoc.sh
-#   sbatch --export=PDB_ID=6WTH_6BQN_fixed scripts/hpc/hpc_feature_importance_posthoc.sh
+#   sbatch --export=PDB_ID=6BQN,PSEUDO_RESOLUTION=1   scripts/hpc/hpc_feature_importance_posthoc.sh
+#   sbatch --export=PDB_ID=6WTH,PSEUDO_RESOLUTION=1   scripts/hpc/hpc_feature_importance_posthoc.sh
+#   sbatch --export=PDB_ID=6WTH_6BQN,PSEUDO_RESOLUTION=1 scripts/hpc/hpc_feature_importance_posthoc.sh
+#   sbatch --export=PDB_ID=6WTH_6BQN_fixed,PSEUDO_RESOLUTION=1 scripts/hpc/hpc_feature_importance_posthoc.sh
 
 if [ -z "$PDB_ID" ]; then
     echo "ERROR: PDB_ID not set. Submit with --export=PDB_ID=..."

@@ -473,22 +473,154 @@ def get_is_unmappable(
     return df.apply(is_unmappable, axis=1)
 
 
+# =============================================================================
+# PSEUDO-RESOLUTION (terminal IDR gaps)
+# =============================================================================
+
+def _compute_atom_boundaries(
+    master_maps: dict[str, dict[int, tuple | None]],
+) -> dict[str, tuple[int, int]]:
+    """
+    Compute the first and last UniProt positions that map to a PDB ATOM record
+    for each species/subunit combination.
+
+    These boundaries define the *terminal IDR zones*: positions that lie
+    strictly outside [min_mapped, max_mapped] are N- or C-terminal disordered
+    tails absent from the crystal/cryo-EM structure.  Positions within the
+    range but still absent are internal loop gaps.
+
+    Args:
+        master_maps: Alignment maps returned by build_wildtype_to_structure_maps.
+            master_maps[map_key][uniprot_pos] = pdb_residue_id | None
+
+    Returns:
+        Dict mapping map_key (e.g. "human_alpha") to (min_pos, max_pos) where
+        both endpoints are 1-based UniProt positions with valid PDB hits.
+        Keys with no mapped positions at all are omitted.
+    """
+    boundaries: dict[str, tuple[int, int]] = {}
+    for map_key, alignment_map in master_maps.items():
+        mapped_positions = [pos for pos, rid in alignment_map.items() if rid is not None]
+        if mapped_positions:
+            boundaries[map_key] = (min(mapped_positions), max(mapped_positions))
+    return boundaries
+
+
+def _compute_chain_maxes(structure: "Structure") -> dict[str, float]:
+    """
+    Compute the maximum per-residue B-factor for each chain in the structure.
+
+    Terminal IDR residues are expected to be highly mobile/disordered.
+    Assigning the chain maximum (rather than the median) reflects that these
+    positions would likely have the highest observed B-factors were they
+    resolved in the structure.
+
+    Args:
+        structure: Bio.PDB.Structure object.
+
+    Returns:
+        Dict mapping chain ID (e.g. "A") to the maximum mean per-residue
+        B-factor across all amino-acid residues in that chain.  Chains with
+        no valid B-factors map to NaN.
+    """
+    chain_maxes: dict[str, float] = {}
+    for model in structure:
+        for chain in model:
+            chain_id = chain.id
+            bf_vals: list[float] = []
+            for residue in chain:
+                if is_aa(residue):
+                    heavy_bfs = [atom.bfactor for atom in residue if atom.element != "H"]
+                    if heavy_bfs:
+                        bf_vals.append(float(np.mean(heavy_bfs)))
+            chain_maxes[chain_id] = float(np.max(bf_vals)) if bf_vals else np.nan
+    return chain_maxes
+
+
+def apply_pseudo_resolution(
+    result_df: pd.DataFrame,
+    df: pd.DataFrame,
+    master_maps: dict[str, dict[int, tuple | None]],
+    structure: "Structure",
+) -> pd.DataFrame:
+    """
+    Apply pseudo-resolution to terminal IDR gap variants.
+
+    Variants that are unmappable (``is_unmappable == 1``) AND whose UniProt
+    position lies **outside** the ATOM-record range for their chain are
+    classified as terminal IDR gaps.  These positions correspond to the
+    cytoplasmic N- and C-terminal tails that are disordered in the structure.
+
+    Pseudo-resolution assigns physically motivated feature values:
+
+    * ``ss_dssp = "-"``  (coil; maps to integer 7 in NoahFeatureExtractor)
+    * ``b_factor = chain_max``  (maximum observed B-factor in the chain)
+    * ``is_unmappable = 0``  (pseudo-resolved — usable by the model)
+
+    ``rsa`` and ``cbeta_density`` are left at their existing imputed values
+    (``rsa = 1.0``, ``cbeta_density = 0``) because the existing Noah defaults
+    already correctly represent disordered/exposed regions.
+
+    Internal loop gaps (unmappable but within the ATOM range) are **not**
+    modified.
+
+    Args:
+        result_df: Feature DataFrame returned by the individual ``get_*``
+            functions; modified in-place and returned.
+        df: Original variant DataFrame (same index as result_df).
+        master_maps: Alignment maps from build_wildtype_to_structure_maps.
+        structure: Bio.PDB.Structure used for chain max B-factor computation.
+
+    Returns:
+        result_df with terminal IDR gap rows updated.
+    """
+    boundaries = _compute_atom_boundaries(master_maps)
+    chain_maxes = _compute_chain_maxes(structure)
+
+    for idx, row in df.iterrows():
+        if result_df.at[idx, "is_unmappable"] != 1:
+            continue  # already mapped — nothing to do
+
+        map_key = f"{row['species']}_{row['protein_subunit']}"
+        position = row["mutation_position"]
+
+        if map_key not in boundaries:
+            continue  # no mapped positions at all for this species/subunit
+
+        min_pos, max_pos = boundaries[map_key]
+        if position < min_pos or position > max_pos:
+            # Terminal IDR gap — apply pseudo-resolution
+            chain_id = _noah_cfg.SUBUNIT_TO_CHAIN.get(row["protein_subunit"])
+            result_df.at[idx, "ss_dssp"] = "-"
+            result_df.at[idx, "b_factor"] = chain_maxes.get(chain_id, np.nan)
+            result_df.at[idx, "is_unmappable"] = 0
+
+    return result_df
+
+
 def get_structural_features(df: pd.DataFrame) -> pd.DataFrame:
     """
     Extract all structural features for a DataFrame of protein variants.
+
+    Terminal IDR gap variants (positions outside the PDB ATOM range) receive
+    pseudo-resolved features via ``apply_pseudo_resolution()``:
+    ``ss_dssp="-"`` (coil), ``b_factor=chain_max``, ``is_unmappable=0``.
+    Internal loop gap variants (within the ATOM range but absent) retain
+    ``is_unmappable=1`` and structural NaNs.
 
     Args:
         df: DataFrame containing variant data
 
     Returns:
-        DataFrame with structural features added:
+        DataFrame with structural features:
             - ss_mmcif: Secondary structure from mmCIF
             - ss_mmcif_sheet: Sheet ID from mmCIF
-            - ss_dssp: Secondary structure from DSSP
+            - ss_dssp: DSSP secondary structure ("-" for terminal IDR gaps)
             - rsa: Relative solvent accessibility
             - cbeta_density: C-beta density (local packing)
-            - b_factor: Temperature factor
-            - is_unmappable: 1 if position not in PDB structure
+            - b_factor: Temperature factor (chain_max for terminal IDR gaps)
+            - is_unmappable: 1 only for internal loop gaps; 0 for mapped and
+              pseudo-resolved terminal IDR variants
     """
     if not isinstance(df, pd.DataFrame):
         raise TypeError(f"df is {type(df)}, but expected pd.DataFrame")
@@ -503,7 +635,7 @@ def get_structural_features(df: pd.DataFrame) -> pd.DataFrame:
     # Create result DataFrame
     result_df = pd.DataFrame(index=df.index)
 
-    # Extract features
+    # Extract raw features (unmappable positions produce NaN / is_unmappable=1)
     result_df["ss_mmcif"] = get_ss_from_struct(
         df, master_maps, resources["mmcif_ss_dict"]["structure"]
     )
@@ -515,5 +647,12 @@ def get_structural_features(df: pd.DataFrame) -> pd.DataFrame:
     result_df["cbeta_density"] = get_cbeta_density(df, master_maps, resources["structure"])
     result_df["b_factor"] = get_b_factor(df, master_maps, resources["structure"])
     result_df["is_unmappable"] = get_is_unmappable(df, master_maps)
+
+    # Apply pseudo-resolution for terminal IDR gap variants
+    from vep.config import PSEUDO_RESOLUTION
+    if PSEUDO_RESOLUTION:
+        result_df = apply_pseudo_resolution(
+            result_df, df, master_maps, resources["structure"]
+        )
 
     return result_df

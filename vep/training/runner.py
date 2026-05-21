@@ -26,6 +26,8 @@ from vep.config import (
     PRIMARY_SEED,
     SPECIES_TRANSFER_SEEDS,
     PDB_ID,
+    PSEUDO_RESOLUTION,
+    PSEUDO_RESOLUTION_VERSION,
 )
 from vep.data.loader import load_mutation_data, load_wildtype_sequences, get_dataset
 from vep.data.encoders import get_encoder
@@ -39,6 +41,22 @@ from vep.training.cross_validation import (
     save_hyperparameters,
 )
 from vep.training.evaluation import compute_metrics, aggregate_results
+
+
+# =============================================================================
+# RESULT FILE VERSIONING
+# =============================================================================
+
+def _exp_suffix() -> str:
+    """Return the filename suffix encoding the current imputation configuration.
+
+    Appended to every result/hyperparameter/importance filename so that runs
+    with different imputation settings do not overwrite each other.
+
+    * ``"_pr"``  — pseudo-resolution enabled (PSEUDO_RESOLUTION=True, default)
+    * ``""``     — legacy behaviour (PSEUDO_RESOLUTION=False)
+    """
+    return f"_pr" if PSEUDO_RESOLUTION else ""
 
 
 # =============================================================================
@@ -241,7 +259,7 @@ def _run_species_transfer_in_subprocess(
     if not isinstance(output_dir, Path):
         raise TypeError(f"output_dir is {type(output_dir)}, but expected Path")
 
-    output_file = output_dir / f'species_transfer_{encoding}_{model_name}_{data_source}.json'
+    output_file = output_dir / f'species_transfer_{encoding}_{model_name}_{data_source}{_exp_suffix()}.json'
 
     # Build subprocess command
     cmd: list[str] = [
@@ -407,7 +425,7 @@ def run_experiment(
             print(f"  Label distribution: loss={np.sum(y==0)}, no-net={np.sum(y==1)}, gain={np.sum(y==2)}")
     
     # Check if result already exists
-    output_file = output_dir / f'{encoding}_{model_name}_{data_source}.json'
+    output_file = output_dir / f'{encoding}_{model_name}_{data_source}{_exp_suffix()}.json'
     if output_file.exists():
         if verbose:
             print(f"\n⏭️  SKIPPING - Result already exists")
@@ -459,14 +477,14 @@ def run_experiment(
         print(f"  💾 Saved: {output_file.name}")
     
     # Save hyperparameters
-    hp_file = output_dir / f'{encoding}_{model_name}_{data_source}_hyperparams.json'
+    hp_file = output_dir / f'{encoding}_{model_name}_{data_source}{_exp_suffix()}_hyperparams.json'
     save_hyperparameters(result, hp_file)
     if verbose:
         print(f"  💾 Hyperparameters: {hp_file.name}")
     
     # Save feature importance results
     if importance_result is not None:
-        imp_file = output_dir / f'{encoding}_{model_name}_{data_source}_importance.json'
+        imp_file = output_dir / f'{encoding}_{model_name}_{data_source}{_exp_suffix()}_importance.json'
         with open(imp_file, 'w') as f:
             json.dump(importance_result.to_dict(), f, indent=2)
         if verbose:
@@ -478,7 +496,7 @@ def run_experiment(
             import matplotlib.pyplot as plt
             fig = plot_feature_importance(importance_result, top_n=20)
             if fig is not None:
-                fig_path = output_dir / f'{encoding}_{model_name}_{data_source}_importance.png'
+                fig_path = output_dir / f'{encoding}_{model_name}_{data_source}{_exp_suffix()}_importance.png'
                 fig.savefig(fig_path, dpi=150, bbox_inches='tight')
                 # Also save as PDF
                 pdf_path = fig_path.with_suffix('.pdf')
@@ -565,7 +583,7 @@ def run_comparison(
     pending = []
     for model in models:
         for encoding in encodings:
-            output_file = output_dir / f'{encoding}_{model}_{data_source}.json'
+            output_file = output_dir / f'{encoding}_{model}_{data_source}{_exp_suffix()}.json'
             if output_file.exists():
                 completed.append((model, encoding))
             else:
@@ -813,7 +831,7 @@ def run_species_transfer_experiment(
         )
     
     # Check if result already exists
-    output_file = output_dir / f'species_transfer_{encoding}_{model_name}_{data_source}.json'
+    output_file = output_dir / f'species_transfer_{encoding}_{model_name}_{data_source}{_exp_suffix()}.json'
     if output_file.exists():
         if verbose:
             print(f"\n⏭️  SKIPPING - Result already exists")
@@ -857,7 +875,7 @@ def run_species_transfer_experiment(
         print(f"  💾 Saved: {output_file.name}")
     
     # Save hyperparameters
-    hp_file = output_dir / f'species_transfer_{encoding}_{model_name}_{data_source}_hyperparams.json'
+    hp_file = output_dir / f'species_transfer_{encoding}_{model_name}_{data_source}{_exp_suffix()}_hyperparams.json'
     save_hyperparameters(result, hp_file)
     if verbose:
         print(f"  💾 Hyperparameters: {hp_file.name}")
@@ -865,7 +883,7 @@ def run_species_transfer_experiment(
     # Save feature importance results per condition
     if importance_dict is not None:
         for cond, imp_result in importance_dict.items():
-            imp_file = output_dir / f'species_transfer_{encoding}_{model_name}_{data_source}_{cond}_importance.json'
+            imp_file = output_dir / f'species_transfer_{encoding}_{model_name}_{data_source}{_exp_suffix()}_{cond}_importance.json'
             with open(imp_file, 'w') as f:
                 json.dump(imp_result.to_dict(), f, indent=2)
             if verbose:
@@ -876,7 +894,7 @@ def run_species_transfer_experiment(
                 import matplotlib.pyplot as plt
                 fig = plot_feature_importance(imp_result, top_n=20)
                 if fig is not None:
-                    fig_path = output_dir / f'species_transfer_{encoding}_{model_name}_{data_source}_{cond}_importance.png'
+                    fig_path = output_dir / f'species_transfer_{encoding}_{model_name}_{data_source}{_exp_suffix()}_{cond}_importance.png'
                     fig.savefig(fig_path, dpi=150, bbox_inches='tight')
                     # Also save as PDF
                     pdf_path = fig_path.with_suffix('.pdf')

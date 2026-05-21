@@ -42,7 +42,7 @@ from vep.config import (
 )
 from vep.data import load_mutation_data, load_wildtype_sequences
 from vep.training.cross_validation import species_transfer_cv
-from vep.training.runner import _encode_features
+from vep.training.runner import _encode_features, _exp_suffix
 
 
 # ── Feature-group mapping ────────────────────────────────────────────
@@ -268,7 +268,7 @@ def run_ablation(
 
                 out_file = (
                     output_dir
-                    / f"ablation_{data_source}_{encoding}_{model_name}_{cond_name}.json"
+                    / f"ablation_{data_source}_{encoding}_{model_name}_{cond_name}{_exp_suffix()}.json"
                 )
                 if out_file.exists():
                     if verbose:
@@ -334,7 +334,7 @@ def run_ablation(
         if "error" not in r
     ])
 
-    csv_path = output_dir / f"ablation_summary_{data_source}.csv"
+    csv_path = output_dir / f"ablation_summary_{data_source}{_exp_suffix()}.csv"
     summary.to_csv(csv_path, index=False)
     if verbose:
         print(f"\nSummary saved → {csv_path}")
