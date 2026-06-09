@@ -361,7 +361,7 @@ def parse_args() -> argparse.Namespace:
     )
     p.add_argument(
         "--data-source", default="cleaned_nodup",
-        choices=["original", "cleaned", "cleaned_nodup", "cleaned_noconflict", "noah"],
+        choices=["original", "cleaned", "cleaned_nodup", "cleaned_noconflict", "noah", "curated"],
     )
     p.add_argument("--outer-folds", type=int, default=5)
     p.add_argument("--inner-folds", type=int, default=5)

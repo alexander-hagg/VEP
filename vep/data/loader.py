@@ -16,7 +16,8 @@ import pandas as pd
 
 from vep.config import (
     RAW_DATA_DIR, 
-    PROCESSED_DATA_DIR, 
+    PROCESSED_DATA_DIR,
+    DATA_DIR,
     LABEL_MAPPING,
     PROJECT_ROOT,
 )
@@ -34,6 +35,9 @@ ORIGINAL_WILDTYPE_FILE = RAW_DATA_DIR / "wildtype_sequences.json"
 ALT_MUTATION_FILE = PROJECT_ROOT / "data" / "mutant_data.csv"
 ALT_WILDTYPE_FILE = PROJECT_ROOT / "data" / "wildtype_sequences.json"
 
+# Curated dataset (revised 2026-06-08, all samples unfiltered)
+CURATED_MUTATION_FILE = DATA_DIR / "VEP Revised data 08062026 KL.csv"
+
 # Noah's cleaned data (moved from archive to data/processed)
 NOAH_CLEANED_FILE = PROCESSED_DATA_DIR / "noah_cleaned.csv"
 
@@ -47,7 +51,8 @@ CLEANED_NOCONFLICT_FILE = PROCESSED_DATA_DIR / "cleaned_mutations_noconflict.csv
 # COLUMN MAPPINGS
 # =============================================================================
 
-# Mapping from original column names to standardized names
+# Mapping from original column names to standardized names.
+# The `curated` source supplies two additional columns.
 ORIGINAL_TO_STANDARD = {
     'OID': 'oid',
     'Species': 'species',
@@ -62,6 +67,9 @@ ORIGINAL_TO_STANDARD = {
     'Reference (PMID)': 'pmid',
     'Entry by': 'entry_by',
     'Correct?': 'is_correct',
+    # Curated-source-only columns
+    'Used in paper': 'used_in_paper',
+    'Use (based on revision 08.06.2026)': 'use_flag',
 }
 
 # Standardized column names
@@ -76,7 +84,7 @@ REQUIRED_COLUMNS = [
 # =============================================================================
 
 def load_mutation_data(
-    source: Literal['original', 'cleaned', 'cleaned_nodup', 'cleaned_noconflict', 'noah'] = 'cleaned_nodup',
+    source: Literal['original', 'cleaned', 'cleaned_nodup', 'cleaned_noconflict', 'noah', 'curated'] = 'cleaned_nodup',
     species: Optional[list[str]] = None,
     subunits: Optional[list[str]] = None,
     effects: Optional[list[str]] = None,
@@ -114,11 +122,31 @@ def load_mutation_data(
     
     Examples
     --------
+    >>> df = load_mutation_data(source='curated')
     >>> df = load_mutation_data(source='cleaned_nodup', subunits=['alpha'])
     >>> df = load_mutation_data(species=['human'], effects=['gain-of-function'])
     """
     # Select file based on source
-    if source == 'original':
+    if source == 'curated':
+        # Curated source: load all samples unfiltered, no row dropping
+        if not CURATED_MUTATION_FILE.exists():
+            raise FileNotFoundError(
+                f"Curated dataset not found at {CURATED_MUTATION_FILE}. "
+                "Ensure 'VEP Revised data 08062026 KL.csv' exists in the data/ directory."
+            )
+        df = _load_curated_format(CURATED_MUTATION_FILE)
+        # Skip clean_mutation_data() — the curated file is the ground truth
+        # Apply only species/subunit/effect filters if requested
+        if species is not None:
+            species_lower = [s.lower() for s in species]
+            df = df[df['species'].str.lower().isin(species_lower)]
+        if subunits is not None:
+            subunits_lower = [s.lower() for s in subunits]
+            df = df[df['protein_subunit'].str.lower().isin(subunits_lower)]
+        if effects is not None:
+            df = df[df['effect'].isin(effects)]
+        return df.reset_index(drop=True)
+    elif source == 'original':
         file_path = _find_file(ORIGINAL_MUTATION_FILE, ALT_MUTATION_FILE)
         df = _load_original_format(file_path)
     elif source == 'cleaned_nodup':
@@ -157,7 +185,7 @@ def load_mutation_data(
             reverse_label_map = {0: 'loss-of-function', 1: 'no-net-effect', 2: 'gain-of-function'}
             df['effect'] = df['effect'].map(reverse_label_map)
     else:
-        raise ValueError(f"Unknown source: {source}. Use 'original', 'cleaned', 'cleaned_nodup', 'cleaned_noconflict', or 'noah'.")
+        raise ValueError(f"Unknown source: {source}. Use 'original', 'cleaned', 'cleaned_nodup', 'cleaned_noconflict', 'noah', or 'curated'.")
     
     # Apply filters
     if species is not None:
@@ -204,6 +232,32 @@ def _load_original_format(file_path: Path) -> pd.DataFrame:
     # Standardize effect labels
     if 'effect' in df.columns:
         df['effect'] = df['effect'].str.lower().str.strip()
+    
+    return df
+
+
+def _load_curated_format(file_path: Path) -> pd.DataFrame:
+    """Load and standardize the curated (revised 2026) mutation dataset.
+    
+    No rows are dropped. All samples from the CSV are returned with
+    standardised column names. This is the ground-truth curated dataset
+    and should not undergo any heuristic filtering.
+    """
+    df = pd.read_csv(file_path, sep=',')
+    
+    # Rename columns to standard names
+    rename_map = {k: v for k, v in ORIGINAL_TO_STANDARD.items() if k in df.columns}
+    df = df.rename(columns=rename_map)
+    
+    # Standardize text columns
+    if 'species' in df.columns:
+        df['species'] = df['species'].str.lower()
+    if 'protein_subunit' in df.columns:
+        df['protein_subunit'] = df['protein_subunit'].str.lower()
+    if 'effect' in df.columns:
+        df['effect'] = df['effect'].str.lower().str.strip()
+    if 'modification_type' in df.columns:
+        df['modification_type'] = df['modification_type'].str.lower().str.strip()
     
     return df
 

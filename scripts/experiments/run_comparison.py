@@ -53,7 +53,7 @@ def main():
         '--data-sources',
         nargs='+',
         default=['cleaned_nodup'],
-        choices=['original', 'cleaned', 'cleaned_nodup', 'cleaned_noconflict', 'noah'],
+        choices=['original', 'cleaned', 'cleaned_nodup', 'cleaned_noconflict', 'noah', 'curated'],
         help='Data sources to use (default: cleaned_nodup). Can specify multiple: --data-sources cleaned_nodup noah',
     )
     parser.add_argument(

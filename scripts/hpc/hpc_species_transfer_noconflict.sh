@@ -1,7 +1,7 @@
 #!/bin/bash
-#SBATCH --job-name=VEP-species-nc
-#SBATCH --output=logs/vep_species_nc_%j.out
-#SBATCH --error=logs/vep_species_nc_%j.err
+#SBATCH --job-name=VEP-species-curated
+#SBATCH --output=logs/vep_species_curated_%j.out
+#SBATCH --error=logs/vep_species_curated_%j.err
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=64
 #SBATCH --time=72:00:00
@@ -12,7 +12,6 @@
 #   sbatch --export=PDB_ID=6BQN,PSEUDO_RESOLUTION=1              scripts/hpc/hpc_species_transfer_noconflict.sh
 #   sbatch --export=PDB_ID=6WTH,PSEUDO_RESOLUTION=1              scripts/hpc/hpc_species_transfer_noconflict.sh
 #   sbatch --export=PDB_ID=6WTH_6BQN,PSEUDO_RESOLUTION=1        scripts/hpc/hpc_species_transfer_noconflict.sh
-#   sbatch --export=PDB_ID=6WTH_6BQN_fixed,PSEUDO_RESOLUTION=1  scripts/hpc/hpc_species_transfer_noconflict.sh
 
 if [ -z "$PDB_ID" ]; then
     echo "ERROR: PDB_ID not set. Submit with --export=PDB_ID=..."
@@ -27,13 +26,13 @@ source /home/ahagg2s/miniforge3/bin/activate vep
 mkdir -p logs
 cd "${SLURM_SUBMIT_DIR}" || exit 1
 
-[ -f data/processed/cleaned_mutations_noconflict.csv ] || {
-    echo "ERROR: cleaned_mutations_noconflict.csv not found"; exit 1; }
+[ -f "data/VEP Revised data 08062026 KL.csv" ] || {
+    echo "ERROR: VEP Revised data 08062026 KL.csv not found"; exit 1; }
 
 OUTPUT_DIR=$(python scripts/hpc/resolve_outdir.py --experiment species_transfer)
 
 echo "=========================================="
-echo "Species Transfer — $PDB_ID"
+echo "Species Transfer (curated data) — $PDB_ID"
 echo "Output: $OUTPUT_DIR"
 echo "Start:  $(date)"
 echo "=========================================="
@@ -49,7 +48,7 @@ python scripts/experiments/run_comparison.py \
     --species-transfer \
     --models logistic_regression svm_rbf svm_linear random_forest lightgbm knn mlp gaussian_nb xgboost catboost \
     --encodings ordinal onehot fullseq combined \
-    --data-sources cleaned_noconflict \
+    --data-sources curated \
     --outer-folds 5 --inner-folds 5 --n-trials 50 \
     --n-jobs 60 --verbose 1 --save-models \
     --output-dir "$OUTPUT_DIR"
@@ -62,7 +61,8 @@ if [ $EXIT_CODE -eq 0 ]; then
         --output-dir "$OUTPUT_DIR" \
         --models logistic_regression svm_rbf svm_linear random_forest lightgbm knn mlp gaussian_nb xgboost catboost \
         --encodings ordinal onehot fullseq combined \
-        --data-sources cleaned_noconflict --outer-folds 5
+        --data-sources curated \
+        --outer-folds 5
 fi
 
 echo "End: $(date) — exit=$EXIT_CODE"

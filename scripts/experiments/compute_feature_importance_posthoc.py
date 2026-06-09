@@ -265,6 +265,7 @@ def _parse_args() -> argparse.Namespace:
     )
     p.add_argument(
         '--data-sources', nargs='+', default=['cleaned_noconflict'],
+        choices=['original', 'cleaned', 'cleaned_nodup', 'cleaned_noconflict', 'noah', 'curated'],
         help='Data sources to process',
     )
     p.add_argument(
