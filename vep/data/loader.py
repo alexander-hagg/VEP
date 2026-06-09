@@ -242,12 +242,20 @@ def _load_curated_format(file_path: Path) -> pd.DataFrame:
     No rows are dropped. All samples from the CSV are returned with
     standardised column names. This is the ground-truth curated dataset
     and should not undergo any heuristic filtering.
+    
+    NaN values in AA columns (deletion rows) are filled with empty string
+    to prevent downstream encoders from crashing on them.
     """
     df = pd.read_csv(file_path, sep=',')
     
     # Rename columns to standard names
     rename_map = {k: v for k, v in ORIGINAL_TO_STANDARD.items() if k in df.columns}
     df = df.rename(columns=rename_map)
+    
+    # Fill NaN in AA columns with empty string (deletion/frameshift rows)
+    for col in ['wildtype_aa', 'variant_aa']:
+        if col in df.columns:
+            df[col] = df[col].fillna('')
     
     # Standardize text columns
     if 'species' in df.columns:

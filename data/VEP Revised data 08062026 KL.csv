@@ -295,13 +295,13 @@ OID,Species,ENaC subunit,Modification type,AA position,Initial AA,New AA,Effect,
 408,mouse,gamma,substitution,635,T,D,no-net-effect,electrophysiology,,16203727,NP,Y,True,Y
 410,mouse,gamma,substitution,635,T,E,no-net-effect,electrophysiology,,16203727,NP,Y,True,Y
 413,mouse,alpha,substitution,589,S,P,loss-of-function,electrophysiology,,26537344,NP,Y,True,Y
-,human,beta,del,579,,,gain-of-function,electrophysiology,Liddle Syndrome,9674649,NP,Y,,Y
-,mouse,gamma,substitution,474,L,C,no-net-effect,electrophysiology (Na-self-inhibition),,35339489,KL,Y,,Y
-,mouse,gamma,substitution,471,T,C,no-net-effect,electrophysiology (Na-self-inhibition),,35339489,KL,Y,,Y
-,mouse,gamma,substitution,467,E,C,gain-of-function,electrophysiology (Na-self-inhibition),,35339489,KL,Y,,Y
-,mouse,gamma,substitution,465,F,C,loss-of-function,electrophysiology (Na-self-inhibition),,35339489,KL,Y,,Y
-,mouse,beta,substitution,457,M,C,gain-of-function,electrophysiology (Na-self-inhibition),,35339489,KL,Y,,Y
-,mouse,beta,substitution,454,T,C,no-net-effect,electrophysiology (Na-self-inhibition),,35339489,KL,Y,,Y
-,mouse,beta,substitution,450,Q,C,gain-of-function,electrophysiology (Na-self-inhibition),,35339489,KL,Y,,Y
-,mouse,beta,substitution,448,D,C,no-net-effect,electrophysiology (Na-self-inhibition),,35339489,KL,Y,,Y
-,human,beta,substitution,37,G,S,loss-of-function,electrophysiology,PHA1,8589714,KL,Y,,Y
+500,human,beta,del,579,,,gain-of-function,electrophysiology,Liddle Syndrome,9674649,NP,Y,,Y
+501,mouse,gamma,substitution,474,L,C,no-net-effect,electrophysiology (Na-self-inhibition),,35339489,KL,Y,,Y
+502,mouse,gamma,substitution,471,T,C,no-net-effect,electrophysiology (Na-self-inhibition),,35339489,KL,Y,,Y
+503,mouse,gamma,substitution,467,E,C,gain-of-function,electrophysiology (Na-self-inhibition),,35339489,KL,Y,,Y
+504,mouse,gamma,substitution,465,F,C,loss-of-function,electrophysiology (Na-self-inhibition),,35339489,KL,Y,,Y
+505,mouse,beta,substitution,457,M,C,gain-of-function,electrophysiology (Na-self-inhibition),,35339489,KL,Y,,Y
+506,mouse,beta,substitution,454,T,C,no-net-effect,electrophysiology (Na-self-inhibition),,35339489,KL,Y,,Y
+507,mouse,beta,substitution,450,Q,C,gain-of-function,electrophysiology (Na-self-inhibition),,35339489,KL,Y,,Y
+508,mouse,beta,substitution,448,D,C,no-net-effect,electrophysiology (Na-self-inhibition),,35339489,KL,Y,,Y
+509,human,beta,substitution,37,G,S,loss-of-function,electrophysiology,PHA1,8589714,KL,Y,,Y
