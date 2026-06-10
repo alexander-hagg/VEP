@@ -213,7 +213,8 @@ def run_ablation(
     species = df["species"].values
 
     all_results: list[dict] = []
-    total_configs = len(models) * len(encodings) * (1 + len(ABLATION_GROUP_NAMES))
+    # Conditions: full + drop each group + keep only one group
+    total_configs = len(models) * len(encodings) * (1 + 2 * len(ABLATION_GROUP_NAMES))
     step = 0
     t0 = time.time()
 
@@ -228,7 +229,7 @@ def run_ablation(
         )
         if feature_names is None:
             print(f"  SKIP {encoding}: no named features (sequence-based encoding)")
-            step += len(models) * (1 + len(ABLATION_GROUP_NAMES))
+            step += len(models) * (1 + 2 * len(ABLATION_GROUP_NAMES))
             continue
 
         group_idx, unassigned = build_group_index(feature_names, encoding)
@@ -255,6 +256,16 @@ def run_ablation(
             X_ablated = X[:, keep_mask]
             names_ablated = [n for i, n in enumerate(feature_names) if keep_mask[i]]
             conditions.append((f"drop_{group}", X_ablated, names_ablated))
+
+        # Ablated: keep only one group (drop the other two)
+        for keep_group in ABLATION_GROUP_NAMES:
+            keep_mask = np.ones(X.shape[1], dtype=bool)
+            for group, idxs in group_idx.items():
+                if group != keep_group:
+                    keep_mask[idxs] = False
+            X_ablated = X[:, keep_mask]
+            names_ablated = [n for i, n in enumerate(feature_names) if keep_mask[i]]
+            conditions.append((f"only_{keep_group}", X_ablated, names_ablated))
 
         for model_name in models:
             for cond_name, X_cond, names_cond in conditions:
