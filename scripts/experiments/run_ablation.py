@@ -38,7 +38,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 from vep.config import (
     FEATURE_GROUPS,
     RESULTS_DIR,
-    SPECIES_TRANSFER_SEEDS,
+    DEFAULT_SEEDS,
 )
 from vep.data import load_mutation_data, load_wildtype_sequences
 from vep.training.cross_validation import species_transfer_cv
@@ -201,7 +201,7 @@ def run_ablation(
     Returns a summary ``DataFrame`` with both full and ablated results.
     """
     if seeds is None:
-        seeds = SPECIES_TRANSFER_SEEDS
+        seeds = DEFAULT_SEEDS
     if output_dir is None:
         output_dir = RESULTS_DIR / "ablation"
     output_dir = Path(output_dir)
@@ -382,7 +382,7 @@ def parse_args() -> argparse.Namespace:
 if __name__ == "__main__":
     args = parse_args()
 
-    seeds = SPECIES_TRANSFER_SEEDS
+    seeds = DEFAULT_SEEDS
     outer = args.outer_folds
     inner = args.inner_folds
     trials = args.n_trials
