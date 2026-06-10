@@ -130,6 +130,83 @@ python scripts/paper/generate_report.py          # HTML report
 python scripts/paper/generate_hp_table.py        # Hyperparameter table
 ```
 
+## Improvement Experiments
+
+Four standalone experiments exploring ways to push beyond the current F1 ≈ 0.54 ceiling. Each lives in `scripts/experiments/improvement/` and runs **independently** — the baseline pipeline is never modified.
+
+All experiments default to `--data-source curated` and `--encoding combined` with a LightGBM model. Results are saved to `results/improvement/exp*/` as JSON (override with `--output-dir`).
+
+### exp00 — Matched Baseline
+
+Runs the standard nested CV pipeline (`StratifiedKFold`) from the main codebase, matching the exact parameters used in exp01–04. This replaces the old species-transfer baseline which used 10 seeds and a different data split.
+
+```bash
+conda activate vep
+python scripts/experiments/improvement/exp00_baseline.py
+
+# Match species-transfer seed count
+python scripts/experiments/improvement/exp00_baseline.py --n-seeds 10
+```
+
+### exp01 — StratifiedGroupKFold (no position leakage)
+
+Uses `StratifiedGroupKFold` grouped by `mutation_position` so the same position never appears across train and test folds. Full nested CV with Optuna HP search.
+
+```bash
+conda activate vep
+pip install optuna
+
+# Quick test (1 seed, 10 trials)
+python scripts/experiments/improvement/exp01_stratified_group_cv.py \
+    --n-seeds 1 --n-trials 10
+
+# Full run
+python scripts/experiments/improvement/exp01_stratified_group_cv.py \
+    --n-seeds 5 --n-trials 50
+```
+
+### exp02 — Cost-Sensitive HP Search (LightGBM)
+
+Custom Optuna objective for LightGBM that fixes class 0 (NNE) and class 2 (GOF) weights at 1.0 and searches for the optimal LoF weight in [1.0, 15.0] via `sample_weight`.
+
+```bash
+python scripts/experiments/improvement/exp02_cost_sensitive_hp.py \
+    --n-trials 50 --lof-weight-max 15.0
+```
+
+### exp03 — Post-Hoc Probability Threshold Tuning
+
+Uses `scipy.optimize.minimize` (Nelder-Mead) to learn three probability multipliers [0.1, 5.0] from out-of-fold predictions. Multipliers are applied to test-fold probabilities before argmax. Also reports default-argmax F1 for comparison.
+
+```bash
+mamba install scipy
+python scripts/experiments/improvement/exp03_threshold_tuning.py \
+    --encoding combined --n-trials 50
+```
+
+### exp04 — SMOTENC Data Augmentation
+
+Uses `SMOTENC` from `imbalanced-learn` to safely oversample the minority class without corrupting one-hot categorical features. SMOTENC is applied strictly inside CV folds only.
+
+```bash
+mamba install imbalanced-learn scipy
+python scripts/experiments/improvement/exp04_smotenc_augmentation.py \
+    --encoding combined --k-neighbors 3
+```
+
+**Categorical feature indices:** The script auto-detects them by encoding type. For `combined`/`engineered` it assumes the last 5 columns are one-hot; for `onehot` it marks all AA columns as categorical. Pass explicit indices if the auto-detection is wrong:
+
+```bash
+python scripts/experiments/improvement/exp04_smotenc_augmentation.py \
+    --categorical-indices 31 32 33 34 35
+```
+
+### EVALUATE all 4 experiments
+
+```bash
+python scripts/experiments/improvement/evaluate_improvements.py
+```
+
 ## Project Structure
 
 ```
