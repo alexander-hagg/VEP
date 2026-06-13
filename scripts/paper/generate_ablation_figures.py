@@ -196,66 +196,75 @@ def compute_relative_drop(df: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def plot_ablation_bar(drop_df: pd.DataFrame) -> None:
-    """Grouped bar chart: relative F1 drop per feature group, per model."""
-    groups_order = ["Physicochemical", "Structural", "Seq./Evol."]
+def compute_single_group_performance(df: pd.DataFrame) -> pd.DataFrame:
+    """Compute absolute and relative performance when keeping only one feature
+    group (i.e., dropping the other two).
 
-    for cond in drop_df["condition"].unique():
-        cdf = drop_df[drop_df["condition"] == cond]
-        if cdf.empty:
+    Returns a DataFrame with columns:
+        model, group, condition, full_f1, only_group_f1, delta, rel_drop_pct
+    """
+    groups = ["physicochemical", "structural", "sequential_evolutionary"]
+    conditions = ["human_only", "mixed", "mouse_only"]
+
+    rows: list[dict] = []
+    for model in df["model"].unique():
+        mdf = df[df["model"] == model]
+
+        full_row = mdf[mdf["ablation_condition"] == "full"]
+        if full_row.empty:
             continue
 
-        fig, ax = plt.subplots(figsize=(8, 4))
+        for cond in conditions:
+            f1_col = f"{cond}_f1"
+            full_f1 = full_row[f1_col].values[0]
+            if np.isnan(full_f1) or full_f1 == 0:
+                continue
 
-        model_order = sorted(cdf["model_label"].unique())
-        x = np.arange(len(model_order))
-        width = 0.25
+            for group in groups:
+                only_row = mdf[mdf["ablation_condition"] == f"only_{group}"]
+                if only_row.empty:
+                    continue
+                only_f1 = only_row[f1_col].values[0]
+                if np.isnan(only_f1):
+                    continue
 
-        for i, group in enumerate(groups_order):
-            gdf = cdf[cdf["group"] == group]
-            vals = []
-            for m in model_order:
-                row = gdf[gdf["model_label"] == m]
-                vals.append(row["rel_drop_pct"].values[0] if not row.empty else 0)
-            ax.bar(
-                x + i * width, vals, width,
-                label=group,
-                color=GROUP_COLORS[group],
-                edgecolor="white", linewidth=0.5,
-            )
+                delta = only_f1 - full_f1
+                rel_drop = (delta / full_f1) * 100
 
-        ax.set_ylabel("Relative $\\Delta$ F$_1$ (%)")
-        ax.set_xlabel("Model")
-        ax.set_xticks(x + width)
-        ax.set_xticklabels(model_order, rotation=45, ha="right")
-        ax.axhline(0, color="black", linewidth=0.8, linestyle="-")
-        ax.legend(fontsize=9, loc="lower left")
-        ax.set_title(f"Feature Group Ablation — {cond}")
-        fig.tight_layout()
+                rows.append({
+                    "model": model,
+                    "model_label": MODEL_LABELS.get(model, model),
+                    "group": GROUP_LABELS.get(group, group),
+                    "condition": CONDITION_LABELS.get(cond, cond),
+                    "full_f1": full_f1,
+                    "only_f1": only_f1,
+                    "delta": delta,
+                    "rel_drop_pct": rel_drop,
+                })
 
-        fname = f"ablation_{cond.lower().replace('-', '_').replace(' ', '_')}"
-        fig.savefig(FIG_DIR / f"{fname}.pdf")
-        fig.savefig(FIG_DIR / f"{fname}.png")
-        plt.close(fig)
-        print(f"  → {fname}.pdf")
+    return pd.DataFrame(rows)
 
 
-def plot_ablation_combined(drop_df: pd.DataFrame) -> None:
-    """4-panel figure: Human-only, Mixed, Mouse-only + mean summary."""
+def plot_ablation_merged(drop_df: pd.DataFrame, single_df: pd.DataFrame) -> None:
+    """Merged 2-row × 4-column figure covering the entire ablation study.
+
+    Row 1: Absolute F₁ when removing one feature group (3 conditions + mean).
+    Row 2: Absolute F₁ when keeping only one feature group (3 conditions + mean).
+    All panels use the same 0–0.70 y-axis for direct comparison.
+    """
     conditions = ["Human-only", "Mixed", "Mouse-only"]
     groups_order = ["Physicochemical", "Structural", "Seq./Evol."]
+    n_conds = len(conditions)
 
-    available = [c for c in conditions if c in drop_df["condition"].values]
-    if not available:
-        print("  No data for any training condition — skipping combined plot.")
-        return
+    fig, axes = plt.subplots(
+        2, n_conds + 1,
+        figsize=(5.2 * (n_conds + 1), 8.5),
+        sharex="col", sharey="row",
+    )
 
-    fig, axes = plt.subplots(1, len(available) + 1,
-                             figsize=(5 * (len(available) + 1), 4.5),
-                             sharey=True)
-
-    # Panels 1–3: per model
-    for ax, cond in zip(axes, available):
+    # ── Row 0: drop-group (F₁ after removing one group) ────────────────
+    for col, cond in enumerate(conditions):
+        ax = axes[0, col]
         cdf = drop_df[drop_df["condition"] == cond]
         model_order = sorted(cdf["model_label"].unique())
         x = np.arange(len(model_order))
@@ -266,44 +275,44 @@ def plot_ablation_combined(drop_df: pd.DataFrame) -> None:
             vals = []
             for m in model_order:
                 row = gdf[gdf["model_label"] == m]
-                vals.append(row["rel_drop_pct"].values[0] if not row.empty else 0)
-            bars = ax.bar(
+                vals.append(row["ablated_f1"].values[0] if not row.empty else 0)
+            ax.bar(
                 x + i * width, vals, width,
                 label=group,
                 color=GROUP_COLORS[group],
                 edgecolor="white", linewidth=0.5,
                 alpha=0.85,
             )
-            # Fade near-zero bars
-            for bar, v in zip(bars, vals):
-                if abs(v) < 1.0:
-                    bar.set_alpha(0.3)
 
-        ax.set_xlabel("Model")
+        # Full baseline line
+        base_vals = []
+        for m in model_order:
+            row = cdf[(cdf["model_label"] == m) & (cdf["group"] == groups_order[0])]
+            full = row["full_f1"].values[0] if not row.empty else 0
+            base_vals.append(full)
+        ax.scatter(x + width, base_vals, marker="_", color="black",
+                   s=80, linewidth=2, zorder=5, label="Full (all)")
+
         ax.set_xticks(x + width)
         ax.set_xticklabels(model_order, rotation=45, ha="right")
-        ax.axhline(0, color="black", linewidth=0.8, linestyle="-")
-        ax.set_title(cond, fontweight="bold")
+        ax.set_title(f"Remove one group — {cond}", fontweight="bold")
 
-    axes[0].set_ylabel(r"Relative $\Delta$ $F_1$ (%)")
-    axes[0].legend(fontsize=8, loc="lower left")
+    axes[0, 0].set_ylabel("Macro F₁")
 
-    # Panel 4: mean ± SEM across models
-    ax = axes[len(available)]
-    cond_x = np.arange(len(available))
+    # Row 0, col 4: mean summary
+    ax = axes[0, n_conds]
+    cond_x = np.arange(n_conds)
     width_summary = 0.25
 
     for i, group in enumerate(groups_order):
-        means = []
-        sems = []
-        for cond in available:
+        means, sems = [], []
+        for cond in conditions:
             subset = drop_df[
                 (drop_df["condition"] == cond) & (drop_df["group"] == group)
             ]
-            vals = subset["rel_drop_pct"].values
+            vals = subset["ablated_f1"].values
             means.append(np.mean(vals))
             sems.append(np.std(vals) / np.sqrt(len(vals)))
-
         ax.bar(
             cond_x + i * width_summary, means, width_summary,
             yerr=sems, capsize=3,
@@ -313,18 +322,93 @@ def plot_ablation_combined(drop_df: pd.DataFrame) -> None:
             alpha=0.85,
         )
 
-    ax.axhline(0, color="black", linewidth=0.8, linestyle="-")
     ax.set_xticks(cond_x + width_summary)
-    ax.set_xticklabels(available, rotation=45, ha="right")
+    ax.set_xticklabels(conditions, rotation=35, ha="right")
     ax.set_title("Mean across models", fontweight="bold")
-    ax.set_xlabel("Training condition")
-    ax.legend(fontsize=8, loc="lower left")
+
+    # ── Row 1: single-group (F₁ when keeping only one group) ───────────
+    for col, cond in enumerate(conditions):
+        ax = axes[1, col]
+        cdf = single_df[single_df["condition"] == cond]
+        model_order = sorted(cdf["model_label"].unique())
+        x = np.arange(len(model_order))
+        width = 0.25
+
+        for i, group in enumerate(groups_order):
+            gdf = cdf[cdf["group"] == group]
+            vals = []
+            for m in model_order:
+                row = gdf[gdf["model_label"] == m]
+                vals.append(row["only_f1"].values[0] if not row.empty else 0)
+            ax.bar(
+                x + i * width, vals, width,
+                label=group,
+                color=GROUP_COLORS[group],
+                edgecolor="white", linewidth=0.5,
+                alpha=0.85,
+            )
+
+        # Full baseline line
+        base_vals = []
+        for m in model_order:
+            row = cdf[(cdf["model_label"] == m) & (cdf["group"] == groups_order[0])]
+            full = row["full_f1"].values[0] if not row.empty else 0
+            base_vals.append(full)
+        ax.scatter(x + width, base_vals, marker="_", color="black",
+                   s=80, linewidth=2, zorder=5, label="Full (all)")
+
+        ax.set_xticks(x + width)
+        ax.set_xticklabels(model_order, rotation=45, ha="right")
+        ax.set_title(f"Keep only one group — {cond}", fontweight="bold")
+
+    axes[1, 0].set_ylabel("Macro F₁")
+
+    # Row 1, col 4: mean summary
+    ax = axes[1, n_conds]
+    for i, group in enumerate(groups_order):
+        means, sems = [], []
+        for cond in conditions:
+            subset = single_df[
+                (single_df["condition"] == cond) & (single_df["group"] == group)
+            ]
+            vals = subset["only_f1"].values
+            means.append(np.mean(vals))
+            sems.append(np.std(vals) / np.sqrt(len(vals)))
+        ax.bar(
+            cond_x + i * width_summary, means, width_summary,
+            yerr=sems, capsize=3,
+            label=group,
+            color=GROUP_COLORS[group],
+            edgecolor="white", linewidth=0.5,
+            alpha=0.85,
+        )
+
+    ax.set_xticks(cond_x + width_summary)
+    ax.set_xticklabels(conditions, rotation=35, ha="right")
+    ax.set_title("Mean across models", fontweight="bold")
+
+    # Shared legend on the far right
+    axes[0, -1].legend(fontsize=7, loc="upper left",
+                       bbox_to_anchor=(1.02, 1), title="Feature group",
+                       title_fontsize=8)
+
+    # Global y-range
+    all_f1 = []
+    for c in conditions:
+        all_f1.extend(drop_df[drop_df["condition"] == c]["ablated_f1"].dropna().tolist())
+        all_f1.extend(single_df[single_df["condition"] == c]["only_f1"].dropna().tolist())
+        all_f1.extend(drop_df[drop_df["condition"] == c]["full_f1"].dropna().tolist())
+    ymax = max(all_f1) + 0.05 if all_f1 else 0.70
+    for ax_row in axes:
+        for ax in ax_row:
+            ax.set_ylim(0, max(ymax, 0.70))
+            ax.axhline(0.328, ls="--", lw=0.6, color="gray", alpha=0.6)
 
     fig.tight_layout()
     fig.savefig(FIG_DIR / "ablation_combined.pdf")
     fig.savefig(FIG_DIR / "ablation_combined.png")
     plt.close(fig)
-    print("  → ablation_combined.pdf")
+    print("  → ablation_combined.pdf (merged: drop + single-group)")
 
 
 # ── LaTeX table ──────────────────────────────────────────────────────
@@ -684,11 +768,12 @@ def main(data_source: str = "cleaned_nodup", encoding: str = "combined") -> None
         print("  Could not compute relative drops — missing 'full' baselines?")
         return
 
-    print(f"  Computed {len(drop_df)} drop comparisons")
+    single_df = compute_single_group_performance(df)
 
-    print("\nGenerating ablation figures …")
-    plot_ablation_bar(drop_df)
-    plot_ablation_combined(drop_df)
+    print(f"  Computed {len(drop_df)} drop-group + {len(single_df)} single-group comparisons")
+
+    print("\nGenerating merged ablation figure …")
+    plot_ablation_merged(drop_df, single_df)
 
     print("\nGenerating ablation LaTeX table …")
     generate_ablation_table(df, drop_df)
