@@ -691,14 +691,26 @@ def _optimize_hyperparameters(
         n_jobs=1,
         show_progress_bar=verbose,
     )
-    
-    # Reconstruct params from best trial (to avoid extra Optuna-tracked params)
+
+    # Reconstruct params from best trial (to avoid extra Optuna-tracked params).
+    # Guard against empty studies (all trials failed): the previous behaviour
+    # was a misleading ``ValueError: No trials are completed yet.`` from
+    # ``study.best_trial`` that hid the per-trial root cause.  Surface a
+    # clear error that points the user at the .err log instead.
+    n_complete = sum(1 for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE)
+    if n_complete == 0:
+        n_total = len(study.trials)
+        raise RuntimeError(
+            f"All {n_total} Optuna trials failed for {model_name}/{encoding}; "
+            f"see previous warnings in the .err log for the per-trial root cause. "
+            f"Falling back to default hyperparameters is not yet implemented."
+        )
     best_params = get_hyperparameter_space(model_name, study.best_trial, encoding, n_features=n_feats)
-    
+
     # Free Optuna study and all trial objects (including cloned C++ models)
     del study, storage, sampler
     gc.collect()
-    
+
     return best_params
 
 

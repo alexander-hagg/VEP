@@ -69,7 +69,6 @@ if [ $EXIT_CODE -eq 0 ]; then
     # (E8 V1 method, see scripts/hpc/HPC_CHANGES.md §2.6).
     python scripts/experiments/compute_feature_importance_perfold.py \
         --output-dir "$OUTPUT_DIR" \
-        --output-subdir zooimprovement_hpc_v2 \
         --models logistic_regression svm_rbf svm_linear random_forest lightgbm knn mlp gaussian_nb xgboost catboost \
         --encodings ordinal onehot fullseq combined \
         --data-sources curated \

@@ -50,7 +50,6 @@ python scripts/experiments/run_ablation.py \
     --imbalance inverse \
     --optuna-objective macro_f1 \
     --seeds 42 43 44 45 46 123 456 789 1011 2024 \
-    --output-subdir zooimprovement_hpc_v2 \
     --output-dir "$OUTPUT_DIR"
 
 echo "End: $(date) — exit=$?"

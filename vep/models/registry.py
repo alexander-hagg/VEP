@@ -16,6 +16,8 @@ from sklearn.ensemble import RandomForestClassifier
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.neural_network import MLPClassifier
 from sklearn.naive_bayes import GaussianNB
+from sklearn.impute import SimpleImputer
+from sklearn.pipeline import Pipeline
 import lightgbm as lgb
 
 # Optional imports for XGBoost and CatBoost
@@ -165,6 +167,28 @@ if CATBOOST_AVAILABLE:
 # MODEL CONFIGURATION
 # =============================================================================
 
+def _knn_with_imputer_factory(**params) -> Pipeline:
+    """Factory for KNN that wraps a ``SimpleImputer`` around the
+    ``KNeighborsClassifier`` (Fix 4: KNN was failing on the curated
+    306-row suite when any feature column was NaN at the inner fold;
+    see [scripts/hpc/HPC_CHANGES.md](HPC_CHANGES.md) §2.2 risk note).
+
+    Median imputation is the same strategy used by the v1
+    ``simple_cross_validation`` Pipeline wrapper at
+    [vep/training/cross_validation.py:758-761](../training/cross_validation.py)
+    and is robust to outliers in the RSMD / ΔΔG feature columns.
+
+    Returning a full ``Pipeline`` (not a bare ``KNeighborsClassifier``)
+    means the HP-search trial is a Pipeline — the per-fold model
+    persistence via ``joblib.dump(...)`` still pickles the full
+    pipeline.
+    """
+    return Pipeline([
+        ('imputer', SimpleImputer(strategy='median')),
+        ('clf', KNeighborsClassifier(**params)),
+    ])
+
+
 @dataclass
 class ModelConfig:
     """Configuration for a model."""
@@ -175,6 +199,11 @@ class ModelConfig:
     requires_scaling: bool = True
     supports_class_weight: bool = True
     n_jobs_param: Optional[str] = 'n_jobs'  # Name of parallelization param
+    # Optional factory callable; when set, ``get_model`` calls this
+    # factory with the resolved ``model_params`` dict instead of
+    # ``model_class(**model_params)``.  Used by KNN to wrap a
+    # ``SimpleImputer`` around the bare classifier.
+    model_factory: Optional[Callable[..., Any]] = None
 
 
 # =============================================================================
@@ -268,6 +297,15 @@ AVAILABLE_MODELS = {
         },
         requires_scaling=True,  # KNN is distance-based
         supports_class_weight=False,
+        # v2 (Fix 4): wrap KNN in a ``Pipeline`` with a median
+        # ``SimpleImputer`` so any NaN feature values in the inner
+        # fold (e.g. from a per-position feature that has no data
+        # in the human-only split) do not crash the HP-search trial
+        # or the final fit.  ``model_factory`` is preferred over
+        # ``model_class`` in ``get_model`` so the resolved params
+        # dict is forwarded to ``KNeighborsClassifier(**params)``
+        # inside the factory.
+        model_factory=_knn_with_imputer_factory,
     ),
     
     'mlp': ModelConfig(
@@ -381,7 +419,14 @@ def get_model(
     # Set n_jobs
     if config.n_jobs_param and config.n_jobs_param in model_params:
         model_params[config.n_jobs_param] = n_jobs
-    
+
+    # v2: prefer the optional ``model_factory`` over a bare
+    # ``model_class(**kwargs)`` call.  ``model_factory`` returns a
+    # fully-constructed estimator (e.g. KNN's impute-then-clf
+    # Pipeline) and is the only way to attach a non-class wrapper
+    # like ``Pipeline`` to a model config.
+    if config.model_factory is not None:
+        return config.model_factory(**model_params)
     return config.model_class(**model_params)
 
 

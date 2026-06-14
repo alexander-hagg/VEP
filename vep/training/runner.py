@@ -1100,8 +1100,12 @@ def run_species_transfer_comparison(
     """..."""
     # ``output_subdir`` is accepted for API symmetry with the bash
     # scripts; the I/O is governed by ``output_dir`` (already resolved
-    # by the caller / ``resolve_outdir.py``).
-    del output_subdir
+    # by the caller / ``resolve_outdir.py``).  The local binding must
+    # stay in scope so the kwarg ``output_subdir=output_subdir`` at
+    # line 1232 (catboost subprocess branch) can resolve — using
+    # ``del`` here would raise UnboundLocalError when the catboost
+    # path is taken.
+    _ = output_subdir  # noqa: F841  # accepted for API symmetry; consumed by the catboost subprocess branch at line 1232
     """
     Run species transfer experiments across multiple models and encodings.
     
