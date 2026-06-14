@@ -79,13 +79,52 @@ def main():
         nargs='+',
         type=int,
         default=None,
-        help='Random seeds (default: 5 seeds from config)',
+        help='Random seeds (default: SPECIES_TRANSFER_SEEDS for '
+             'species-transfer, DEFAULT_SEEDS otherwise).  v2 default: '
+             '42 43 44 45 46 123 456 789 1011 2024.',
     )
     parser.add_argument(
         '--output-dir',
         type=str,
         default=None,
         help='Output directory for results',
+    )
+    parser.add_argument(
+        '--output-subdir',
+        type=str,
+        default=None,
+        help=(
+            'Subfolder under results/ (e.g. zooimprovement_hpc_v2).  '
+            'If set and --output-dir is not, writes to '
+            'results/<output-subdir>/species_transfer/.'
+        ),
+    )
+    # v2 zooimprovement knobs (HPC_CHANGES.md §2.1-2.5).  The defaults
+    # are the v1 values so leaving the flag out preserves every v1
+    # behaviour (partial rollback is a one-line revert).
+    parser.add_argument(
+        '--cv-splitter',
+        default='stratified',
+        choices=['stratified', 'stratified_group_position', 'stratified_group_full'],
+        help='Outer CV splitter (v2 default: stratified_group_position)',
+    )
+    parser.add_argument(
+        '--imbalance',
+        default='none',
+        choices=['none', 'inverse', 'sqrt'],
+        help='Sample-weight strategy (v2 default: inverse)',
+    )
+    parser.add_argument(
+        '--optuna-objective',
+        default='mlogloss',
+        choices=['mlogloss', 'macro_f1', 'accuracy', 'balanced_accuracy'],
+        help='Inner Optuna objective (v2 default: macro_f1)',
+    )
+    parser.add_argument(
+        '--per-class-report',
+        action='store_true',
+        help='Emit per-(seed, fold) 3-tuple (delta_f1_LoF, delta_f1_NnE, '
+             'delta_f1_GoF) to results.csv (v2 species-transfer only).',
     )
     parser.add_argument(
         '--n-jobs',
@@ -138,6 +177,30 @@ def main():
         args.inner_folds = 3
         print("Quick mode: 1 seed, 10 trials, 3 folds")
     
+    # Resolve output_dir: --output-dir wins, else --output-subdir,
+    # else None (let the inner driver apply its own default).
+    from vep.config import RESULTS_DIR
+    if args.output_dir is not None:
+        out_dir = args.output_dir
+    elif args.output_subdir is not None:
+        out_dir = str(RESULTS_DIR / args.output_subdir / "species_transfer")
+    else:
+        out_dir = None
+
+    # v2 plumbing: emit a warning for models that don't take
+    # ``sample_weight`` so the user can pick ``--imbalance none`` for
+    # those model subsets.
+    from vep.training.runner import _SAMPLE_WEIGHT_UNSUPPORTED_MODELS
+    if args.imbalance != "none":
+        unsupported = [m for m in args.models if m in _SAMPLE_WEIGHT_UNSUPPORTED_MODELS]
+        if unsupported:
+            print(
+                f"  WARNING: --imbalance={args.imbalance!r} requested, but the "
+                f"following models in --models don't accept sample_weight: "
+                f"{unsupported}.  The driver will silently no-op for those "
+                f"models (the per-class report will still be emitted)."
+            )
+
     # Run species transfer experiment if requested
     if args.species_transfer:
         print("\n" + "="*70)
@@ -148,8 +211,11 @@ def main():
         print(f"Encodings:  {args.encodings}")
         print(f"Datasets:   {args.data_sources}")
         print(f"Seeds:      {args.seeds or SPECIES_TRANSFER_SEEDS} (10 for robustness)")
+        print(f"CV splitter: {args.cv_splitter}  Imbalance: {args.imbalance}  "
+              f"Optuna objective: {args.optuna_objective}")
+        print(f"Per-class report: {args.per_class_report}")
         print("="*70 + "\n")
-        
+
         for data_source in args.data_sources:
             summary = run_species_transfer_comparison(
                 models=args.models,
@@ -159,14 +225,20 @@ def main():
                 n_inner_folds=args.inner_folds,
                 n_trials=args.n_trials,
                 seeds=args.seeds,
-                output_dir=args.output_dir,
+                output_dir=out_dir,
                 n_jobs=args.n_jobs,
                 verbose=args.verbose,
                 save_models=args.save_models,
                 compute_feature_importance=args.feature_importance,
+                # v2 zooimprovement plumbing (HPC_CHANGES.md §2.1-2.5)
+                cv_splitter=args.cv_splitter,
+                imbalance=args.imbalance,
+                optuna_objective=args.optuna_objective,
+                output_subdir=args.output_subdir,
+                per_class_report=args.per_class_report,
             )
         return
-    
+
     print("\n" + "="*70)
     print("VEP COMPARISON STUDY")
     print("="*70)
@@ -177,14 +249,14 @@ def main():
     print(f"HP trials:  {args.n_trials}")
     print(f"Seeds:      {args.seeds or DEFAULT_SEEDS}")
     print("="*70 + "\n")
-    
+
     # Run comparison across all data sources
     all_summaries = []
     for data_source in args.data_sources:
         print(f"\n{'='*70}")
         print(f"Running experiments on: {data_source.upper()}")
         print(f"{'='*70}\n")
-        
+
         summary = run_comparison(
             models=args.models,
             encodings=args.encodings,
@@ -193,11 +265,17 @@ def main():
             n_inner_folds=args.inner_folds,
             n_trials=args.n_trials,
             seeds=args.seeds,
-            output_dir=args.output_dir,
+            output_dir=out_dir,
             n_jobs=args.n_jobs,
             verbose=args.verbose,
             save_models=args.save_models,
             compute_feature_importance=args.feature_importance,
+            # v2 plumbing: accepted for symmetry; the non-species-
+            # transfer path does not (yet) consume them.
+            cv_splitter=args.cv_splitter,
+            imbalance=args.imbalance,
+            optuna_objective=args.optuna_objective,
+            output_subdir=args.output_subdir,
         )
         summary['dataset'] = data_source
         all_summaries.append(summary)
@@ -255,7 +333,7 @@ def main():
     
     # Save final combined summary
     from pathlib import Path
-    output_dir = Path(args.output_dir) if args.output_dir else Path('results/comparison')
+    output_dir = Path(out_dir) if out_dir else Path('results/comparison')
     final_summary_file = output_dir / 'comparison_summary_all_datasets.csv'
     summary.to_csv(final_summary_file, index=False)
     print(f"\n💾 Final combined summary saved to: {final_summary_file}")

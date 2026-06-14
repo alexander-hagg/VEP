@@ -30,9 +30,17 @@ import seaborn as sns
 
 # ── paths ──────────────────────────────────────────────────────────────
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
-RESULTS_DIR = PROJECT_ROOT / "results" / "species_transfer"
+# v2 plumbing: honour the ``OUTPUT_SUBDIR`` env var (set by the HPC
+# bash scripts and the smoke-test ``--output-subdir`` flag) so the v2
+# figures read from ``results/<output_subdir>/`` instead of the v1
+# ``results/species_transfer/`` subfolder.  The ``--results-dir`` CLI
+# override (lines ~830) wins over this env-var lookup.
+import os as _os
+_SUB_DIR = _os.environ.get("OUTPUT_SUBDIR", "species_transfer")
+RESULTS_DIR = PROJECT_ROOT / "results" / _SUB_DIR
 FIG_DIR = PROJECT_ROOT / "paper" / "figures"
 FIG_DIR.mkdir(parents=True, exist_ok=True)
+del _os, _SUB_DIR
 
 AVAILABLE_DATASETS = ["cleaned_nodup", "noah"]
 

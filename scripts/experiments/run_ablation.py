@@ -43,6 +43,7 @@ from vep.config import (
 from vep.data import load_mutation_data, load_wildtype_sequences
 from vep.training.cross_validation import species_transfer_cv
 from vep.training.runner import _encode_features, _exp_suffix
+from scripts.zooimprovement import common as zoo_common
 
 
 # ── Feature-group mapping ────────────────────────────────────────────
@@ -190,7 +191,24 @@ def run_ablation(
     n_jobs: int = -1,
     output_dir: Path | None = None,
     verbose: int = 1,
+    cv_splitter: str = "stratified",
+    imbalance: str = "none",
+    optuna_objective: str = "mlogloss",
+    output_subdir: str | None = None,
 ) -> pd.DataFrame:
+    """Run leave-one-group-out ablation across model × encoding grid.
+
+    The 4 ``cv_splitter`` / ``imbalance`` / ``optuna_objective`` /
+    ``output_subdir`` parameters are the v2 zooimprovement knobs; the
+    defaults are the v1 behaviour.  The HPC bash scripts pass explicit
+    v2 values; leaving the defaults preserves the v1 path.  See
+    [scripts/hpc/HPC_CHANGES.md](../../scripts/hpc/HPC_CHANGES.md) §2.
+    """
+    # `output_subdir` is intentionally not used for I/O inside
+    # `run_ablation` itself: the caller passes a fully-resolved
+    # ``output_dir``.  We accept it for API symmetry with
+    # ``run_comparison`` so the same flag works in both bash scripts.
+    del output_subdir
     """Run leave-one-group-out ablation across model × encoding grid.
 
     For each ``(model, encoding)`` and for each ablation group, the
@@ -212,11 +230,35 @@ def run_ablation(
     wt_sequences = load_wildtype_sequences()
     species = df["species"].values
 
+    # v2 plumbing: build the groups array from --cv-splitter.
+    # v1 default ``cv_splitter="stratified"`` -> groups=None (v1 path).
+    if cv_splitter == "stratified":
+        groups = None
+    elif cv_splitter == "stratified_group_position":
+        groups = zoo_common.make_position_group_key(df)
+    elif cv_splitter == "stratified_group_full":
+        groups = zoo_common.make_full_group_key(df)
+    else:
+        raise ValueError(
+            f"Unknown --cv-splitter: {cv_splitter!r}. "
+            "Supported: stratified, stratified_group_position, stratified_group_full."
+        )
+
     all_results: list[dict] = []
     # Conditions: full + drop each group + keep only one group
     total_configs = len(models) * len(encodings) * (1 + 2 * len(ABLATION_GROUP_NAMES))
     step = 0
     t0 = time.time()
+
+    # v2 plumbing: build the fit_kwargs_fn from --imbalance.  v1 default
+    # ``imbalance="none"`` -> ``fit_kwargs_fn is None`` (no class
+    # weighting), preserving the v1 path exactly.
+    fit_kwargs_fn = zoo_common.make_sample_weight_fn(imbalance)
+    if fit_kwargs_fn is None and imbalance not in ("none",):
+        raise ValueError(
+            f"Unknown --imbalance strategy: {imbalance!r}. "
+            "Supported: none, inverse, sqrt, smotenc, smote_tomek."
+        )
 
     for encoding in encodings:
         if verbose:
@@ -307,6 +349,10 @@ def run_ablation(
                         compute_feature_importance=False,
                         save_models=False,
                         output_dir=output_dir,
+                        # v2 zooimprovement plumbing (HPC_CHANGES.md §2.1-2.3)
+                        groups=groups,
+                        fit_kwargs_fn=fit_kwargs_fn,
+                        inner_metric=optuna_objective,
                     )
                     res_dict = result.to_dict()
                 except Exception as exc:
@@ -387,13 +433,48 @@ def parse_args() -> argparse.Namespace:
         "--output-dir", default=None,
         help="Directory to write results (default: results/ablation)",
     )
+    # v2 zooimprovement knobs (HPC_CHANGES.md §2.1-2.4).  The defaults
+    # are the v1 values so leaving the flag out preserves every v1
+    # behaviour (partial rollback is a one-line revert).
+    p.add_argument(
+        "--cv-splitter", default="stratified",
+        choices=["stratified", "stratified_group_position", "stratified_group_full"],
+        help="Outer CV splitter (v2 default: stratified_group_position)",
+    )
+    p.add_argument(
+        "--imbalance", default="none",
+        choices=["none", "inverse", "sqrt", "smotenc", "smote_tomek"],
+        help="Sample-weight strategy (v2 default: inverse)",
+    )
+    p.add_argument(
+        "--optuna-objective", default="mlogloss",
+        choices=["mlogloss", "macro_f1", "accuracy", "balanced_accuracy"],
+        help="Inner Optuna objective (v2 default: macro_f1)",
+    )
+    p.add_argument(
+        "--seeds", nargs="+", type=int, default=None,
+        help=(
+            "Random seeds for CV splits (default: 5 from DEFAULT_SEEDS).  "
+            "v2 default: 42 43 44 45 46 123 456 789 1011 2024."
+        ),
+    )
+    p.add_argument(
+        "--output-subdir", default=None,
+        help=(
+            "Subfolder under results/ (e.g. 'zooimprovement_hpc_v2').  "
+            "If set and --output-dir is not, writes to "
+            "results/<output-subdir>/ablation/."
+        ),
+    )
     return p.parse_args()
 
 
 if __name__ == "__main__":
     args = parse_args()
 
-    seeds = DEFAULT_SEEDS
+    # CLI --seeds wins over the env var and over the module default
+    # (per the v1 contract; verified here).
+    seeds = args.seeds if args.seeds is not None else DEFAULT_SEEDS
     outer = args.outer_folds
     inner = args.inner_folds
     trials = args.n_trials
@@ -403,6 +484,15 @@ if __name__ == "__main__":
         outer = 3
         inner = 3
         trials = 10
+
+    # Resolve output_dir: --output-dir wins, else --output-subdir,
+    # else the v1 default (results/ablation).
+    if args.output_dir is not None:
+        out_dir = Path(args.output_dir)
+    elif args.output_subdir is not None:
+        out_dir = RESULTS_DIR / args.output_subdir / "ablation"
+    else:
+        out_dir = None  # let run_ablation apply its own default
 
     summary = run_ablation(
         models=args.models,
@@ -414,6 +504,10 @@ if __name__ == "__main__":
         seeds=seeds,
         n_jobs=args.n_jobs,
         verbose=args.verbose,
-        output_dir=args.output_dir,
+        output_dir=out_dir,
+        cv_splitter=args.cv_splitter,
+        imbalance=args.imbalance,
+        optuna_objective=args.optuna_objective,
+        output_subdir=args.output_subdir,
     )
     print(f"\nDone. {len(summary)} ablation results collected.")

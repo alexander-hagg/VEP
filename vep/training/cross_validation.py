@@ -17,7 +17,11 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-from sklearn.model_selection import StratifiedKFold, cross_val_score
+from sklearn.model_selection import (
+    StratifiedGroupKFold,
+    StratifiedKFold,
+    cross_val_score,
+)
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler, RobustScaler
 from sklearn.metrics import f1_score, classification_report, confusion_matrix
@@ -49,6 +53,17 @@ warnings.filterwarnings('ignore', category=ConvergenceWarning)
 warnings.filterwarnings('ignore', message=".*lbfgs failed to converge.*", category=UserWarning)
 warnings.filterwarnings('ignore', message=".*X does not have valid feature names.*", category=UserWarning)
 warnings.filterwarnings('ignore', message=".*batch_size.*clipped.*", category=UserWarning)
+
+
+# =============================================================================
+# Label-encoding note
+# =============================================================================
+# The species-transfer path receives labels in {0, 1, 2} form
+# (``encoder.get_labels(df)`` returns the sklearn-standard encoding
+# from the ``vep/features`` encoders; the canonical {-1, 0, 1}
+# convention lives only in ``scripts/zooimprovement/``).  This is
+# exactly what XGBoost (and every other multi:softprob model) expects,
+# so we do not remap.
 
 
 # =============================================================================
@@ -97,6 +112,12 @@ class ConditionFoldResult:
     best_params: Optional[dict] = None
     n_train_samples: int = 0
     model_path: Optional[str] = None  # Path to saved model file
+    # v2 zooimprovement plumbing: per-class F1 (3 floats, canonical
+    # order: loss, nne, gof).  Used by --per-class-report to emit
+    # delta_f1_LoF / delta_f1_NnE / delta_f1_GoF columns.
+    per_class_f1: list[float] = field(
+        default_factory=lambda: [float("nan"), float("nan"), float("nan")]
+    )
 
 
 @dataclass
@@ -109,12 +130,12 @@ class SpeciesTransferFoldResult:
     mixed: ConditionFoldResult
 
 
-@dataclass 
+@dataclass
 class SpeciesTransferSeedResult:
     """Results from all folds for a single seed in species transfer experiment."""
     seed: int
     fold_results: list[SpeciesTransferFoldResult]
-    
+
     # Per-condition aggregates
     human_only_f1: float
     human_only_std: float
@@ -122,16 +143,30 @@ class SpeciesTransferSeedResult:
     mouse_only_std: float
     mixed_f1: float
     mixed_std: float
-    
+
     # Per-condition confusion matrices (aggregated across folds)
     human_only_confusion: np.ndarray
     mouse_only_confusion: np.ndarray
     mixed_confusion: np.ndarray
-    
+
     # Per-condition classification reports
     human_only_report: dict
     mouse_only_report: dict
     mixed_report: dict
+
+    # v2 plumbing (--per-class-report): per-fold per-class F1
+    # (3 floats per fold, canonical {loss, nne, gof} order), one list
+    # per condition.  Populated by _aggregate_species_transfer_seed
+    # from the per-fold ``ConditionFoldResult.per_class_f1`` values.
+    human_only_per_fold_per_class_f1: list[list[float]] = field(
+        default_factory=list
+    )
+    mouse_only_per_fold_per_class_f1: list[list[float]] = field(
+        default_factory=list
+    )
+    mixed_per_fold_per_class_f1: list[list[float]] = field(
+        default_factory=list
+    )
 
 
 @dataclass
@@ -207,6 +242,19 @@ class SpeciesTransferResult:
                     'human_only_report': sr.human_only_report,
                     'mouse_only_report': sr.mouse_only_report,
                     'mixed_report': sr.mixed_report,
+                    # v2 plumbing (--per-class-report): per-fold per-class
+                    # F1 (canonical {loss, nne, gof}) for the
+                    # ``--per-class-report`` post-loop step in
+                    # ``run_species_transfer_comparison``.
+                    'human_only_per_fold_per_class_f1': [
+                        list(x) for x in sr.human_only_per_fold_per_class_f1
+                    ],
+                    'mouse_only_per_fold_per_class_f1': [
+                        list(x) for x in sr.mouse_only_per_fold_per_class_f1
+                    ],
+                    'mixed_per_fold_per_class_f1': [
+                        list(x) for x in sr.mixed_per_fold_per_class_f1
+                    ],
                 }
                 for sr in self.seed_results
             ],
@@ -504,6 +552,8 @@ def _optimize_hyperparameters(
     seed: int,
     n_jobs: int = 1,
     verbose: bool = False,
+    scoring: str = "f1_macro",
+    fit_kwargs_fn: Optional[Callable] = None,
 ) -> dict:
     """Run Optuna optimization for hyperparameters.
 
@@ -535,27 +585,100 @@ def _optimize_hyperparameters(
     def objective(trial):
         # Get hyperparameters for this trial
         params = get_hyperparameter_space(model_name, trial, encoding, n_features=n_feats)
-        
+
         # Create model — use model_n_jobs for native-thread models, 1 otherwise
         model = get_model(model_name, params=params, random_state=seed, n_jobs=model_n_jobs)
-        
-        # Inner CV
+
+        # Inner CV — manual loop (not ``cross_val_score``) so we can
+        # thread ``sample_weight`` through ``model.fit(...)`` on every
+        # fold.  ``cross_val_score``'s ``fit_params`` kwarg was removed
+        # in sklearn 1.3+; doing it manually is forward-compatible.
         cv = StratifiedKFold(n_splits=n_folds, shuffle=True, random_state=seed)
-        
+
+        # Compute the per-fit kwargs (e.g. sample_weight) once per
+        # trial so the HPs are tuned under the same weighting the final
+        # model is trained with.  Without this, ``inverse`` class
+        # weighting + ``f1_macro`` inner objective produces degenerate
+        # HPs (model never predicts the minority class).
+        fit_kwargs: dict = {}
+        if fit_kwargs_fn is not None:
+            try:
+                fit_kwargs = fit_kwargs_fn(X, y) or {}
+            except Exception:
+                fit_kwargs = {}
+
+        from sklearn.base import clone as _clone
+        from sklearn.metrics import f1_score as _f1_inner
+
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            # Parallelize CV folds across cores; model itself stays single-threaded
-            scores = cross_val_score(
-                model, X, y, cv=cv, scoring='f1_macro', n_jobs=cv_n_jobs
-            )
-        
-        return np.mean(scores)
-    
+            scores = []
+            for tr_idx, val_idx in cv.split(X, y):
+                m = _clone(model)
+                # ``fit_kwargs_fn`` is called per-fold with the fold's
+                # training data so the ``sample_weight`` array length
+                # matches the number of samples being fit.  Calling
+                # it once with the full ``y`` (and then re-using the
+                # weight array on every fold) would produce a shape
+                # mismatch.
+                fold_fit_kwargs: dict = {}
+                if fit_kwargs_fn is not None:
+                    try:
+                        fold_fit_kwargs = (
+                            fit_kwargs_fn(X[tr_idx], y[tr_idx]) or {}
+                        )
+                    except Exception:
+                        fold_fit_kwargs = {}
+                try:
+                    m.fit(X[tr_idx], y[tr_idx], **fold_fit_kwargs)
+                    preds = m.predict(X[val_idx])
+                    if _SKLEARN_SCORING == "f1_macro":
+                        score = _f1_inner(
+                            y[val_idx], preds, average="macro", zero_division=0
+                        )
+                    elif _SKLEARN_SCORING == "accuracy":
+                        score = float((y[val_idx] == preds).mean())
+                    elif _SKLEARN_SCORING == "balanced_accuracy":
+                        from sklearn.metrics import balanced_accuracy_score as _bas
+                        score = _bas(y[val_idx], preds)
+                    else:
+                        score = _f1_inner(
+                            y[val_idx], preds, average="macro", zero_division=0
+                        )
+                    scores.append(float(score))
+                except Exception:
+                    scores.append(float("nan"))
+            mean_score = float(np.nanmean(scores)) if scores else float("nan")
+
+        return mean_score
+
+    # Map the high-level inner_metric name to a sklearn cross_val_score
+    # scoring string + the Optuna direction.  ``mlogloss`` is a v1
+    # fallback: the v1 path used ``f1_macro`` hard-coded (because some
+    # models like SVC with ``probability=False`` don't expose
+    # ``predict_proba`` for ``neg_log_loss``), and the v1 default is
+    # meant to be a one-line rollback, not a behaviour change.
+    if scoring in ("mlogloss", "neg_log_loss"):
+        _SKLEARN_SCORING = "f1_macro"
+        _direction = "maximize"
+    elif scoring in ("f1_macro", "macro_f1"):
+        _SKLEARN_SCORING = "f1_macro"
+        _direction = "maximize"
+    elif scoring == "accuracy":
+        _SKLEARN_SCORING = "accuracy"
+        _direction = "maximize"
+    elif scoring == "balanced_accuracy":
+        _SKLEARN_SCORING = "balanced_accuracy"
+        _direction = "maximize"
+    else:
+        _SKLEARN_SCORING = scoring
+        _direction = "maximize"
+
     # Create study with in-memory storage
     sampler = TPESampler(seed=seed)
     storage = optuna.storages.InMemoryStorage()
     study = optuna.create_study(
-        direction='maximize',
+        direction=_direction,
         sampler=sampler,
         storage=storage,
     )
@@ -677,6 +800,9 @@ def species_transfer_cv(
     compute_feature_importance: bool = False,
     save_models: bool = False,
     output_dir: Optional[str | Path] = None,
+    groups: Optional[np.ndarray] = None,
+    fit_kwargs_fn: Optional[Callable] = None,
+    inner_metric: str = "mlogloss",
 ) -> tuple[SpeciesTransferResult, Optional[dict[str, FeatureImportanceResult]]]:
     """
     Species transfer cross-validation experiment.
@@ -723,7 +849,27 @@ def species_transfer_cv(
         Whether to save trained models to disk
     output_dir : str or Path, optional
         Directory to save models (required if save_models=True)
-    
+    groups : np.ndarray, optional
+        Group keys for StratifiedGroupKFold.  When provided, the outer
+        CV is performed with ``StratifiedGroupKFold`` (e.g. for the v2
+        ``--cv-splitter stratified_group_position`` knob).  When ``None``,
+        the v1 plain ``StratifiedKFold`` is used.  Defaults to ``None``.
+    fit_kwargs_fn : callable, optional
+        ``(X, y) -> dict`` of extra kwargs passed to ``model.fit(...)``
+        on the training split of every condition.  Used by the v2
+        ``--imbalance inverse`` knob to thread ``sample_weight`` into
+        the fit.  ``None`` = v1 default (no class weighting).  Caller
+        is responsible for catching the ``TypeError`` for models that
+        don't accept ``sample_weight``.
+    inner_metric : str
+        One of ``'mlogloss'`` (v1 default), ``'macro_f1'`` (v2 default),
+        ``'accuracy'``, ``'balanced_accuracy'``.  The Optuna inner
+        objective.  Translated to a sklearn ``cross_val_score`` scoring
+        string.  ``'mlogloss'`` is mapped to ``'f1_macro'`` for
+        backwards-compat because the original (v1) hard-coded behaviour
+        used ``f1_macro`` and the v1 path is meant to be a one-line
+        rollback, not a behaviour change.
+
     Returns
     -------
     tuple[SpeciesTransferResult, Optional[dict[str, FeatureImportanceResult]]]
@@ -822,6 +968,9 @@ def species_transfer_cv(
                 feature_names=feature_names,
                 save_models=save_models,
                 model_save_dir=model_save_dir,
+                groups=groups,
+                fit_kwargs_fn=fit_kwargs_fn,
+                inner_metric=inner_metric,
             )
             for seed in seeds
         )
@@ -851,6 +1000,9 @@ def species_transfer_cv(
                 save_models=save_models,
                 model_save_dir=model_save_dir,
                 importance_analyzers=condition_analyzers,
+                groups=groups,
+                fit_kwargs_fn=fit_kwargs_fn,
+                inner_metric=inner_metric,
             )
             seed_results.append(sr)
             if verbose:
@@ -931,6 +1083,9 @@ def _process_single_seed(
     save_models: bool = False,
     model_save_dir: Optional[Path] = None,
     importance_analyzers: Optional[dict[str, Optional[FeatureImportanceAnalyzer]]] = None,
+    groups: Optional[np.ndarray] = None,
+    fit_kwargs_fn: Optional[Callable] = None,
+    inner_metric: str = "mlogloss",
 ) -> SpeciesTransferSeedResult:
     """Run all outer folds × conditions for a single seed.
 
@@ -942,13 +1097,24 @@ def _process_single_seed(
     """
     fold_results: list[SpeciesTransferFoldResult] = []
 
-    outer_cv = StratifiedKFold(
-        n_splits=n_outer_folds, shuffle=True, random_state=seed
-    )
+    # Pick outer CV splitter: StratifiedGroupKFold if `groups` is
+    # provided (e.g. v2 --cv-splitter stratified_group_position), else
+    # the v1 plain StratifiedKFold.  ``groups`` is indexed against the
+    # *full* dataset (not just the human subset), so we slice it to
+    # ``human_indices`` before handing it to ``split(...)``.
+    if groups is not None:
+        outer_cv = StratifiedGroupKFold(
+            n_splits=n_outer_folds, shuffle=True, random_state=seed
+        )
+        human_groups = groups[human_indices]
+        fold_splits = outer_cv.split(X_human, y_human, groups=human_groups)
+    else:
+        outer_cv = StratifiedKFold(
+            n_splits=n_outer_folds, shuffle=True, random_state=seed
+        )
+        fold_splits = outer_cv.split(X_human, y_human)
 
-    for fold_idx, (human_train_idx, human_test_idx) in enumerate(
-        outer_cv.split(X_human, y_human)
-    ):
+    for fold_idx, (human_train_idx, human_test_idx) in enumerate(fold_splits):
         X_test = X_human[human_test_idx]
         y_test = y_human[human_test_idx]
         test_original_indices = human_indices[human_test_idx]
@@ -974,6 +1140,8 @@ def _process_single_seed(
             importance_analyzer=imp_human,
             feature_names=feature_names,
             save_models=save_models, model_save_dir=model_save_dir,
+            fit_kwargs_fn=fit_kwargs_fn,
+            inner_metric=inner_metric,
         )
 
         # ===== CONDITION 2: Mouse-only =====
@@ -990,6 +1158,8 @@ def _process_single_seed(
             importance_analyzer=imp_mouse,
             feature_names=feature_names,
             save_models=save_models, model_save_dir=model_save_dir,
+            fit_kwargs_fn=fit_kwargs_fn,
+            inner_metric=inner_metric,
         )
 
         # ===== CONDITION 3: Mixed (Human train + ALL Mouse) =====
@@ -1009,6 +1179,8 @@ def _process_single_seed(
             importance_analyzer=imp_mixed,
             feature_names=feature_names,
             save_models=save_models, model_save_dir=model_save_dir,
+            fit_kwargs_fn=fit_kwargs_fn,
+            inner_metric=inner_metric,
         )
 
         fold_results.append(SpeciesTransferFoldResult(
@@ -1042,6 +1214,8 @@ def _train_and_evaluate_condition(
     feature_names: Optional[list[str]] = None,
     save_models: bool = False,
     model_save_dir: Optional[Path] = None,
+    fit_kwargs_fn: Optional[Callable] = None,
+    inner_metric: str = "mlogloss",
 ) -> ConditionFoldResult:
     """
     Train a model on given training data and evaluate on test data.
@@ -1052,13 +1226,17 @@ def _train_and_evaluate_condition(
     # Make copies to avoid modifying original data
     X_train_scaled = X_train.copy()
     X_test_scaled = X_test.copy()
-    
+
     # Scale if needed
     if needs_scaling:
         scaler = RobustScaler()
         X_train_scaled = scaler.fit_transform(X_train_scaled)
         X_test_scaled = scaler.transform(X_test_scaled)
-    
+
+    # y_train is already in {0, 1, 2} form (the convention used by
+    # ``vep/features`` encoders and consumed by every model including
+    # XGBoost); see the label-encoding note at the top of this file.
+
     # Distribute parallelism: avoid forking C++ models that segfault under fork()
     _NATIVE_THREAD_MODELS = {'catboost'}
 
@@ -1068,7 +1246,7 @@ def _train_and_evaluate_condition(
     else:
         cv_n_jobs = min(n_jobs, n_inner_folds)
         model_threads = max(1, n_jobs // cv_n_jobs)
-    
+
     # Inner HP optimization
     best_params = _optimize_hyperparameters(
         X_train_scaled, y_train,
@@ -1079,11 +1257,25 @@ def _train_and_evaluate_condition(
         seed=seed,
         n_jobs=n_jobs,
         verbose=verbose,
+        scoring=inner_metric,
+        fit_kwargs_fn=fit_kwargs_fn,
     )
-    
+
     # Train final model — use bounded thread count to avoid oversubscription
     model = get_model(model_name, params=best_params, random_state=seed, n_jobs=model_threads)
-    model.fit(X_train_scaled, y_train)
+    # fit_kwargs_fn is the v2 --imbalance hook: it returns a dict of extra
+    # kwargs (e.g. sample_weight) to pass to model.fit.  None = v1 default
+    # (no class weighting).
+    fit_kwargs: dict = {}
+    if fit_kwargs_fn is not None:
+        try:
+            fit_kwargs = fit_kwargs_fn(X_train_scaled, y_train) or {}
+        except TypeError as exc:
+            # Some models don't accept sample_weight; the driver should warn.
+            if verbose:
+                print(f"    Warning: fit_kwargs_fn failed for {condition}: {exc}")
+            fit_kwargs = {}
+    model.fit(X_train_scaled, y_train, **fit_kwargs)
     
     # Predict on human test set
     y_pred = model.predict(X_test_scaled)
@@ -1114,6 +1306,16 @@ def _train_and_evaluate_condition(
     del X_train_scaled, X_test_scaled
     gc.collect()
     
+    # v2 plumbing: compute per-class F1 (canonical {loss, nne, gof} order)
+    # so the --per-class-report step can emit delta_f1_LoF / NnE / GoF.
+    from sklearn.metrics import f1_score as _f1
+    try:
+        _per_class = _f1(
+            y_test, y_pred, average=None, labels=[-1, 0, 1], zero_division=0
+        ).tolist()
+    except Exception:
+        _per_class = [float("nan"), float("nan"), float("nan")]
+
     return ConditionFoldResult(
         fold_idx=fold_idx,
         condition=condition,
@@ -1125,6 +1327,7 @@ def _train_and_evaluate_condition(
         best_params=best_params,
         n_train_samples=len(y_train),
         model_path=saved_model_path,
+        per_class_f1=_per_class,
     )
 
 
@@ -1133,22 +1336,35 @@ def _aggregate_species_transfer_seed(
     fold_results: list[SpeciesTransferFoldResult],
 ) -> SpeciesTransferSeedResult:
     """Aggregate fold results for a single seed in species transfer experiment."""
-    
+
     # Extract per-condition results
     human_only_f1s = [fr.human_only.f1_score for fr in fold_results]
     mouse_only_f1s = [fr.mouse_only.f1_score for fr in fold_results]
     mixed_f1s = [fr.mixed.f1_score for fr in fold_results]
-    
+
     # Aggregate predictions for confusion matrices
     human_only_y_true = np.concatenate([fr.human_only.y_true for fr in fold_results])
     human_only_y_pred = np.concatenate([fr.human_only.y_pred for fr in fold_results])
-    
+
     mouse_only_y_true = np.concatenate([fr.mouse_only.y_true for fr in fold_results])
     mouse_only_y_pred = np.concatenate([fr.mouse_only.y_pred for fr in fold_results])
-    
+
     mixed_y_true = np.concatenate([fr.mixed.y_true for fr in fold_results])
     mixed_y_pred = np.concatenate([fr.mixed.y_pred for fr in fold_results])
-    
+
+    # v2 plumbing: per-fold per-class F1 (canonical {loss, nne, gof})
+    # so the --per-class-report step can pair V4 (human_only) and V5
+    # (mixed) cells by (seed, fold) and emit the 3-tuple deltas.
+    human_only_per_fold_per_class_f1 = [
+        list(fr.human_only.per_class_f1) for fr in fold_results
+    ]
+    mouse_only_per_fold_per_class_f1 = [
+        list(fr.mouse_only.per_class_f1) for fr in fold_results
+    ]
+    mixed_per_fold_per_class_f1 = [
+        list(fr.mixed.per_class_f1) for fr in fold_results
+    ]
+
     return SpeciesTransferSeedResult(
         seed=seed,
         fold_results=fold_results,
@@ -1164,6 +1380,9 @@ def _aggregate_species_transfer_seed(
         human_only_report=classification_report(human_only_y_true, human_only_y_pred, output_dict=True, zero_division=0),
         mouse_only_report=classification_report(mouse_only_y_true, mouse_only_y_pred, output_dict=True, zero_division=0),
         mixed_report=classification_report(mixed_y_true, mixed_y_pred, output_dict=True, zero_division=0),
+        human_only_per_fold_per_class_f1=human_only_per_fold_per_class_f1,
+        mouse_only_per_fold_per_class_f1=mouse_only_per_fold_per_class_f1,
+        mixed_per_fold_per_class_f1=mixed_per_fold_per_class_f1,
     )
 
 

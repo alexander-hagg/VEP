@@ -14,7 +14,7 @@ import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
+from typing import Callable, Optional
 
 import numpy as np
 import pandas as pd
@@ -193,6 +193,109 @@ def precompute_feature_cache(
 _SUBPROCESS_ISOLATED_MODELS: set[str] = {'catboost'}
 
 
+# =============================================================================
+# v2 zooimprovement helpers (HPC_CHANGES.md §2.2 + §2.5)
+# =============================================================================
+# These are the species-transfer counterparts of
+# ``scripts.zooimprovement.common.make_sample_weight_fn``.  We keep them
+# in this module to avoid pulling ``scripts.zooimprovement`` into the
+# import graph of ``vep.training.runner``.
+
+def _inverse_freq_fit_kwargs_fn(power: float = 1.0):
+    """Return a ``(X, y) -> {'sample_weight': ...}`` callable.
+
+    The weight is ``(1 / class_freq) ** power`` re-normalised to mean
+    = 1 over the training split.  ``power=1.0`` matches the v2
+    ``--imbalance inverse`` knob (E3 V1 winner); ``power=0.5`` matches
+    ``--imbalance sqrt``.
+    """
+    def _fn(X, y):
+        y = np.asarray(y)
+        classes, counts = np.unique(y, return_counts=True)
+        freq = dict(zip(classes.tolist(), counts.tolist()))
+        w = np.zeros(len(y), dtype=np.float64)
+        for c in classes:
+            mask = (y == c)
+            if power == 0.0:
+                w[mask] = 1.0
+            else:
+                w[mask] = (1.0 / freq[int(c)]) ** power
+        w = w / max(w.mean(), 1e-12)
+        return {"sample_weight": w}
+    return _fn
+
+
+def _sqrt_freq_fit_kwargs_fn():
+    return _inverse_freq_fit_kwargs_fn(power=0.5)
+
+
+# Models that don't accept sample_weight; the run_comparison CLI
+# should warn if --imbalance is set and these models are in the grid.
+_SAMPLE_WEIGHT_UNSUPPORTED_MODELS: set[str] = {"knn", "mlp", "gaussian_nb"}
+
+
+def _emit_per_class_report(
+    results: list[dict],
+    output_dir: Path,
+    data_source: str,
+    verbose: bool = True,
+) -> None:
+    """Pair V4 (human_only) and V5 (mixed) cells by (seed, fold) and
+    write the per-class 3-tuple ``delta_f1_LoF / delta_f1_NnE / delta_f1_GoF``
+    to ``<output_dir>/species_transfer_<data_source>_per_class_results.csv``.
+
+    Each row corresponds to one (model, encoding, seed, fold) cell.
+    """
+    import pandas as _pd
+
+    rows: list[dict] = []
+    for r in results:
+        if "error" in r:
+            continue
+        model = r.get("model_name", "?")
+        encoding = r.get("encoding", "?")
+        for sr in r.get("seed_results", []) or []:
+            seed = sr.get("seed")
+            h_per = sr.get("human_only_per_fold_per_class_f1") or []
+            m_per = sr.get("mixed_per_fold_per_class_f1") or []
+            for fold_idx, (h_pcs, m_pcs) in enumerate(zip(h_per, m_per)):
+                if len(h_pcs) != 3 or len(m_pcs) != 3:
+                    continue
+                rows.append({
+                    "model": model,
+                    "encoding": encoding,
+                    "data_source": data_source,
+                    "seed": seed,
+                    "fold": fold_idx,
+                    # Canonical class order: loss (-1), nne (0), gof (+1)
+                    "delta_f1_LoF": m_pcs[0] - h_pcs[0],
+                    "delta_f1_NnE": m_pcs[1] - h_pcs[1],
+                    "delta_f1_GoF": m_pcs[2] - h_pcs[2],
+                    "human_only_f1_LoF": h_pcs[0],
+                    "human_only_f1_NnE": h_pcs[1],
+                    "human_only_f1_GoF": h_pcs[2],
+                    "mixed_f1_LoF": m_pcs[0],
+                    "mixed_f1_NnE": m_pcs[1],
+                    "mixed_f1_GoF": m_pcs[2],
+                })
+
+    if not rows:
+        if verbose:
+            print("  --per-class-report: no per-fold per-class F1 data "
+                  "found in any result (skipped).")
+        return
+
+    df = _pd.DataFrame(rows)
+    out_path = output_dir / f"species_transfer_{data_source}_per_class_results.csv"
+    df.to_csv(out_path, index=False)
+    if verbose:
+        print(f"\n  --per-class-report: wrote {len(df)} rows to {out_path.name}")
+        # Quick sanity: count non-zero deltas per class
+        for col in ("delta_f1_LoF", "delta_f1_NnE", "delta_f1_GoF"):
+            nz = int((df[col].abs() > 1e-9).sum())
+            print(f"    {col}: {nz} non-zero entries")
+
+
 def _run_species_transfer_in_subprocess(
     model_name: str,
     encoding: str,
@@ -206,7 +309,15 @@ def _run_species_transfer_in_subprocess(
     verbose: int = 1,
     save_models: bool = False,
     compute_feature_importance: bool = False,
+    # v2 zooimprovement plumbing (HPC_CHANGES.md §2.1-2.5) — accepted for
+    # API symmetry; the subprocess re-builds the same kwargs inside its
+    # own process (so we cannot serialise a Python callable through).
+    cv_splitter: str = "stratified",
+    imbalance: str = "none",
+    optuna_objective: str = "mlogloss",
+    output_subdir: Optional[str] = None,
 ) -> dict:
+    del cv_splitter, imbalance, optuna_objective, output_subdir
     """
     Run a species transfer experiment in a separate process.
 
@@ -524,7 +635,17 @@ def run_comparison(
     verbose: int = 1,
     save_models: bool = False,
     compute_feature_importance: bool = False,
+    # v2 zooimprovement plumbing (HPC_CHANGES.md §2.1-2.3) — accepted
+    # for symmetry with ``run_species_transfer_comparison``.  The
+    # non-species-transfer path does not (yet) thread these into the
+    # inner CV; the v1 ablation-only consumer (run_ablation.py) is the
+    # primary path.
+    cv_splitter: str = "stratified",
+    imbalance: str = "none",
+    optuna_objective: str = "mlogloss",
+    output_subdir: Optional[str] = None,
 ) -> pd.DataFrame:
+    del cv_splitter, imbalance, optuna_objective, output_subdir
     """
     Run full comparison experiment.
     
@@ -750,6 +871,10 @@ def run_species_transfer_experiment(
     _cached_features: Optional[tuple[np.ndarray, np.ndarray, np.ndarray, int, Optional[list[str]]]] = None,
     save_models: bool = False,
     compute_feature_importance: bool = False,
+    # v2 zooimprovement plumbing (HPC_CHANGES.md §2.1-2.3)
+    groups: Optional[np.ndarray] = None,
+    fit_kwargs_fn: Optional[Callable] = None,
+    inner_metric: str = "mlogloss",
 ) -> dict:
     """
     Run species transfer experiment for a single model/encoding combination.
@@ -860,6 +985,10 @@ def run_species_transfer_experiment(
         compute_feature_importance=compute_feature_importance,
         save_models=save_models,
         output_dir=output_dir,
+        # v2 zooimprovement plumbing (HPC_CHANGES.md §2.1-2.3)
+        groups=groups,
+        fit_kwargs_fn=fit_kwargs_fn,
+        inner_metric=inner_metric,
     )
     
     if verbose:
@@ -961,7 +1090,18 @@ def run_species_transfer_comparison(
     verbose: int = 1,
     save_models: bool = False,
     compute_feature_importance: bool = False,
+    # v2 zooimprovement plumbing (HPC_CHANGES.md §2.1-2.5)
+    cv_splitter: str = "stratified",
+    imbalance: str = "none",
+    optuna_objective: str = "mlogloss",
+    output_subdir: Optional[str] = None,
+    per_class_report: bool = False,
 ) -> pd.DataFrame:
+    """..."""
+    # ``output_subdir`` is accepted for API symmetry with the bash
+    # scripts; the I/O is governed by ``output_dir`` (already resolved
+    # by the caller / ``resolve_outdir.py``).
+    del output_subdir
     """
     Run species transfer experiments across multiple models and encodings.
     
@@ -1002,18 +1142,48 @@ def run_species_transfer_comparison(
     
     if seeds is None:
         seeds = SPECIES_TRANSFER_SEEDS
-    
+
     if output_dir is None:
         output_dir = RESULTS_DIR / 'species_transfer'
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-    
+
     # Pre-compute features
     import time
     df = load_mutation_data(source=data_source)
     wt_sequences = load_wildtype_sequences()
     feature_cache = precompute_species_transfer_cache(df, encodings, wt_sequences, verbose=verbose)
-    
+
+    # v2 plumbing: build groups (from --cv-splitter) and fit_kwargs_fn
+    # (from --imbalance) once per (run, dataset).  v1 defaults
+    # (``cv_splitter='stratified'``, ``imbalance='none'``) preserve the
+    # v1 path exactly (groups=None, fit_kwargs_fn=None).
+    from vep.data.loader import make_position_group_key, make_full_group_key
+    if cv_splitter == "stratified":
+        groups = None
+    elif cv_splitter == "stratified_group_position":
+        groups = make_position_group_key(df)
+    elif cv_splitter == "stratified_group_full":
+        groups = make_full_group_key(df)
+    else:
+        raise ValueError(
+            f"Unknown --cv-splitter: {cv_splitter!r}. "
+            "Supported: stratified, stratified_group_position, stratified_group_full."
+        )
+
+    if imbalance == "none":
+        fit_kwargs_fn = None
+    elif imbalance == "inverse":
+        fit_kwargs_fn = _inverse_freq_fit_kwargs_fn()
+    elif imbalance == "sqrt":
+        fit_kwargs_fn = _sqrt_freq_fit_kwargs_fn()
+    else:
+        raise ValueError(
+            f"Unknown --imbalance: {imbalance!r}.  For the species-transfer "
+            "driver only ``none``, ``inverse``, and ``sqrt`` are wired up "
+            "(SMOTE-based augmentation is left for a follow-up)."
+        )
+
     if verbose:
         print(f"\n{'='*70}")
         print(f"📊 SPECIES TRANSFER COMPARISON: {data_source.upper()}")
@@ -1023,12 +1193,14 @@ def run_species_transfer_comparison(
         print(f"  Models: {models}")
         print(f"  Encodings: {encodings}")
         print(f"  Seeds: {len(seeds)}")
+        print(f"  CV splitter: {cv_splitter}  Imbalance: {imbalance}  "
+              f"Optuna objective: {optuna_objective}")
         print(f"{'='*70}\n")
-    
+
     results = []
     total = len(models) * len(encodings)
     start_time = time.time()
-    
+
     for i, (model, encoding) in enumerate(
         [(m, e) for m in models for e in encodings]
     ):
@@ -1036,7 +1208,7 @@ def run_species_transfer_comparison(
             print(f"\n{'='*70}")
             print(f"🔬 SPECIES TRANSFER [{i+1}/{total}]: {model.upper()} / {encoding.upper()}")
             print(f"{'='*70}")
-        
+
         try:
             # Use subprocess isolation for models with heavy C++ runtimes
             # to prevent state accumulation that causes segfaults on HPC
@@ -1054,6 +1226,10 @@ def run_species_transfer_comparison(
                     verbose=verbose,
                     save_models=save_models,
                     compute_feature_importance=compute_feature_importance,
+                    cv_splitter=cv_splitter,
+                    imbalance=imbalance,
+                    optuna_objective=optuna_objective,
+                    output_subdir=output_subdir,
                 )
             else:
                 cached_data = feature_cache.get(encoding)
@@ -1071,6 +1247,9 @@ def run_species_transfer_comparison(
                     _cached_features=cached_data,
                     save_models=save_models,
                     compute_feature_importance=compute_feature_importance,
+                    groups=groups,
+                    fit_kwargs_fn=fit_kwargs_fn,
+                    inner_metric=optuna_objective,
                 )
             results.append(result)
         except Exception as e:
@@ -1082,11 +1261,17 @@ def run_species_transfer_comparison(
                 'encoding': encoding,
                 'error': str(e),
             })
-        
+
         # Force garbage collection between experiments to reclaim C++ memory
         # pools from CatBoost/XGBoost/LightGBM that don't return to the OS
         gc.collect()
-    
+
+    # v2 plumbing: --per-class-report pairs V4 (human_only) and V5
+    # (mixed) cells by (seed, fold) and emits the 3-tuple
+    # (delta_f1_LoF, delta_f1_NnE, delta_f1_GoF) per row.
+    if per_class_report:
+        _emit_per_class_report(results, output_dir, data_source, verbose=verbose)
+
     # Create summary DataFrame
     summary = pd.DataFrame([
         {

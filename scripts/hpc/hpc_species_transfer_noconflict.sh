@@ -29,10 +29,10 @@ cd "${SLURM_SUBMIT_DIR}" || exit 1
 [ -f "data/VEP Revised data 08062026 KL.csv" ] || {
     echo "ERROR: VEP Revised data 08062026 KL.csv not found"; exit 1; }
 
-OUTPUT_DIR=$(python scripts/hpc/resolve_outdir.py --experiment species_transfer)
+OUTPUT_DIR=$(python scripts/hpc/resolve_outdir.py --experiment species_transfer --output-subdir zooimprovement_hpc_v2)
 
 echo "=========================================="
-echo "Species Transfer (curated data) — $PDB_ID"
+echo "Species Transfer (curated data) — $PDB_ID (v2)"
 echo "Output: $OUTPUT_DIR"
 echo "Start:  $(date)"
 echo "=========================================="
@@ -44,6 +44,8 @@ echo "=========================================="
 done) &
 MEM_PID=$!
 
+# v2 defaults: 10 seeds, StratifiedGroupKFold, macro-F1 inner objective,
+# per-class 3-tuple readout.  See scripts/hpc/HPC_CHANGES.md §2.1-2.5.
 python scripts/experiments/run_comparison.py \
     --species-transfer \
     --models logistic_regression svm_rbf svm_linear random_forest lightgbm knn mlp gaussian_nb xgboost catboost \
@@ -51,17 +53,27 @@ python scripts/experiments/run_comparison.py \
     --data-sources curated \
     --outer-folds 5 --inner-folds 5 --n-trials 50 \
     --n-jobs 60 --verbose 1 --save-models \
+    --cv-splitter stratified_group_position \
+    --imbalance inverse \
+    --optuna-objective macro_f1 \
+    --per-class-report \
+    --seeds 42 43 44 45 46 123 456 789 1011 2024 \
+    --output-subdir zooimprovement_hpc_v2 \
     --output-dir "$OUTPUT_DIR"
 
 EXIT_CODE=$?
 kill $MEM_PID 2>/dev/null
 
 if [ $EXIT_CODE -eq 0 ]; then
-    python scripts/experiments/compute_feature_importance_posthoc.py \
+    # v2: per-fold permutation_importance replaces the post-hoc SHAP refit
+    # (E8 V1 method, see scripts/hpc/HPC_CHANGES.md §2.6).
+    python scripts/experiments/compute_feature_importance_perfold.py \
         --output-dir "$OUTPUT_DIR" \
+        --output-subdir zooimprovement_hpc_v2 \
         --models logistic_regression svm_rbf svm_linear random_forest lightgbm knn mlp gaussian_nb xgboost catboost \
         --encodings ordinal onehot fullseq combined \
         --data-sources curated \
+        --seeds 42 43 44 45 46 123 456 789 1011 2024 \
         --outer-folds 5
 fi
 

@@ -508,3 +508,48 @@ def decode_labels(labels: np.ndarray) -> list[str]:
     """Convert numeric labels back to effect strings."""
     from vep.config import LABEL_NAMES
     return [LABEL_NAMES[int(l)] for l in labels]
+
+
+# =============================================================================
+# GROUP KEYS (for StratifiedGroupKFold CV; v2 zooimprovement plumbing)
+# =============================================================================
+# Thin wrapper re-exports of `make_position_group_key` and
+# `make_full_group_key` from `scripts.zooimprovement.common` so the HPC
+# drivers (which do not import from `scripts.zooimprovement/`) can
+# call `from vep.data.loader import make_position_group_key` without
+# triggering a circular import.  The implementations are kept
+# duplicated for that reason; they are short, stable, and only depend
+# on ``hashlib`` (stdlib).
+import hashlib as _hashlib
+
+
+def _stable_group_hash(*parts: object) -> str:
+    """Stable SHA-1 of a tuple of parts (string-joined)."""
+    s = "|".join(str(p) for p in parts)
+    return _hashlib.sha1(s.encode("utf-8")).hexdigest()
+
+
+def make_position_group_key(df: pd.DataFrame) -> np.ndarray:
+    """Group key = (species, subunit, position) hashed together.
+
+    Returned array is suitable for the ``groups=`` kwarg of
+    ``StratifiedGroupKFold``.  The same recipe lives in
+    ``scripts/zooimprovement/common.py`` (E1 V1 winning variant).
+    """
+    keys = (
+        df["species"].astype(str) + "|"
+        + df["protein_subunit"].astype(str) + "|"
+        + df["mutation_position"].astype(str)
+    )
+    return np.array([_stable_group_hash(k) for k in keys.values])
+
+
+def make_full_group_key(df: pd.DataFrame) -> np.ndarray:
+    """Group key = (species, subunit, position, PMID) hashed together."""
+    keys = (
+        df["species"].astype(str) + "|"
+        + df["protein_subunit"].astype(str) + "|"
+        + df["mutation_position"].astype(str) + "|"
+        + df["pmid"].astype(str)
+    )
+    return np.array([_stable_group_hash(k) for k in keys.values])

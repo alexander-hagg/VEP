@@ -39,6 +39,7 @@ For each (model, encoding, data_source, condition) tuple:
 import argparse
 import gc
 import json
+import os
 import sys
 import warnings
 from pathlib import Path
@@ -248,6 +249,14 @@ def _parse_args() -> argparse.Namespace:
         help='Directory where importance outputs (JSON/PNG/PDF) are written',
     )
     p.add_argument(
+        '--output-subdir', type=str, default=None,
+        help=(
+            'Subfolder under results/ (e.g. zooimprovement_hpc_v2).  '
+            'If set, overrides --output-dir to --output-dir / --output-subdir.  '
+            'Default: read env OUTPUT_SUBDIR, fall back to --output-dir.'
+        ),
+    )
+    p.add_argument(
         '--models-dir', type=Path, default=None,
         help='Directory containing the saved models/ subdirectory from training '
              '(defaults to --output-dir for backwards compatibility)',
@@ -284,6 +293,17 @@ def _parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = _parse_args()
+
+    # v2 plumbing: if --output-subdir is set (or the env var
+    # OUTPUT_SUBDIR is set and the CLI flag was not), override the
+    # output dir to ``args.output_dir / args.output_subdir`` so the
+    # importance JSON / PNG / PDF do not land in the v1 subfolder.
+    if args.output_subdir is None:
+        args.output_subdir = os.environ.get("OUTPUT_SUBDIR")
+    if args.output_subdir:
+        args.output_dir = Path(args.output_dir) / args.output_subdir
+        args.output_dir.mkdir(parents=True, exist_ok=True)
+        print(f"  --output-subdir honoured: output_dir = {args.output_dir}")
 
     combos = [
         (model, enc, ds)
