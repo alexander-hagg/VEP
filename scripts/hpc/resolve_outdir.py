@@ -56,7 +56,12 @@ def resolve_outdir(experiment: str, output_subdir: str | None = None) -> Path:
         output_subdir = os.environ.get("OUTPUT_SUBDIR")
 
     if output_subdir:
-        outdir = RESULTS_DIR / output_subdir / experiment
+        # v2 (weekend HPC run) layout:
+        #   results/<output_subdir>/<PDB_ID>/<experiment>/
+        # The PDB_ID subfolder keeps the three structures (6BQN,
+        # 6WTH, 6WTH_6BQN) isolated so a single output_subdir can
+        # hold all three runs side-by-side without collisions.
+        outdir = RESULTS_DIR / output_subdir / PDB_ID / experiment
         outdir.mkdir(parents=True, exist_ok=True)
         return outdir
 

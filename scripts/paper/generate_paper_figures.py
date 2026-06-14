@@ -32,15 +32,20 @@ import seaborn as sns
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 # v2 plumbing: honour the ``OUTPUT_SUBDIR`` env var (set by the HPC
 # bash scripts and the smoke-test ``--output-subdir`` flag) so the v2
-# figures read from ``results/<output_subdir>/`` instead of the v1
-# ``results/species_transfer/`` subfolder.  The ``--results-dir`` CLI
-# override (lines ~830) wins over this env-var lookup.
+# figures read from ``results/<output_subdir>/<PDB_ID>/`` instead of
+# the v1 ``results/species_transfer/`` subfolder.  ``PDB_ID`` is
+# imported from ``vep.config`` (which reads the env var) and matches
+# the v2 ``resolve_outdir.py`` layout (one PDB_ID subfolder per
+# structure so the three weekend HPC runs sit side-by-side under a
+# single ``OUTPUT_SUBDIR``).  The ``--results-dir`` CLI override
+# (lines ~830) wins over this env-var lookup.
 import os as _os
+from vep.config import PDB_ID as _PDB_ID
 _SUB_DIR = _os.environ.get("OUTPUT_SUBDIR", "species_transfer")
-RESULTS_DIR = PROJECT_ROOT / "results" / _SUB_DIR
+RESULTS_DIR = PROJECT_ROOT / "results" / _SUB_DIR / _PDB_ID
 FIG_DIR = PROJECT_ROOT / "paper" / "figures"
 FIG_DIR.mkdir(parents=True, exist_ok=True)
-del _os, _SUB_DIR
+del _os, _SUB_DIR, _PDB_ID
 
 AVAILABLE_DATASETS = ["cleaned_nodup", "noah"]
 
