@@ -63,6 +63,23 @@ from vep.training.v3.model_registry import (
 
 
 # =============================================================================
+# Native-thread models (v3.1.1 fork-safety guard)
+# =============================================================================
+# CatBoost's C++ runtime segfaults when forked by loky/joblib (the
+# multiprocessing backend Optuna uses for ``study.optimize(n_jobs=N)``).
+# The v2 path documents this at
+# [vep/training/cross_validation.py:725-734](vep/training/cross_validation.py:725)
+# with a ``_NATIVE_THREAD_MODELS = {'catboost'}`` guard that forces
+# ``n_jobs=1`` for CatBoost.  The v3 path inherited the same Optuna
+# ``n_jobs=64`` from the bash script but did NOT add the guard, which
+# caused a segfault on the HPC (job 156302, 2026-06-16).  v3.1.1 adds
+# the guard; CatBoost uses its own ``thread_count=-1`` for parallelism
+# (set in the v3 model registry at
+# [vep/training/v3/model_registry.py](vep/training/v3/model_registry.py:391)),
+# so it does not lose wall-clock.
+_NATIVE_THREAD_MODELS_V3: set = {"catboost"}
+
+# =============================================================================
 # Label remap helpers (canonical {-1, 0, +1} <-> XGB {0, 1, 2})
 # =============================================================================
 # XGBoost's ``multi:softprob`` requires labels in [0, num_class).  The v3
@@ -366,10 +383,14 @@ def nested_cv_v3(
 
         sampler = TPESampler(seed=fold_seed)
         study = optuna.create_study(direction=direction, sampler=sampler)
+        # v3.1.1: CatBoost's C++ runtime segfaults when forked by loky/joblib.
+        # Force n_jobs=1 for CatBoost; CatBoost uses its own thread_count=-1
+        # for parallelism (set in the v3 model registry).
+        optuna_n_jobs = 1 if model_name in _NATIVE_THREAD_MODELS_V3 else n_jobs
         study.optimize(
             _objective,
             n_trials=n_trials,
-            n_jobs=n_jobs,
+            n_jobs=optuna_n_jobs,
             show_progress_bar=False,
         )
         n_complete = sum(1 for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE)
@@ -529,7 +550,11 @@ def _train_and_evaluate_condition_v3(
             scores.append(float(score))
         return float(np.mean(scores)) if scores else float("nan")
 
-    study.optimize(_objective, n_trials=n_trials, n_jobs=n_jobs, show_progress_bar=False)
+    # v3.1.1: CatBoost's C++ runtime segfaults when forked by loky/joblib.
+    # Force n_jobs=1 for CatBoost; CatBoost uses its own thread_count=-1
+    # for parallelism (set in the v3 model registry).
+    optuna_n_jobs = 1 if model_name in _NATIVE_THREAD_MODELS_V3 else n_jobs
+    study.optimize(_objective, n_trials=n_trials, n_jobs=optuna_n_jobs, show_progress_bar=False)
     n_complete = sum(1 for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE)
     if n_complete == 0:
         raise RuntimeError(

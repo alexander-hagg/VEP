@@ -287,3 +287,19 @@ These 5 questions do not block the v3 plan; the v3 plan is implementable as writ
 2. An honest readout (V3_CV_SPLITTER=position_ssp): the per-class 3-tuple on the position-disjoint outer CV; macro-F1 should be ~4-5 pp lower than the v2 v-actual readout (the v2 E1 inflation).
 
 **Risk:** StratifiedGroupKFold may produce slightly unbalanced folds when position groups are small.  The v3 species-transfer CV mitigates this by reporting the per-fold class counts in the results.csv (already implemented in v3.0.0); the user should inspect the per-fold class distribution if a fold has 0 LoF rows.  If folds are too unbalanced, the user can fall back to V3_CV_SPLITTER=plain for that PDB.
+
+---
+
+## 12. v3.1.1 patch (2026-06-16) — CatBoost fork-safety guard
+
+**Change:** add ``_NATIVE_THREAD_MODELS_V3 = {'catboost'}`` to [`vep/training/v3/cross_validation.py`](vep/training/v3/cross_validation.py:1) and force ``study.optimize(n_jobs=1)`` for CatBoost in both ``nested_cv_v3`` and ``species_transfer_cv_v3``.  CatBoost uses its own ``thread_count=-1`` for parallelism (set in the v3 model registry at [`vep/training/v3/model_registry.py`](vep/training/v3/model_registry.py:391)), so it does not lose wall-clock.
+
+**Why:** the v3 path inherited the same Optuna ``n_jobs=64`` from the bash script as the v2 path, but did NOT add the ``_NATIVE_THREAD_MODELS`` guard that the v2 path documents at [`vep/training/cross_validation.py:725-734`](vep/training/cross_validation.py:725).  CatBoost's C++ runtime segfaults when forked by loky/joblib (the multiprocessing backend Optuna uses for ``study.optimize(n_jobs=N)``).  This caused a segfault on the HPC (job 156302, 2026-06-16, exit code 139 = 128 + SIGSEGV) during the CatBoost trial of the v3 ablation run on PDB 6WTH_6BQN.
+
+**Where:**
+- [`vep/training/v3/cross_validation.py`](vep/training/v3/cross_validation.py:1) — added ``_NATIVE_THREAD_MODELS_V3 = {'catboost'}`` at module level; added ``optuna_n_jobs = 1 if model_name in _NATIVE_THREAD_MODELS_V3 else n_jobs`` before both ``study.optimize(...)`` calls (in ``nested_cv_v3`` and ``species_transfer_cv_v3``).
+- [`scripts/zooimprovement/tests/test_v3.py`](scripts/zooimprovement/tests/test_v3.py:1) — added ``TestV3CatBoostForkSafety`` with 3 tests: (1) CatBoost is in the guard set, (2) the other 9 models are NOT in the guard set, (3) both ``nested_cv_v3`` and ``species_transfer_cv_v3`` reference the guard set and compute ``optuna_n_jobs``.
+
+**Acceptance check:** ``pytest scripts/zooimprovement/tests/test_v3.py -v --no-cov`` → 20 passed (17 original + 3 new v3.1.1 tests).  The failed HPC job (``sbatch --export=PDB_ID=6WTH_6BQN,PSEUDO_RESOLUTION=1,V3_TAG=v3_hpc_ablation scripts/hpc/hpc_ablation_v3.sh``) should now complete without segfault.
+
+**Risk:** CatBoost's HP search is now sequential (one trial at a time) instead of parallel (64 trials in parallel).  For 50 trials × 5 outer folds × 3 seeds × 10 models, the CatBoost wall-clock is roughly 50 × 5 × 3 × ~5 s/trial = ~3750 s = ~1 h per (PDB, script).  This is acceptable because CatBoost uses its own ``thread_count=-1`` for parallelism within each trial (the per-trial wall-clock is ~5 s on 64 cores, vs ~30 s on 1 core).  The other 9 models keep their parallel Optuna HP search (``n_jobs=64``).

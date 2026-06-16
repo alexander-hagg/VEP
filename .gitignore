@@ -19,7 +19,7 @@ wheels/
 *.egg-info/
 .installed.cfg
 *.egg
-
+qdrant_storage
 # Virtual environments
 .venv/
 venv/

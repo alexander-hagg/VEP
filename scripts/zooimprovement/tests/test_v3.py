@@ -526,6 +526,63 @@ class TestV31SpeciesTransferGroupKey:
             assert np.isfinite(r.macro_f1)
 
 
+class TestV3CatBoostForkSafety:
+    """v3.1.1: CatBoost's C++ runtime segfaults when forked by loky/joblib.
+
+    The v3 path inherited the same Optuna ``n_jobs=64`` from the bash
+    script as the v2 path, but did NOT add the ``_NATIVE_THREAD_MODELS``
+    guard.  v3.1.1 adds the guard; CatBoost uses its own
+    ``thread_count=-1`` for parallelism (set in the v3 model registry),
+    so it does not lose wall-clock.
+
+    These tests verify the v3.1.1 guard by inspecting the
+    ``_NATIVE_THREAD_MODELS_V3`` set and the ``optuna_n_jobs`` logic in
+    ``nested_cv_v3`` and ``species_transfer_cv_v3``.
+    """
+
+    def test_v311_catboost_in_native_thread_models(self):
+        """CatBoost is in the v3.1.1 native-thread-models guard set."""
+        from vep.training.v3.cross_validation import _NATIVE_THREAD_MODELS_V3
+        assert "catboost" in _NATIVE_THREAD_MODELS_V3, (
+            "v3.1.1: CatBoost must be in _NATIVE_THREAD_MODELS_V3 to avoid "
+            "the loky/joblib fork segfault.  See vep/training/v3/cross_validation.py."
+        )
+
+    def test_v311_other_models_not_in_native_thread_models(self):
+        """The other 9 v3 models are NOT in the guard set (they are safe under fork)."""
+        from vep.training.v3.cross_validation import _NATIVE_THREAD_MODELS_V3
+        for name in (
+            "logistic_regression", "svm_rbf", "svm_linear", "random_forest",
+            "lightgbm", "knn", "mlp", "gaussian_nb", "xgboost",
+        ):
+            assert name not in _NATIVE_THREAD_MODELS_V3, (
+                f"v3.1.1: {name!r} should NOT be in _NATIVE_THREAD_MODELS_V3 "
+                f"(only CatBoost is known to segfault under fork)."
+            )
+
+    def test_v311_catboost_uses_n_jobs_1_for_optuna(self):
+        """When the model is CatBoost, the v3.1.1 guard forces optuna_n_jobs=1.
+
+        This is a structural test: we verify the guard logic by reading
+        the source of nested_cv_v3 and _train_and_evaluate_condition_v3
+        (the helper that species_transfer_cv_v3 delegates to) and
+        checking that the optuna_n_jobs line is present.
+        """
+        import inspect
+        from vep.training.v3 import cross_validation as cv3
+        nested_src = inspect.getsource(cv3.nested_cv_v3)
+        helper_src = inspect.getsource(cv3._train_and_evaluate_condition_v3)
+        for label, src in (("nested_cv_v3", nested_src), ("_train_and_evaluate_condition_v3", helper_src)):
+            assert "_NATIVE_THREAD_MODELS_V3" in src, (
+                f"v3.1.1: {label} must reference _NATIVE_THREAD_MODELS_V3 "
+                f"to apply the CatBoost fork-safety guard."
+            )
+            assert "optuna_n_jobs" in src, (
+                f"v3.1.1: {label} must compute optuna_n_jobs from the guard set."
+            )
+
+
+
 class TestV3OutputCanonicalLabels:
     """Every v3 prediction is in canonical {-1, 0, +1} form, not in the XGBoost-internal
     {0, 1, 2} form.
