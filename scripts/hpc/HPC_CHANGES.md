@@ -47,7 +47,7 @@ The 5 changes are listed in implementation order. Each change has the same five 
 
 **Acceptance check:** the v2 smoke run's per-class table for XGBoost/combined should show **LoF F1 ≥ 0.20** on the mixed test split (v1 = 0.056). If it stays at 0.05-0.10, the `sample_weight` is not being threaded into XGBoost's `fit(...)`.
 
-**Risk:** KNN's `sample_weight` requires scikit-learn ≥ 1.3. Verify [environment.yml](../../environment.yml) pins `scikit-learn>=1.3` (paper.tex line 380 already states "scikit-learn (≥1.3)"). If the v2 run sees a `TypeError: fit() got an unexpected keyword argument 'sample_weight'` on KNN, the safe fallback is to silently no-op for KNN and emit a log line.
+**Risk:** `KNeighborsClassifier.fit` does **not** accept `sample_weight` in any released sklearn version (verified against 1.8.0 on 2026-06-16).  Only the `weights` constructor parameter exists on KNN, and that controls prediction-time distance weighting, not training-time sample weighting.  The v2 helper at [`vep/training/cross_validation.py:633`](vep/training/cross_validation.py:633) probes the final-step's `fit` signature and silently drops `sample_weight` for KNN (with a one-line `[vep] dropping sample_weight for KNeighborsClassifier …` log), so the run is a no-op for that one estimator rather than aborting.  If genuine class weighting is needed for KNN, wrap an `imblearn` resampler (e.g. `RandomOverSampler`, `SMOTENC`) in a Pipeline *before* the KNN step, or use the `--imbalance smotenc` / `smote_tomek` branches of `make_sample_weight_fn` instead of `inverse`.  (Earlier versions of this risk note claimed KNN gained `sample_weight` support in sklearn ≥ 1.3; that claim was incorrect and has been removed.)
 
 ---
 

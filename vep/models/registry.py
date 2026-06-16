@@ -18,6 +18,7 @@ from sklearn.neural_network import MLPClassifier
 from sklearn.naive_bayes import GaussianNB
 from sklearn.impute import SimpleImputer
 from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import FunctionTransformer
 import lightgbm as lgb
 
 # Optional imports for XGBoost and CatBoost
@@ -167,24 +168,55 @@ if CATBOOST_AVAILABLE:
 # MODEL CONFIGURATION
 # =============================================================================
 
-def _knn_with_imputer_factory(**params) -> Pipeline:
-    """Factory for KNN that wraps a ``SimpleImputer`` around the
-    ``KNeighborsClassifier`` (Fix 4: KNN was failing on the curated
-    306-row suite when any feature column was NaN at the inner fold;
-    see [scripts/hpc/HPC_CHANGES.md](HPC_CHANGES.md) §2.2 risk note).
+def _nan_to_num_safe(X):
+    """Replace NaN/Inf with 0 (used as a NaN-safety step inside the
+    KNN Pipeline so all-NaN columns do not poison the distance
+    computation; see ``_knn_with_imputer_factory``)."""
+    return np.nan_to_num(X, nan=0.0, posinf=0.0, neginf=0.0)
 
-    Median imputation is the same strategy used by the v1
-    ``simple_cross_validation`` Pipeline wrapper at
-    [vep/training/cross_validation.py:758-761](../training/cross_validation.py)
-    and is robust to outliers in the RSMD / ΔΔG feature columns.
+
+def _knn_with_imputer_factory(**params) -> Pipeline:
+    """Factory for KNN that wraps a ``SimpleImputer`` and a
+    NaN-safety ``FunctionTransformer`` around the
+    ``KNeighborsClassifier`` (Fix 4 + Fix 5: KNN was failing on the
+    curated 306-row suite when any feature column was NaN at the
+    inner fold, and the HPC run was aborting with "All 50 Optuna
+    trials failed for knn/combined"; see
+    [scripts/hpc/HPC_CHANGES.md](HPC_CHANGES.md) §2.2 risk note and
+    the ``vep_ablation_curated_156160`` / ``vep_species_curated_*``
+    SLURM error logs).
+
+    The three steps:
+    1. ``SimpleImputer(strategy='median')`` replaces per-column NaN
+       with the column median, computed on the training fold.  This
+       is the v1 behaviour.
+    2. ``FunctionTransformer(_nan_to_num_safe)`` catches the
+       *all-NaN column* edge case: when the inner training fold has
+       no observed values for a given column (e.g. an unmappable
+       structural position in a small inner fold), ``SimpleImputer``
+       leaves that column as NaN, which would then produce NaN
+       distances inside ``KNeighborsClassifier`` and propagate to
+       NaN F1 scores — failing all 50 Optuna trials and aborting the
+       whole species-transfer / ablation run.  ``np.nan_to_num(nan=0)``
+       replaces any leftover NaN with 0 so the distance is well
+       defined.  Median + ``nan_to_num`` is the same defensive
+       strategy used by the v1 ``simple_cross_validation`` Pipeline
+       wrapper at
+       [vep/training/cross_validation.py:758-761](../training/cross_validation.py)
+       and is robust to outliers in the RSMD / ΔΔG feature columns.
+    3. ``KNeighborsClassifier`` runs on a guaranteed-NaN-free
+       feature matrix.
 
     Returning a full ``Pipeline`` (not a bare ``KNeighborsClassifier``)
     means the HP-search trial is a Pipeline — the per-fold model
     persistence via ``joblib.dump(...)`` still pickles the full
-    pipeline.
+    pipeline, and ``sklearn.inspection.permutation_importance`` is
+    Pipeline-aware (it calls ``pipeline.predict`` which re-applies
+    the imputer and nan-safety steps).
     """
     return Pipeline([
         ('imputer', SimpleImputer(strategy='median')),
+        ('nan_safe', FunctionTransformer(_nan_to_num_safe)),
         ('clf', KNeighborsClassifier(**params)),
     ])
 

@@ -542,6 +542,157 @@ def nested_cross_validation(
     return (nested_cv_result, importance_result)
 
 
+# =============================================================================
+# HELPERS
+# =============================================================================
+
+# Module-level set tracking which "dropping sample_weight" warnings
+# have already been printed in this process.  The warning is
+# informational only; we don't want it once per inner fold
+# (= thousands of times across a full v2 species-transfer + ablation
+# run), so we deduplicate by (class name) at module scope.  Tests
+# can reset this set via ``_reset_sample_weight_warnings()``.
+_SAMPLE_WEIGHT_WARNED: set[str] = set()
+
+
+def _warn_sample_weight_dropped_once(class_name: str, detail: str) -> None:
+    """Print a one-time ``[vep] dropping sample_weight for <class>`` line.
+
+    Called from ``_route_fit_kwargs_to_pipeline`` whenever it has to
+    drop ``sample_weight`` because the target estimator's ``fit``
+    does not accept it.  Without this deduplication, the same line
+    would be printed for every Optuna trial × inner fold × condition
+    in the v2 nested CV (= thousands of identical lines per run).
+    """
+    import sys as _sys
+    if class_name in _SAMPLE_WEIGHT_WARNED:
+        return
+    _SAMPLE_WEIGHT_WARNED.add(class_name)
+    print(
+        f"[vep] dropping sample_weight for {class_name} ({detail})",
+        file=_sys.stderr, flush=True,
+    )
+
+
+def _reset_sample_weight_warnings() -> None:
+    """Test helper: clear the deduplication set so warnings re-fire."""
+    _SAMPLE_WEIGHT_WARNED.clear()
+
+
+def _step_accepts_sample_weight(step) -> bool:
+    """Return True iff ``step.fit`` declares a ``sample_weight`` kwarg.
+
+    The check is per-step (and per-installation) because not every
+    classifier in this registry's v2 path accepts ``sample_weight``
+    in its ``fit`` method:
+
+    * ``KNeighborsClassifier.fit`` does **not** accept
+      ``sample_weight`` in any released sklearn version (verified
+      against sklearn 1.8.0, 2026-06-16).  The KNN API exposes only
+      the ``weights`` constructor parameter, which controls
+      *prediction-time* distance weighting, not training-time sample
+      weighting.  Passing ``sample_weight`` therefore raises
+      ``TypeError: KNeighborsClassifier.fit() got an unexpected
+      keyword argument 'sample_weight'``.
+    * ``MLPClassifier.fit`` accepts ``sample_weight`` from
+      sklearn 1.3+.
+    * The gradient boosters (XGBoost / LightGBM / CatBoost) have
+      always accepted ``sample_weight``.
+
+    We therefore probe the actual ``fit`` signature on the running
+    installation and drop ``sample_weight`` for any estimator that
+    does not accept it, matching the v1 fallback semantics
+    ("silently no-op for KNN and emit a log line").
+    """
+    import inspect
+    try:
+        sig = inspect.signature(step.fit)
+    except (AttributeError, TypeError, ValueError):
+        return False
+    return "sample_weight" in sig.parameters
+
+
+def _route_fit_kwargs_to_pipeline(estimator, fit_kwargs):
+    """Remap top-level fit kwargs to the stepname__parameter syntax
+    that ``sklearn.pipeline.Pipeline`` requires in sklearn 1.5+ AND
+    drop kwargs the final step doesn't accept (so we stay
+    forward- and backward-compatible across sklearn versions).
+
+    sklearn 1.5+ removed the implicit routing of ``sample_weight``
+    (and any other classifier-level fit kwarg) through to the
+    final Pipeline step.  Calling ``Pipeline.fit(X, y, sample_weight=w)``
+    now raises::
+
+        ValueError: Pipeline.fit does not accept the sample_weight
+        parameter. You can pass parameters to specific steps of your
+        pipeline using the stepname__parameter format, e.g.
+        ``Pipeline.fit(X, y, logisticregression__sample_weight=sample_weight)``.
+
+    Separately, ``KNeighborsClassifier.fit`` does not accept
+    ``sample_weight`` in any released sklearn version (verified
+    against sklearn 1.8.0, 2026-06-16) — only the ``weights``
+    constructor parameter exists, and that controls *prediction-time*
+    distance weighting, not training-time sample weighting.  We
+    probe the final step's signature and drop ``sample_weight`` if
+    it is not accepted, matching the v1 fallback semantics
+    ("silently no-op for KNN and emit a log line").  If genuine
+    class weighting is needed for KNN, use ``imblearn`` (e.g.
+    ``RandomOverSampler`` / ``SMOTE`` variants) wrapped in a
+    Pipeline *before* the KNN, or use the ``smotenc`` /
+    ``smote_tomek`` branches of ``make_sample_weight_fn``.
+
+    For a bare estimator (XGBoost, LightGBM, CatBoost, MLP, …) the
+    kwargs are returned unchanged (after the per-step signature
+    check).
+
+    Parameters
+    ----------
+    estimator : object
+        The estimator that will be ``fit(...)``.
+    fit_kwargs : dict
+        The kwargs to pass to ``fit``.  Currently only
+        ``sample_weight`` is recognised; the function is a no-op for
+        any other key (those are still passed through unchanged).
+
+    Returns
+    -------
+    dict
+        ``fit_kwargs`` with ``sample_weight`` renamed to
+        ``<last_step_name>__sample_weight`` when ``estimator`` is a
+        ``Pipeline`` AND the final step accepts it; otherwise
+        ``sample_weight`` is dropped (with a one-line stderr log).
+        Other keys are passed through unchanged.
+    """
+    if not fit_kwargs:
+        return dict(fit_kwargs)
+    out = dict(fit_kwargs)
+    if isinstance(estimator, Pipeline):
+        last_step_name, last_step = estimator.steps[-1]
+        accepts = _step_accepts_sample_weight(last_step)
+        if not accepts and "sample_weight" in out:
+            _warn_sample_weight_dropped_once(
+                type(last_step).__name__,
+                "KNeighborsClassifier.fit() does not accept "
+                "sample_weight; the v2 --imbalance inverse strategy "
+                "is a no-op for this estimator.  Use imblearn for "
+                "KNN-style class weighting if needed.",
+            )
+            out.pop("sample_weight", None)
+        elif "sample_weight" in out:
+            sw = out.pop("sample_weight")
+            out[f"{last_step_name}__sample_weight"] = sw
+    else:
+        # Bare estimator — only drop sample_weight if the signature
+        # also rejects it (defence-in-depth for older sklearn).
+        if not _step_accepts_sample_weight(estimator) and "sample_weight" in out:
+            _warn_sample_weight_dropped_once(
+                type(estimator).__name__,
+                f"{type(estimator).__name__}.fit() does not accept sample_weight",
+            )
+            out.pop("sample_weight", None)
+    return out
+
+
 def _optimize_hyperparameters(
     X: np.ndarray,
     y: np.ndarray,
@@ -630,7 +781,15 @@ def _optimize_hyperparameters(
                     except Exception:
                         fold_fit_kwargs = {}
                 try:
-                    m.fit(X[tr_idx], y[tr_idx], **fold_fit_kwargs)
+                    # sklearn 1.5+ removed implicit ``sample_weight``
+                    # routing through ``Pipeline.fit``; remap to the
+                    # stepname__parameter syntax for Pipeline models
+                    # (KNN is the only Pipeline model in v2; see
+                    # ``_route_fit_kwargs_to_pipeline``).
+                    m.fit(
+                        X[tr_idx], y[tr_idx],
+                        **_route_fit_kwargs_to_pipeline(m, fold_fit_kwargs),
+                    )
                     preds = m.predict(X[val_idx])
                     if _SKLEARN_SCORING == "f1_macro":
                         score = _f1_inner(
@@ -645,8 +804,38 @@ def _optimize_hyperparameters(
                         score = _f1_inner(
                             y[val_idx], preds, average="macro", zero_division=0
                         )
+                    # NaN safety: if the model returned NaN predictions
+                    # (e.g. KNN distance was NaN on an all-NaN test
+                    # column) the F1 macro with zero_division=0 is
+                    # still NaN because the per-class sums are NaN.
+                    # Treat the fold as failed so Optuna's "value nan
+                    # is not acceptable" warning can be tracked down
+                    # via the per-fold log below.
+                    if not np.isfinite(score):
+                        raise ValueError(
+                            f"Non-finite score {score!r} from "
+                            f"{model_name}/{encoding} on inner fold "
+                            f"(preds[:5]={np.asarray(preds).ravel()[:5]!r}, "
+                            f"y_true[:5]={y[val_idx][:5]!r})"
+                        )
                     scores.append(float(score))
-                except Exception:
+                except Exception as _exc:
+                    # Surface the real per-fold exception in the .err log
+                    # so the next smoke run makes the KNN / MLP / NB
+                    # root cause visible (was previously swallowed by
+                    # the bare ``except Exception``).  Print to stderr
+                    # directly because the surrounding
+                    # ``warnings.catch_warnings(simplefilter='ignore')``
+                    # block would suppress ``warnings.warn``.
+                    import sys as _sys
+                    import traceback as _tb
+                    print(
+                        f"[vep] inner-fold failure for "
+                        f"{model_name}/{encoding}: "
+                        f"{type(_exc).__name__}: {_exc}",
+                        file=_sys.stderr, flush=True,
+                    )
+                    _tb.print_exc(file=_sys.stderr)
                     scores.append(float("nan"))
             mean_score = float(np.nanmean(scores)) if scores else float("nan")
 
@@ -1287,7 +1476,14 @@ def _train_and_evaluate_condition(
             if verbose:
                 print(f"    Warning: fit_kwargs_fn failed for {condition}: {exc}")
             fit_kwargs = {}
-    model.fit(X_train_scaled, y_train, **fit_kwargs)
+    # sklearn 1.5+ removed implicit ``sample_weight`` routing through
+    # ``Pipeline.fit``; remap to the stepname__parameter syntax for
+    # Pipeline models (KNN is the only Pipeline model in v2; see
+    # ``_route_fit_kwargs_to_pipeline``).
+    model.fit(
+        X_train_scaled, y_train,
+        **_route_fit_kwargs_to_pipeline(model, fit_kwargs),
+    )
     
     # Predict on human test set
     y_pred = model.predict(X_test_scaled)

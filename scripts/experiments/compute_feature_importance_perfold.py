@@ -151,6 +151,17 @@ def compute_perfold_importance(
         df, encoding, wt_sequences, verbose=0
     )
 
+    # Sequence-based encodings (ordinal, onehot, fullseq) return
+    # ``feature_names is None`` because the per-position columns
+    # don't have human-readable names.  Generate default positional
+    # names so the permutation JSON is still usable downstream (the
+    # importance values are valid; the names are just f0..f{N-1}).
+    if feature_names is None:
+        feature_names = [f"f{i}" for i in range(n_features)]
+        if verbose:
+            print(f"  [{tag}] Encoder returned no feature names; "
+                  f"using default positional names (f0..f{n_features - 1})")
+
     human_mask = species == 'human'
     mouse_mask = species == 'mouse'
     human_indices = np.where(human_mask)[0]
