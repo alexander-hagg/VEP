@@ -583,6 +583,141 @@ class TestV3CatBoostForkSafety:
 
 
 
+class TestV312ModelSaving:
+    """v3.1.2: the v3 path saves fitted per-fold models when save_models=True.
+
+    These tests verify the v3.1.2 fix for the model-saving bug:
+    - V3ConditionFoldResult has a `model` field and a `model_path` field.
+    - _train_and_evaluate_condition_v3 accepts save_models and model_save_dir.
+    - nested_cv_v3 accepts save_models and model_save_dir.
+    - species_transfer_cv_v3 accepts save_models and model_save_dir.
+    - When save_models=False (the default), no model is saved.
+    """
+
+    def test_v312_v3_condition_fold_result_has_model_field(self):
+        """V3ConditionFoldResult has a `model` field and a `model_path` field."""
+        from vep.training.v3.cross_validation import V3ConditionFoldResult
+        import dataclasses
+        field_names = {f.name for f in dataclasses.fields(V3ConditionFoldResult)}
+        assert "model" in field_names, (
+            "v3.1.2: V3ConditionFoldResult must have a `model` field to support save_models."
+        )
+        assert "model_path" in field_names, (
+            "v3.1.2: V3ConditionFoldResult must have a `model_path` field to support save_models."
+        )
+
+    def test_v312_helper_accepts_save_models(self):
+        """_train_and_evaluate_condition_v3 accepts save_models and model_save_dir."""
+        import inspect
+        from vep.training.v3 import cross_validation as cv3
+        sig = inspect.signature(cv3._train_and_evaluate_condition_v3)
+        assert "save_models" in sig.parameters, (
+            "v3.1.2: _train_and_evaluate_condition_v3 must accept save_models."
+        )
+        assert "model_save_dir" in sig.parameters, (
+            "v3.1.2: _train_and_evaluate_condition_v3 must accept model_save_dir."
+        )
+
+    def test_v312_nested_cv_v3_accepts_save_models(self):
+        """nested_cv_v3 accepts save_models and model_save_dir."""
+        import inspect
+        from vep.training.v3 import cross_validation as cv3
+        sig = inspect.signature(cv3.nested_cv_v3)
+        assert "save_models" in sig.parameters, (
+            "v3.1.2: nested_cv_v3 must accept save_models."
+        )
+        assert "model_save_dir" in sig.parameters, (
+            "v3.1.2: nested_cv_v3 must accept model_save_dir."
+        )
+
+    def test_v312_species_transfer_cv_v3_accepts_save_models(self):
+        """species_transfer_cv_v3 accepts save_models and model_save_dir."""
+        import inspect
+        from vep.training.v3 import cross_validation as cv3
+        sig = inspect.signature(cv3.species_transfer_cv_v3)
+        assert "save_models" in sig.parameters, (
+            "v3.1.2: species_transfer_cv_v3 must accept save_models."
+        )
+        assert "model_save_dir" in sig.parameters, (
+            "v3.1.2: species_transfer_cv_v3 must accept model_save_dir."
+        )
+
+    def test_v312_save_models_false_does_not_save(self, tmp_path):
+        """When save_models=False (the default), no model is saved."""
+        from vep.training.v3.cross_validation import _train_and_evaluate_condition_v3
+        rng = np.random.RandomState(42)
+        n_human = 21
+        n_mouse = 18
+        X = rng.normal(0, 1, (n_human + n_mouse, 5))
+        y_h = np.tile(np.array([-1, 0, 1], dtype=np.int64), n_human // 3)
+        y_m = np.tile(np.array([-1, 0, 1], dtype=np.int64), n_mouse // 3)
+        y = np.concatenate([y_h, y_m])
+        X_tr, X_te = X[:n_human], X[n_human:]
+        y_tr, y_te = y[:n_human], y[n_human:]
+        result = _train_and_evaluate_condition_v3(
+            X_train=X_tr, y_train_canonical=y_tr,
+            X_test=X_te, y_test_canonical=y_te,
+            model_name="logistic_regression",
+            encoding="combined",
+            imbalance_strategy="cost_sensitive",
+            inner_metric="macro_f1",
+            n_trials=2, n_inner=2, seed=42, n_jobs=1,
+            save_models=False,  # <-- the default
+            model_save_dir=tmp_path,
+        )
+        assert result.model is None, (
+            "v3.1.2: when save_models=False, result.model must be None."
+        )
+        assert result.model_path is None, (
+            "v3.1.2: when save_models=False, result.model_path must be None."
+        )
+        # No files should be created in tmp_path.
+        assert list(tmp_path.iterdir()) == [], (
+            f"v3.1.2: when save_models=False, no files should be created in tmp_path; "
+            f"found {list(tmp_path.iterdir())}"
+        )
+
+    def test_v312_save_models_true_saves_model(self, tmp_path):
+        """When save_models=True, the fitted model is saved to disk via joblib.dump."""
+        from joblib import load as joblib_load
+        from vep.training.v3.cross_validation import _train_and_evaluate_condition_v3
+        rng = np.random.RandomState(42)
+        n_human = 21
+        n_mouse = 18
+        X = rng.normal(0, 1, (n_human + n_mouse, 5))
+        y_h = np.tile(np.array([-1, 0, 1], dtype=np.int64), n_human // 3)
+        y_m = np.tile(np.array([-1, 0, 1], dtype=np.int64), n_mouse // 3)
+        y = np.concatenate([y_h, y_m])
+        X_tr, X_te = X[:n_human], X[n_human:]
+        y_tr, y_te = y[:n_human], y[n_human:]
+        result = _train_and_evaluate_condition_v3(
+            X_train=X_tr, y_train_canonical=y_tr,
+            X_test=X_te, y_test_canonical=y_te,
+            model_name="logistic_regression",
+            encoding="combined",
+            imbalance_strategy="cost_sensitive",
+            inner_metric="macro_f1",
+            n_trials=2, n_inner=2, seed=42, n_jobs=1,
+            save_models=True,
+            model_save_dir=tmp_path,
+            model_filename_prefix="test_",
+        )
+        assert result.model is not None, (
+            "v3.1.2: when save_models=True, result.model must be the fitted model."
+        )
+        assert result.model_path is not None, (
+            "v3.1.2: when save_models=True, result.model_path must be set."
+        )
+        assert Path(result.model_path).exists(), (
+            f"v3.1.2: the saved model file {result.model_path} must exist."
+        )
+        # Verify the saved model can be loaded back.
+        loaded_model = joblib_load(result.model_path)
+        assert hasattr(loaded_model, "predict"), (
+            "v3.1.2: the loaded model must have a predict method."
+        )
+
+
 class TestV3OutputCanonicalLabels:
     """Every v3 prediction is in canonical {-1, 0, +1} form, not in the XGBoost-internal
     {0, 1, 2} form.

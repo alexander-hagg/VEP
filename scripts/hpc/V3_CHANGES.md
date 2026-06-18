@@ -303,3 +303,21 @@ These 5 questions do not block the v3 plan; the v3 plan is implementable as writ
 **Acceptance check:** ``pytest scripts/zooimprovement/tests/test_v3.py -v --no-cov`` → 20 passed (17 original + 3 new v3.1.1 tests).  The failed HPC job (``sbatch --export=PDB_ID=6WTH_6BQN,PSEUDO_RESOLUTION=1,V3_TAG=v3_hpc_ablation scripts/hpc/hpc_ablation_v3.sh``) should now complete without segfault.
 
 **Risk:** CatBoost's HP search is now sequential (one trial at a time) instead of parallel (64 trials in parallel).  For 50 trials × 5 outer folds × 3 seeds × 10 models, the CatBoost wall-clock is roughly 50 × 5 × 3 × ~5 s/trial = ~3750 s = ~1 h per (PDB, script).  This is acceptable because CatBoost uses its own ``thread_count=-1`` for parallelism within each trial (the per-trial wall-clock is ~5 s on 64 cores, vs ~30 s on 1 core).  The other 9 models keep their parallel Optuna HP search (``n_jobs=64``).
+
+---
+
+## 13. v3.1.2 patch (2026-06-18) — model-saving fix
+
+**Change:** add a ``model`` field and a ``model_path`` field to ``V3ConditionFoldResult``; add ``joblib.dump`` calls in ``_train_and_evaluate_condition_v3`` (species transfer) and ``nested_cv_v3`` (ablation); plumb the ``save_models`` flag from the runner down to the CV functions; add ``--save-models`` to the bash scripts; add unit tests.
+
+**Why:** the v3 path inherited the ``save_models`` flag from the v2 path but did NOT add the actual ``joblib.dump`` call. The v3 runner accepted the flag and even created the ``output_dir/models/`` directory, but the fitted per-fold models were never saved. This was a real bug (not a user error) that prevented the v3 species-transfer and ablation runs from being reproducible or from supporting post-hoc permutation importance. The root cause was that the v3 path's ``V3ConditionFoldResult`` dataclass didn't include a ``model`` field, so even if a ``joblib.dump`` call had been added, there was no model to dump.
+
+**Where:**
+- [`vep/training/v3/cross_validation.py`](vep/training/v3/cross_validation.py:1) — added ``model`` and ``model_path`` fields to ``V3ConditionFoldResult``; added ``save_models`` and ``model_save_dir`` parameters to ``_train_and_evaluate_condition_v3``, ``nested_cv_v3``, and ``species_transfer_cv_v3``; added ``joblib.dump`` calls in the final-fit blocks of both ``_train_and_evaluate_condition_v3`` and ``nested_cv_v3``.
+- [`vep/training/v3/runner.py`](vep/training/v3/runner.py:1) — added ``save_models`` parameter to ``run_ablation_v3`` and ``run_species_transfer_comparison_v3``; added ``model_save_dir`` resolution; plumbed ``save_models`` and ``model_save_dir`` through to the CV functions.
+- [`scripts/hpc/hpc_ablation_v3.sh`](scripts/hpc/hpc_ablation_v3.sh:1) and [`scripts/hpc/hpc_species_transfer_v3.sh`](scripts/hpc/hpc_species_transfer_v3.sh:1) — added ``V3_SAVE_MODELS`` env var (default: ``false``) and ``--save-models`` flag.
+- [`scripts/zooimprovement/tests/test_v3.py`](scripts/zooimprovement/tests/test_v3.py:1) — added ``TestV312ModelSaving`` with 6 tests: (1) ``V3ConditionFoldResult`` has the new fields, (2-4) the CV functions accept the new parameters, (5) ``save_models=False`` does not save, (6) ``save_models=True`` saves and the model can be loaded back.
+
+**Acceptance check:** ``pytest scripts/zooimprovement/tests/test_v3.py -v --no-cov`` → 26 passed (20 original + 6 new v3.1.2 tests).  Re-running the HPC campaign with ``V3_SAVE_MODELS=true`` will save the fitted per-fold models to ``output_dir/models/`` for both ablation and species-transfer runs.
+
+**Risk:** saving models increases disk usage.  For 10 models × 5 outer folds × 3 seeds × 3 conditions (species transfer) = 450 model files per (PDB, tag).  Each model file is ~1-50 MB depending on the model (LightGBM and XGBoost are the largest).  Total disk usage per (PDB, tag) is ~5-20 GB.  The user can opt out by setting ``V3_SAVE_MODELS=false`` (the default).

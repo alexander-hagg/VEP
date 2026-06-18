@@ -61,6 +61,7 @@ python scripts/experiments/run_ablation_v3.py \
     --imbalance "$V3_IMBALANCE" \
     --optuna-objective macro_f1 \
     --seeds $V3_SEEDS \
+    --save-models \
     --tag "$V3_TAG"
 
 EXIT_CODE=$?

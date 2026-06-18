@@ -276,6 +276,8 @@ def nested_cv_v3(
     n_jobs: int = 1,
     verbose: bool = False,
     return_models: bool = False,
+    save_models: bool = False,
+    model_save_dir: Optional[Path] = None,
 ) -> pd.DataFrame | Tuple[pd.DataFrame, list]:
     """v3 nested CV with Optuna HP search and per-model imbalance strategy.
 
@@ -410,6 +412,15 @@ def nested_cv_v3(
             _fit_v3_model(final_model, X_tr, y_tr_canonical, model_name, imbalance_strategy)
             y_pred_canonical, y_proba = _predict_v3_model(final_model, X_te, model_name)
 
+        # v3.1.2: optionally save the fitted model to disk via joblib.dump.
+        model_path: Optional[str] = None
+        if save_models and model_save_dir is not None:
+            from joblib import dump as _joblib_dump
+            model_save_dir.mkdir(parents=True, exist_ok=True)
+            model_filename = f"{model_name}_seed{seed}_fold{fold_idx}_{int(time.time() * 1000)}.joblib"
+            model_path = str(model_save_dir / model_filename)
+            _joblib_dump(final_model, model_path)
+
         metrics = compute_metrics_v3(y_te_canonical, y_pred_canonical, y_proba)
 
         rows.append({
@@ -428,6 +439,7 @@ def nested_cv_v3(
             "test_class_counts": json.dumps(
                 {int(c): int(count) for c, count in zip(*np.unique(y_te_canonical, return_counts=True))}
             ),
+            "model_path": model_path if model_path else "",
         })
         fitted_models.append(final_model)
         if verbose:
@@ -494,6 +506,11 @@ class V3ConditionFoldResult:
     y_true_canonical: Optional[List[int]] = None
     y_pred_canonical: Optional[List[int]] = None
     y_proba: Optional[List[List[float]]] = None
+    # v3.1.2: the fitted model object (None unless save_models=True).
+    # When save_models=True, the runner calls joblib.dump on this object
+    # and stores the path in model_path.
+    model: Optional[Any] = None
+    model_path: Optional[str] = None
 
 
 def _train_and_evaluate_condition_v3(
@@ -509,6 +526,9 @@ def _train_and_evaluate_condition_v3(
     n_inner: int,
     seed: int,
     n_jobs: int,
+    save_models: bool = False,
+    model_save_dir: Optional[Path] = None,
+    model_filename_prefix: str = "",
 ) -> V3ConditionFoldResult:
     """Run HP search + final fit for one (seed, fold, condition).
 
@@ -581,6 +601,18 @@ def _train_and_evaluate_condition_v3(
 
     metrics = compute_metrics_v3(y_test_canonical, y_pred_canonical, y_proba)
 
+    # v3.1.2: optionally save the fitted model to disk via joblib.dump.
+    model_path: Optional[str] = None
+    if save_models and model_save_dir is not None:
+        from joblib import dump as _joblib_dump
+        model_save_dir.mkdir(parents=True, exist_ok=True)
+        model_filename = (
+            f"{model_filename_prefix}{model_name}_seed{seed}_"
+            f"{int(time.time() * 1000)}.joblib"
+        )
+        model_path = str(model_save_dir / model_filename)
+        _joblib_dump(final_model, model_path)
+
     return V3ConditionFoldResult(
         seed=seed,
         fold_idx=-1,  # set by caller
@@ -601,6 +633,8 @@ def _train_and_evaluate_condition_v3(
         y_true_canonical=[int(v) for v in y_test_canonical],
         y_pred_canonical=[int(v) for v in y_pred_canonical],
         y_proba=y_proba.tolist() if y_proba is not None else None,
+        model=final_model if save_models else None,
+        model_path=model_path,
     )
 
 
@@ -619,6 +653,8 @@ def species_transfer_cv_v3(
     imbalance_strategy: str = "none",
     inner_metric: str = "macro_f1",
     groups: Optional[np.ndarray] = None,
+    save_models: bool = False,
+    model_save_dir: Optional[Path] = None,
     verbose: bool = False,
 ) -> List[V3ConditionFoldResult]:
     """v3 species-transfer CV — three conditions, shared human test fold.
@@ -727,6 +763,9 @@ def species_transfer_cv_v3(
                 imbalance_strategy=imbalance_strategy, inner_metric=inner_metric,
                 n_trials=n_trials, n_inner=n_inner_folds,
                 seed=seed * 1000 + fold_idx, n_jobs=n_jobs,
+                save_models=save_models,
+                model_save_dir=model_save_dir,
+                model_filename_prefix=f"human_only_fold{fold_idx}_",
             )
             res_h.fold_idx = fold_idx
             res_h.condition = "human_only"
@@ -740,6 +779,9 @@ def species_transfer_cv_v3(
                 imbalance_strategy=imbalance_strategy, inner_metric=inner_metric,
                 n_trials=n_trials, n_inner=n_inner_folds,
                 seed=seed * 1000 + fold_idx + 100, n_jobs=n_jobs,
+                save_models=save_models,
+                model_save_dir=model_save_dir,
+                model_filename_prefix=f"mouse_only_fold{fold_idx}_",
             )
             res_m.fold_idx = fold_idx
             res_m.condition = "mouse_only"
@@ -755,6 +797,9 @@ def species_transfer_cv_v3(
                 imbalance_strategy=imbalance_strategy, inner_metric=inner_metric,
                 n_trials=n_trials, n_inner=n_inner_folds,
                 seed=seed * 1000 + fold_idx + 200, n_jobs=n_jobs,
+                save_models=save_models,
+                model_save_dir=model_save_dir,
+                model_filename_prefix=f"mixed_fold{fold_idx}_",
             )
             res_x.fold_idx = fold_idx
             res_x.condition = "mixed"

@@ -248,6 +248,7 @@ def run_ablation_v3(
     imbalance: str = "cost_sensitive",
     optuna_objective: str = "macro_f1",
     tag: str = "v3_default",
+    save_models: bool = False,
 ) -> pd.DataFrame:
     """Run the v3 ablation over a ``(model, encoding)`` grid.
 
@@ -304,6 +305,8 @@ def run_ablation_v3(
         output_dir = RESULTS_DIR / "zooimprovement_hpc_v3" / "ablation" / pdb_id / tag
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
+    # v3.1.2: model save directory (only created if save_models=True).
+    model_save_dir = output_dir / "models" if save_models else None
 
     # Load data.
     df = load_mutation_data(source=data_source)
@@ -347,6 +350,8 @@ def run_ablation_v3(
                     seed=seed,
                     n_jobs=n_jobs,
                     verbose=(verbose >= 1),
+                    save_models=save_models,
+                    model_save_dir=model_save_dir,
                 )
                 df_fold.insert(0, "seed", seed)
                 df_fold.insert(0, "model", model_name)
@@ -483,8 +488,8 @@ def run_species_transfer_comparison_v3(
         output_dir = RESULTS_DIR / "zooimprovement_hpc_v3" / "species_transfer" / pdb_id / tag
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-    if save_models:
-        (output_dir / "models").mkdir(exist_ok=True)
+    # v3.1.2: model save directory (only created if save_models=True).
+    model_save_dir = output_dir / "models" if save_models else None
 
     # Load data.
     df = load_mutation_data(source=data_sources[0])
@@ -549,6 +554,8 @@ def run_species_transfer_comparison_v3(
                 imbalance_strategy=imbalance,
                 inner_metric=optuna_objective,
                 groups=groups,
+                save_models=save_models,
+                model_save_dir=model_save_dir,
                 verbose=(verbose >= 1),
             )
             cell_elapsed = time.time() - t0

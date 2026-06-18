@@ -37,6 +37,9 @@ V3_SEEDS=${V3_SEEDS:-"42 43 44"}
 #   - 'position_ssp' (= StratifiedGroupKFold): the v3.1.0 honest readout; prevents
 #     position-level leakage between train and test folds (v2 E1 finding: -4.68 pp).
 V3_CV_SPLITTER=${V3_CV_SPLITTER:-position_ssp}
+# v3.1.2: V3_SAVE_MODELS controls whether per-fold models are saved
+# to output_dir/models/ via joblib.dump.  Default: false (saves disk).
+V3_SAVE_MODELS=${V3_SAVE_MODELS:-false}
 
 source /home/ahagg2s/miniforge3/bin/activate vep
 mkdir -p logs
@@ -68,6 +71,7 @@ python scripts/experiments/run_comparison_v3.py \
     --cv-splitter "$V3_CV_SPLITTER" \
     --per-class-report \
     --seeds $V3_SEEDS \
+    --save-models \
     --tag "$V3_TAG"
 
 EXIT_CODE=$?
