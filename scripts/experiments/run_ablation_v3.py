@@ -94,6 +94,8 @@ def parse_args() -> argparse.Namespace:
                    help="Tag for the output subfolder (default: v3_default).")
     p.add_argument("--quick", action="store_true",
                    help="Quick mode: 1 seed × 3 trials × 3-fold outer × 2-fold inner.")
+    p.add_argument("--save-models", action="store_true", default=False,
+                   help="Save per-fold models to output_dir/models/ via joblib.dump (v3.1.2).")
     p.add_argument("--verbose", type=int, default=0, help="0=quiet, 1=per-fold, 2=per-trial.")
     return p.parse_args()
 
@@ -127,6 +129,7 @@ def main() -> int:
         imbalance=args.imbalance,
         optuna_objective=args.optuna_objective,
         tag=args.tag,
+        save_models=args.save_models,
     )
     elapsed = time.time() - t0
     print(f"\nv3 ablation total wall-clock: {elapsed:.1f} s")
