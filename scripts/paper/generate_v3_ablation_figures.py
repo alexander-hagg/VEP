@@ -1,0 +1,445 @@
+#!/usr/bin/env python3
+"""
+Generate publication-quality v3 feature-group ablation figures for the ENaC VEP paper.
+
+Reads completed v3 HPC ablation results from
+``results/zooimprovement_hpc_v3/ablation/`` and produces:
+
+  1. ablation_relative_drop.pdf  — Bar chart of ΔF1 (full − drop_*) per model
+  2. ablation_single_group.pdf   — Bar chart of F1 for only_* conditions per model
+  3. ablation_heatmap.pdf        — Heatmap of all 7 conditions × 10 models
+
+These figures mirror the v2 ablation figures produced by
+``scripts/zooimprovement/cluster/analyze_ablation_results.py``.
+
+Usage
+-----
+    python scripts/paper/generate_v3_ablation_figures.py
+    python scripts/paper/generate_v3_ablation_figures.py --pdb 6BQN
+    python scripts/paper/generate_v3_ablation_figures.py --output-dir paper/figures/v3
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import matplotlib
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import seaborn as sns
+
+# ── Paths ─────────────────────────────────────────────────────────────
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+DEFAULT_RESULTS_DIR = PROJECT_ROOT / "results" / "zooimprovement_hpc_v3" / "ablation"
+DEFAULT_FIG_DIR = PROJECT_ROOT / "paper" / "figures" / "v3"
+
+# ── Style ─────────────────────────────────────────────────────────────
+sns.set_context("paper", font_scale=1.2)
+sns.set_style("whitegrid")
+plt.rcParams.update({
+    "font.family": "sans-serif",
+    "font.sans-serif": ["DejaVu Sans", "Helvetica", "Arial"],
+    "figure.dpi": 300,
+    "savefig.dpi": 300,
+    "savefig.bbox": "tight",
+    "pdf.fonttype": 42,
+    "ps.fonttype": 42,
+    "axes.labelsize": 11,
+    "xtick.labelsize": 9,
+    "ytick.labelsize": 9,
+})
+
+# ── Label maps ────────────────────────────────────────────────────────
+MODEL_LABELS = {
+    "logistic_regression": "LR",
+    "svm_rbf": "SVM-RBF",
+    "svm_linear": "SVM-Lin",
+    "random_forest": "RF",
+    "lightgbm": "LightGBM",
+    "knn": "KNN",
+    "mlp": "MLP",
+    "gaussian_nb": "GNB",
+    "xgboost": "XGBoost",
+    "catboost": "CatBoost",
+}
+
+MODEL_ORDER = [
+    "logistic_regression", "svm_linear", "svm_rbf", "knn",
+    "gaussian_nb", "mlp", "random_forest", "lightgbm",
+    "xgboost", "catboost",
+]
+
+PDB_LABELS = {
+    "6BQN": "6BQN (αβγ)",
+    "6WTH": "6WTH (αβγ)",
+    "6WTH_6BQN": "6WTH+6BQN",
+}
+
+# Ablation condition labels for display
+CONDITION_LABELS = {
+    "full": "Full",
+    "drop_physicochemical": "−Physicochem.",
+    "drop_structural": "−Structural",
+    "drop_sequential_evolutionary": "−Seq./Evol.",
+    "only_physicochemical": "Physicochem. only",
+    "only_structural": "Structural only",
+    "only_sequential_evolutionary": "Seq./Evol. only",
+}
+
+CONDITION_ORDER = [
+    "full",
+    "drop_physicochemical",
+    "drop_structural",
+    "drop_sequential_evolutionary",
+    "only_physicochemical",
+    "only_structural",
+    "only_sequential_evolutionary",
+]
+
+# Drop condition colors (red-ish for ablation, blue-ish for single-group)
+DROP_COLORS = {
+    "full": "#4c72b0",
+    "drop_physicochemical": "#e74c3c",
+    "drop_structural": "#e67e22",
+    "drop_sequential_evolutionary": "#9b59b6",
+}
+
+ONLY_COLORS = {
+    "only_physicochemical": "#2ecc71",
+    "only_structural": "#3498db",
+    "only_sequential_evolutionary": "#f1c40f",
+}
+
+ALL_CONDITION_COLORS = {}
+ALL_CONDITION_COLORS.update(DROP_COLORS)
+ALL_CONDITION_COLORS.update(ONLY_COLORS)
+
+GROUP_LABELS = {
+    "physicochemical": "Physicochemical",
+    "structural": "Structural",
+    "sequential_evolutionary": "Seq./Evol.",
+}
+
+CLASS_LABELS = ["LoF", "NnE", "GoF"]
+
+
+# ── Data loading helpers ──────────────────────────────────────────────
+
+def discover_v3_ablation_dirs(base_dir, pdbs=None, tag="v3_hpc_ablation_featuregroup"):
+    """Return list of (pdb, dir_path) tuples."""
+    if pdbs is None:
+        pdbs = ["6BQN", "6WTH", "6WTH_6BQN"]
+    dirs = []
+    for pdb in pdbs:
+        d = Path(base_dir) / pdb / tag
+        if d.is_dir():
+            dirs.append((pdb, d))
+    return dirs
+
+
+def load_v3_ablation_results(dir_path):
+    """Load results.csv and summary.json from a v3 ablation output dir."""
+    results_csv = Path(dir_path) / "results.csv"
+    summary_json = Path(dir_path) / "summary.json"
+    df = pd.read_csv(results_csv) if results_csv.exists() else pd.DataFrame()
+    summary = {}
+    if summary_json.exists():
+        with open(summary_json) as f:
+            summary = json.load(f)
+    return df, summary
+
+
+def _parse_per_class_f1_json(series):
+    """Parse per_class_f1 JSON strings into a (n_rows, 3) float array."""
+    parsed = []
+    for val in series:
+        try:
+            parsed.append(json.loads(val) if isinstance(val, str) else val)
+        except (json.JSONDecodeError, TypeError):
+            parsed.append([np.nan, np.nan, np.nan])
+    return np.array(parsed, dtype=float)
+
+
+def _save_fig(fig, output_dir, name):
+    """Save a figure as both PDF and PNG."""
+    fig.savefig(output_dir / f"{name}.pdf")
+    fig.savefig(output_dir / f"{name}.png", dpi=300)
+    print(f"  → Saved {output_dir / name}.{{pdf,png}}")
+
+
+def _aggregate_by_condition(df: pd.DataFrame, metric: str = "test_macro_f1"):
+    """Aggregate metric by (model, condition) returning mean and std."""
+    rows = []
+    for (model, cond), grp in df.groupby(["model", "condition"]):
+        vals = grp[metric].dropna()
+        rows.append({
+            "model": model,
+            "condition": cond,
+            "mean": vals.mean(),
+            "std": vals.std(ddof=1) if len(vals) > 1 else 0.0,
+            "n": len(vals),
+        })
+    return pd.DataFrame(rows)
+
+
+# ── Figure 1: Ablation relative drop (ΔF1 = full − drop_*) ────────────
+
+def _fig_ablation_relative_drop(all_data, output_dir):
+    """Bar chart: for each model, show ΔF1 = full − drop_* condition.
+
+    Positive Δ means the full model outperforms the ablated one
+    (i.e., the dropped group contributed positively).
+    """
+    pdbs_order = ["6BQN", "6WTH", "6WTH_6BQN"]
+
+    for pdb in pdbs_order:
+        if pdb not in all_data:
+            continue
+        df = all_data[pdb]["results_df"]
+        agg = _aggregate_by_condition(df)
+        full_means = agg[agg["condition"] == "full"].set_index("model")["mean"]
+
+        fig, ax = plt.subplots(figsize=(12, 5))
+        x = np.arange(len(MODEL_ORDER))
+        width = 0.22
+
+        drop_conditions = [c for c in CONDITION_ORDER if c.startswith("drop_")]
+
+        for di, cond in enumerate(drop_conditions):
+            deltas = []
+            errs = []
+            for model in MODEL_ORDER:
+                sub = agg[(agg["model"] == model) & (agg["condition"] == cond)]
+                if not sub.empty and model in full_means.index:
+                    d = full_means[model] - sub.iloc[0]["mean"]
+                    deltas.append(d)
+                    # Propagate std in quadrature.
+                    full_std = agg[(agg["model"] == model) & (agg["condition"] == "full")].iloc[0]["std"]
+                    cond_std = sub.iloc[0]["std"]
+                    errs.append(np.sqrt(full_std**2 + cond_std**2) if d > 0 else 0.0)
+                else:
+                    deltas.append(0)
+                    errs.append(0)
+
+            offset = (di - 1) * width
+            ax.bar(x + offset, deltas, width, yerr=errs,
+                   label=CONDITION_LABELS.get(cond, cond),
+                   color=DROP_COLORS.get(cond, "#999999"),
+                   capsize=3, error_kw={"linewidth": 1})
+
+        ax.set_xticks(x)
+        ax.set_xticklabels([MODEL_LABELS.get(m, m) for m in MODEL_ORDER],
+                           rotation=45, ha="right", fontsize=9)
+        ax.set_ylabel("Δ Macro F1 (Full − Ablated)")
+        ax.set_title(f"Feature Ablation Impact — {PDB_LABELS.get(pdb, pdb)}", fontsize=11)
+        ax.axhline(y=0, color="gray", linestyle="--", linewidth=0.8)
+        ax.legend(fontsize=8, loc="best")
+        fig.tight_layout()
+        _save_fig(fig, output_dir, f"ablation_relative_drop_{pdb}")
+        plt.close(fig)
+
+
+# ── Figure 2: Single-group performance (only_*) ───────────────────────
+
+def _fig_ablation_single_group(all_data, output_dir):
+    """Bar chart: F1 score for each only_* condition per model.
+
+    Shows how well each feature group performs in isolation.
+    """
+    pdbs_order = ["6BQN", "6WTH", "6WTH_6BQN"]
+
+    for pdb in pdbs_order:
+        if pdb not in all_data:
+            continue
+        df = all_data[pdb]["results_df"]
+        agg = _aggregate_by_condition(df)
+
+        fig, ax = plt.subplots(figsize=(12, 5))
+        x = np.arange(len(MODEL_ORDER))
+        width = 0.22
+
+        only_conditions = [c for c in CONDITION_ORDER if c.startswith("only_")]
+
+        for oi, cond in enumerate(only_conditions):
+            means = []
+            stds = []
+            for model in MODEL_ORDER:
+                sub = agg[(agg["model"] == model) & (agg["condition"] == cond)]
+                if not sub.empty:
+                    means.append(sub.iloc[0]["mean"])
+                    stds.append(sub.iloc[0]["std"])
+                else:
+                    means.append(0)
+                    stds.append(0)
+
+            offset = (oi - 1) * width
+            ax.bar(x + offset, means, width, yerr=stds,
+                   label=CONDITION_LABELS.get(cond, cond),
+                   color=ONLY_COLORS.get(cond, "#999999"),
+                   capsize=3, error_kw={"linewidth": 1})
+
+        # Add full model baseline as a horizontal line (mean across models).
+        full_means = agg[agg["condition"] == "full"].set_index("model")["mean"]
+        full_macro_mean = full_means.mean()
+        ax.axhline(y=full_macro_mean, color="gray", linestyle="--", linewidth=0.8,
+                   label=f"Full model (avg = {full_macro_mean:.3f})")
+
+        ax.set_xticks(x)
+        ax.set_xticklabels([MODEL_LABELS.get(m, m) for m in MODEL_ORDER],
+                           rotation=45, ha="right", fontsize=9)
+        ax.set_ylabel("Macro F1")
+        ax.set_title(f"Single Feature Group Performance — {PDB_LABELS.get(pdb, pdb)}", fontsize=11)
+        ax.legend(fontsize=8, loc="best")
+        ax.set_ylim(0, 1)
+        fig.tight_layout()
+        _save_fig(fig, output_dir, f"ablation_single_group_{pdb}")
+        plt.close(fig)
+
+
+# ── Figure 3: Ablation heatmap (all 7 conditions × 10 models) ─────────
+
+def _fig_ablation_heatmap(all_data, output_dir):
+    """Heatmap: rows = 10 models, columns = 7 conditions.
+
+    Cell value = macro F1 (mean across seeds/folds).
+    """
+    pdbs_order = ["6BQN", "6WTH", "6WTH_6BQN"]
+
+    for pdb in pdbs_order:
+        if pdb not in all_data:
+            continue
+        df = all_data[pdb]["results_df"]
+        agg = _aggregate_by_condition(df)
+
+        n_rows = len(MODEL_ORDER)
+        n_cols = len(CONDITION_ORDER)
+
+        f1_matrix = np.full((n_rows, n_cols), np.nan)
+
+        for mi, model in enumerate(MODEL_ORDER):
+            for ci, cond in enumerate(CONDITION_ORDER):
+                sub = agg[(agg["model"] == model) & (agg["condition"] == cond)]
+                if not sub.empty:
+                    f1_matrix[mi, ci] = sub.iloc[0]["mean"]
+
+        vmin = max(0, np.nanmin(f1_matrix) - 0.05) if not np.all(np.isnan(f1_matrix)) else 0
+        vmax = min(1, np.nanmax(f1_matrix) + 0.05) if not np.all(np.isnan(f1_matrix)) else 1
+
+        fig, ax = plt.subplots(figsize=(10, 5.5))
+
+        cmap = sns.light_palette("seagreen", as_cmap=True)
+        im = ax.imshow(f1_matrix, cmap=cmap, vmin=vmin, vmax=vmax,
+                       aspect="auto", interpolation="nearest")
+
+        # Annotate cells
+        for mi in range(n_rows):
+            for ci in range(n_cols):
+                val = f1_matrix[mi, ci]
+                if not np.isnan(val):
+                    color = "white" if val > (vmin + vmax) / 2 else "black"
+                    ax.text(ci, mi, f"{val:.3f}", ha="center", va="center",
+                            fontsize=8, color=color)
+
+        ax.set_xticks(range(n_cols))
+        ax.set_xticklabels([CONDITION_LABELS.get(c, c) for c in CONDITION_ORDER],
+                           fontsize=8, rotation=45, ha="right")
+        ax.set_yticks(range(n_rows))
+        ax.set_yticklabels([MODEL_LABELS.get(m, m) for m in MODEL_ORDER], fontsize=8)
+        ax.set_title(f"Ablation Heatmap — {PDB_LABELS.get(pdb, pdb)}", fontsize=11)
+
+        cbar = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+        cbar.set_label("Macro F1", fontsize=9)
+
+        fig.tight_layout()
+        _save_fig(fig, output_dir, f"ablation_heatmap_{pdb}")
+        plt.close(fig)
+
+
+# ── Main ──────────────────────────────────────────────────────────────
+
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="Generate v3 ablation figures for the ENaC VEP paper."
+    )
+    parser.add_argument(
+        "--results-dir", type=str, default=None,
+        help="Override base results directory",
+    )
+    parser.add_argument(
+        "--output-dir", type=str, default=str(DEFAULT_FIG_DIR),
+        help="Output directory for figures",
+    )
+    parser.add_argument(
+        "--pdb", type=str, nargs="+", default=None,
+        choices=["6BQN", "6WTH", "6WTH_6BQN"],
+        help="PDB IDs to include",
+    )
+    parser.add_argument(
+        "--tag", type=str, default="v3_hpc_ablation_featuregroup",
+        help="Results subdirectory tag (default: v3_hpc_ablation_featuregroup)",
+    )
+    parser.add_argument(
+        "--verbose", action="store_true", default=False,
+        help="Print progress",
+    )
+    return parser.parse_args()
+
+
+def main():
+    args = parse_args()
+
+    results_dir = Path(args.results_dir) if args.results_dir else DEFAULT_RESULTS_DIR
+    output_dir = Path(args.output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    # Discover ablation directories
+    dirs = discover_v3_ablation_dirs(results_dir, pdbs=args.pdb, tag=args.tag)
+    if not dirs:
+        print(f"ERROR: No v3 ablation results found under {results_dir}")
+        print(f"Expected layout: {{results_dir}}/{{PDB}}/{args.tag}/")
+        sys.exit(1)
+
+    if args.verbose:
+        print(f"Found {len(dirs)} v3 ablation result directories:")
+        for pdb, d in dirs:
+            print(f"  PDB={pdb}: {d}")
+
+    # Load all data
+    all_data = {}
+    for pdb, d in dirs:
+        df, summary = load_v3_ablation_results(d)
+        if df.empty:
+            print(f"  WARNING: Empty results.csv in {d}, skipping")
+            continue
+        # Verify the condition column exists.
+        if "condition" not in df.columns:
+            print(f"  WARNING: No 'condition' column in {d}; skipping (old ablation format)")
+            continue
+        all_data[pdb] = {"results_df": df, "summary": summary}
+        if args.verbose:
+            n_cond = df["condition"].nunique()
+            print(f"  Loaded {len(df)} rows, {n_cond} conditions from {d}")
+
+    # Generate figures
+    print("\nGenerating ablation figures...")
+
+    print("  [1/3] Ablation relative drop (full − drop_*)...")
+    _fig_ablation_relative_drop(all_data, output_dir)
+
+    print("  [2/3] Single-group performance (only_*)...")
+    _fig_ablation_single_group(all_data, output_dir)
+
+    print("  [3/3] Ablation heatmap (7 conditions × 10 models)...")
+    _fig_ablation_heatmap(all_data, output_dir)
+
+    print(f"\nAll figures saved to {output_dir.resolve()}")
+
+
+if __name__ == "__main__":
+    main()

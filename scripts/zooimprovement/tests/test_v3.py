@@ -800,3 +800,272 @@ class TestV3OutputCanonicalLabels:
         for v in df["test_macro_f1"].values:
             assert 0.0 <= v <= 1.0
             assert np.isfinite(v)
+
+
+# =============================================================================
+# TestV3MultiEncoding — _encode_features_v3 works for all 4 encodings
+# =============================================================================
+
+class TestV3MultiEncoding:
+    """``_encode_features_v3`` works for all 4 encodings.
+
+    These tests verify that the v3 feature encoding dispatches to the
+    correct encoder for each of ``ordinal``, ``onehot``, ``fullseq``,
+    and ``combined``, and that the returned ``(X, y, feature_names)``
+    tuple has the expected shapes and types.
+    """
+
+    # Expected feature counts (approximate, may vary with data source).
+    _EXPECTED_FEATURES = {
+        "ordinal": 4,
+        "onehot": 43,      # 1 (pos) + 41 (AA OHE) + 2 (species OHE) − 1 (drop_first)
+        "combined": 50,    # 50 deduplicated features
+    }
+
+    @pytest.fixture
+    def curated_df(self):
+        """Load the curated mutation data once for all encoding tests."""
+        from vep.data.loader import load_mutation_data
+        df = load_mutation_data(source="curated")
+        return df
+
+    def test_encode_ordinal(self, curated_df):
+        """_encode_features_v3 with 'ordinal' returns (302+, 4) with 4 feature names."""
+        from vep.training.v3.runner import _encode_features_v3
+        X, y, fn = _encode_features_v3(curated_df, encoding="ordinal")
+        assert X.shape[0] >= 300, f"ordinal X has {X.shape[0]} rows, expected ≥300"
+        assert X.shape[1] == 4, f"ordinal X has {X.shape[1]} cols, expected 4"
+        assert y.shape[0] == X.shape[0]
+        assert len(fn) == 4, f"ordinal feature_names has {len(fn)} entries, expected 4"
+        assert set(y) <= {-1, 0, 1}, f"ordinal y has values {set(y)}, expected {{-1, 0, 1}}"
+        assert np.isfinite(X).all(), "ordinal X has non-finite values"
+
+    def test_encode_onehot(self, curated_df):
+        """_encode_features_v3 with 'onehot' returns (302+, 40-45) with right feature count."""
+        from vep.training.v3.runner import _encode_features_v3
+        X, y, fn = _encode_features_v3(curated_df, encoding="onehot")
+        assert X.shape[0] >= 300
+        # OneHotEncoder produces ~43 features; exact count may vary.
+        assert 35 <= X.shape[1] <= 50, f"onehot X has {X.shape[1]} cols, expected ~43"
+        assert y.shape[0] == X.shape[0]
+        assert len(fn) == X.shape[1], f"onehot feature_names has {len(fn)} entries, expected {X.shape[1]}"
+        assert set(y) <= {-1, 0, 1}
+        assert np.isfinite(X).all(), "onehot X has non-finite values"
+
+    def test_encode_fullseq(self, curated_df):
+        """_encode_features_v3 with 'fullseq' returns (302+, 600-700) with sequence-length features."""
+        from vep.training.v3.runner import _encode_features_v3
+        X, y, fn = _encode_features_v3(curated_df, encoding="fullseq")
+        assert X.shape[0] >= 300
+        # FullSequenceEncoder produces sequence-length features (~640).
+        assert 500 <= X.shape[1] <= 800, f"fullseq X has {X.shape[1]} cols, expected ~640"
+        assert y.shape[0] == X.shape[0]
+        assert len(fn) == X.shape[1], f"fullseq feature_names has {len(fn)} entries, expected {X.shape[1]}"
+        assert set(y) <= {-1, 0, 1}
+        assert np.isfinite(X).all(), "fullseq X has non-finite values"
+
+    def test_encode_combined(self, curated_df):
+        """_encode_features_v3 with 'combined' returns (302+, 50) with 50 named features."""
+        from vep.training.v3.runner import _encode_features_v3
+        X, y, fn = _encode_features_v3(curated_df, encoding="combined")
+        assert X.shape[0] >= 300
+        assert X.shape[1] == 50, f"combined X has {X.shape[1]} cols, expected 50"
+        assert y.shape[0] == X.shape[0]
+        assert len(fn) == 50, f"combined feature_names has {len(fn)} entries, expected 50"
+        assert set(y) <= {-1, 0, 1}
+        assert np.isfinite(X).all(), "combined X has non-finite values"
+
+    def test_encode_unknown_encoding_raises(self, curated_df):
+        """_encode_features_v3 with an unknown encoding raises ValueError."""
+        from vep.training.v3.runner import _encode_features_v3
+        with pytest.raises(ValueError, match="Unknown encoding"):
+            _encode_features_v3(curated_df, encoding="nonexistent")
+
+    def test_all_encodings_return_feature_names(self, curated_df):
+        """All 4 encodings return a list of feature_names (not None)."""
+        from vep.training.v3.runner import _encode_features_v3
+        for enc in ("ordinal", "onehot", "fullseq", "combined"):
+            X, y, fn = _encode_features_v3(curated_df, encoding=enc)
+            assert fn is not None, f"{enc} returned None for feature_names"
+            assert isinstance(fn, list), f"{enc} feature_names is not a list"
+            assert len(fn) == X.shape[1], (
+                f"{enc} feature_names length ({len(fn)}) != X.shape[1] ({X.shape[1]})"
+            )
+
+    def test_encode_ordinal_feature_names_correct(self, curated_df):
+        """OrdinalEncoder feature names are the expected 4."""
+        from vep.training.v3.runner import _encode_features_v3
+        X, y, fn = _encode_features_v3(curated_df, encoding="ordinal")
+        expected = ["mutation_position", "wildtype_aa", "variant_aa", "species"]
+        assert fn == expected, f"ordinal feature_names mismatch: {fn} != {expected}"
+
+    def test_encode_combined_has_prefixed_names(self, curated_df):
+        """Combined feature names start with 'eng_' or 'noah_'."""
+        from vep.training.v3.runner import _encode_features_v3
+        X, y, fn = _encode_features_v3(curated_df, encoding="combined")
+        for name in fn:
+            assert name.startswith("eng_") or name.startswith("noah_"), (
+                f"combined feature name {name!r} does not start with 'eng_' or 'noah_'"
+            )
+
+
+# =============================================================================
+# TestV3FeatureGroupAblation — ablation produces 7 conditions for combined
+# =============================================================================
+
+class TestV3FeatureGroupAblation:
+    """The v3 ablation produces 7 condition rows per (model, seed, fold)
+    for the ``combined`` encoding.
+    """
+
+    def test_build_v3_feature_groups_assigns_all_features(self):
+        """``_build_v3_feature_groups`` assigns every combined feature to a group."""
+        from vep.training.v3.runner import _build_v3_feature_groups
+
+        # Build a realistic set of combined feature names.
+        feature_names = [
+            # Physicochemical (eng_ + noah_ variants)
+            "eng_wt_hydrophobicity", "eng_mt_hydrophobicity", "eng_diff_hydrophobicity",
+            "eng_wt_polarity", "eng_mt_polarity", "eng_diff_polarity",
+            "eng_wt_volume", "eng_mt_volume", "eng_diff_volume",
+            "eng_wt_molecular_weight", "eng_mt_molecular_weight", "eng_diff_molecular_weight",
+            "eng_wt_charge", "eng_mt_charge", "eng_diff_charge",
+            "eng_wt_isoelectric_point", "eng_mt_isoelectric_point", "eng_diff_isoelectric_point",
+            "eng_wt_aromaticity", "eng_mt_aromaticity", "eng_diff_aromaticity",
+            "eng_wt_secondary_structure_preference", "eng_mt_secondary_structure_preference",
+            "eng_diff_secondary_structure_preference",
+            "noah_wildtype_aa_hydrophobicity", "noah_variant_aa_hydrophobicity",
+            "noah_aa_hydrophobicity_change",
+            "noah_wildtype_aa_net_charge", "noah_variant_aa_net_charge",
+            "noah_aa_net_charge_change",
+            "noah_wildtype_aa_molecular_weight", "noah_variant_aa_molecular_weight",
+            "noah_aa_molecular_weight_change",
+            "noah_wildtype_aa_polarity", "noah_variant_aa_polarity",
+            "noah_aa_polarity_change",
+            "noah_wildtype_aa_bulkiness", "noah_variant_aa_bulkiness",
+            "noah_aa_bulkiness_change",
+            "noah_wildtype_aa_flexibility", "noah_variant_aa_flexibility",
+            "noah_aa_flexibility_change",
+            "noah_wildtype_aa_alpha_helix_propensity", "noah_variant_aa_alpha_helix_propensity",
+            "noah_aa_alpha_helix_propensity_change",
+            "noah_wildtype_aa_beta_sheet_propensity", "noah_variant_aa_beta_sheet_propensity",
+            "noah_aa_beta_sheet_propensity_change",
+            # Structural
+            "eng_rsa", "eng_bfactor",
+            "eng_dssp_helix", "eng_dssp_sheet", "eng_dssp_coil",
+            "noah_rsa", "noah_cbeta_density", "noah_b_factor",
+            "noah_ss_dssp", "noah_is_unmappable",
+            # Sequential / evolutionary
+            "eng_blosum_normalized", "eng_position_normalized",
+            "eng_subunit_alpha", "eng_subunit_beta", "eng_subunit_gamma",
+            "eng_species_mouse", "eng_species_human",
+            "noah_blosum62_score", "noah_aligned_position",
+        ]
+
+        groups = _build_v3_feature_groups(feature_names)
+
+        # All 3 groups should be present.
+        for g in ("physicochemical", "structural", "sequential_evolutionary"):
+            assert g in groups, f"Missing group: {g}"
+            assert len(groups[g]) > 0, f"Empty group: {g}"
+
+        # Every feature should be assigned to exactly one group.
+        assigned = set()
+        for idxs in groups.values():
+            assigned.update(idxs)
+        assert len(assigned) == len(feature_names), (
+            f"Only {len(assigned)}/{len(feature_names)} features assigned to groups"
+        )
+
+        # Groups should not overlap (no feature assigned to multiple groups).
+        overlap = sum(len(idxs) for idxs in groups.values())
+        assert overlap == len(feature_names), (
+            f"{overlap - len(feature_names)} features assigned to multiple groups"
+        )
+
+    def test_ablation_loop_in_run_ablation_v3_7_conditions(self, tmp_path):
+        """Running ``run_ablation_v3`` with 1 model, 1 seed, 2 outer folds
+        on the ``combined`` encoding produces 7 condition rows per (model, seed, fold).
+
+        Total expected rows: 1 model × 1 seed × 2 folds × 7 conditions = 14.
+        """
+        from vep.training.v3.runner import run_ablation_v3
+
+        # Quick run: 1 model, 1 seed, combined only, 2 outer folds.
+        results = run_ablation_v3(
+            models=["logistic_regression"],
+            encodings=["combined"],
+            data_source="curated",
+            n_outer_folds=2,
+            n_inner_folds=2,
+            n_trials=3,
+            seeds=[42],
+            n_jobs=1,
+            output_dir=tmp_path,
+            verbose=0,
+            cv_splitter="position_ssp",
+            imbalance="cost_sensitive",
+            optuna_objective="macro_f1",
+            tag="v3_test_ablation_7cond",
+        )
+
+        # Check the condition column exists.
+        assert "condition" in results.columns, "results.csv missing 'condition' column"
+
+        # Count unique conditions.
+        conditions = results["condition"].unique()
+        n_expected = 1 + 3 + 3  # full + 3 drop_* + 3 only_*
+        assert len(conditions) == n_expected, (
+            f"Expected {n_expected} conditions, got {len(conditions)}: {sorted(conditions)}"
+        )
+
+        # Every expected condition must be present.
+        expected_conditions = {"full"}
+        for g in ("physicochemical", "structural", "sequential_evolutionary"):
+            expected_conditions.add(f"drop_{g}")
+            expected_conditions.add(f"only_{g}")
+        for ec in expected_conditions:
+            assert ec in set(conditions), f"Missing condition: {ec!r}"
+
+        # Total rows: 1 model × 1 seed × 2 folds × 7 conditions = 14.
+        assert len(results) == 14, (
+            f"Expected 14 rows (1 model × 1 seed × 2 folds × 7 conditions), got {len(results)}"
+        )
+
+        # Every row should have a finite test_macro_f1.
+        for v in results["test_macro_f1"].values:
+            assert np.isfinite(v), f"non-finite test_macro_f1: {v}"
+            assert 0.0 <= v <= 1.0, f"test_macro_f1 out of [0, 1]: {v}"
+
+    def test_ablation_non_combined_no_conditions(self, tmp_path):
+        """Running ``run_ablation_v3`` with a non-combined encoding (ordinal)
+        produces results WITHOUT a 'condition' column (or with condition='full' only).
+        """
+        from vep.training.v3.runner import run_ablation_v3
+
+        results = run_ablation_v3(
+            models=["logistic_regression"],
+            encodings=["ordinal"],
+            data_source="curated",
+            n_outer_folds=2,
+            n_inner_folds=2,
+            n_trials=3,
+            seeds=[42],
+            n_jobs=1,
+            output_dir=tmp_path,
+            verbose=0,
+            cv_splitter="position_ssp",
+            imbalance="cost_sensitive",
+            optuna_objective="macro_f1",
+            tag="v3_test_ablation_ordinal",
+        )
+
+        # For ordinal, only "full" condition exists (no feature groups to ablate).
+        if "condition" in results.columns:
+            assert results["condition"].unique().tolist() == ["full"], (
+                f"ordinal should only have 'full' condition, got {results['condition'].unique()}"
+            )
+        # Total rows: 1 model × 1 seed × 2 folds × 1 condition = 2.
+        assert len(results) == 2, (
+            f"Expected 2 rows (1 model × 1 seed × 2 folds), got {len(results)}"
+        )

@@ -8,7 +8,8 @@
 #SBATCH --mem=128G
 #SBATCH --partition=hpc
 
-# v3 HPC ablation driver — see scripts/hpc/V3_CHANGES.md
+# v3 HPC ablation driver — feature-group ablation for the combined encoding.
+# See scripts/hpc/V3_CHANGES.md
 #
 # Usage:
 #   sbatch --export=PDB_ID=6BQN,PSEUDO_RESOLUTION=1  scripts/hpc/hpc_ablation_v3.sh
@@ -17,8 +18,8 @@
 #
 # Optional env vars (with defaults):
 #   V3_IMBALANCE   = cost_sensitive  # v3 imbalance strategy (none|cost_sensitive|ros|brfc|xgb_inverse)
-#   V3_TAG         = v3_hpc_pilot    # output subfolder tag
-#   V3_SEEDS       = "42 43 44"      # outer-CV seeds (3 for pilot, 10 for full)
+#   V3_TAG         = v3_hpc_ablation_featuregroup  # output subfolder tag
+#   V3_SEEDS       = "42 43 44 45 46 47 48 49 50 51"  # outer-CV seeds (10 for full)
 
 if [ -z "$PDB_ID" ]; then
     echo "ERROR: PDB_ID not set. Submit with --export=PDB_ID=..."
@@ -30,8 +31,8 @@ case "$PDB_ID" in
 esac
 
 V3_IMBALANCE=${V3_IMBALANCE:-cost_sensitive}
-V3_TAG=${V3_TAG:-v3_hpc_pilot}
-V3_SEEDS=${V3_SEEDS:-"42 43 44"}
+V3_TAG=${V3_TAG:-v3_hpc_ablation_featuregroup}
+V3_SEEDS=${V3_SEEDS:-"42 43 44 45 46 47 48 49 50 51"}
 
 source /home/ahagg2s/miniforge3/bin/activate vep
 mkdir -p logs
@@ -49,6 +50,7 @@ echo "=========================================="
 
 # v3 defaults: StratifiedGroupKFold + macro-F1 inner objective
 # + the v3 per-model class-imbalance strategy (default: cost_sensitive).
+# Ablation is combined-only since only combined has named feature groups.
 # See scripts/hpc/V3_CHANGES.md for the full rationale.
 python scripts/experiments/run_ablation_v3.py \
     --models logistic_regression svm_rbf svm_linear random_forest lightgbm knn mlp gaussian_nb xgboost catboost \

@@ -58,3 +58,6 @@ archive/noah_thesis_code/.venv/
 optuna_studies/
 archive/*
 results/*
+
+thesis_latex
+logs

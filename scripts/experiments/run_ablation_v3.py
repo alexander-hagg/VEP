@@ -58,7 +58,11 @@ def parse_args() -> argparse.Namespace:
         "--encodings",
         nargs="+",
         default=["combined"],
-        help="Encoding names.  v3.0.0 only supports 'combined'.",
+        help=(
+            "Encoding names.  Ablation supports all 4 encodings; "
+            "feature-group ablation (7 conditions) is only performed "
+            "for 'combined' (the only encoding with named feature groups)."
+        ),
     )
     p.add_argument(
         "--data-source",

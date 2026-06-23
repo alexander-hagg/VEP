@@ -58,7 +58,7 @@ def parse_args() -> argparse.Namespace:
         "--encodings",
         nargs="+",
         default=["combined"],
-        help="Encoding names.  v3.0.0 only supports 'combined'.",
+        help="Encoding names.  v3 supports: ordinal, onehot, fullseq, combined.",
     )
     p.add_argument(
         "--data-sources",

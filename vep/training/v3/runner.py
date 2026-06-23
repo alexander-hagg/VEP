@@ -167,27 +167,124 @@ def _make_outer_cv_v3(cv_splitter: str, n_outer_folds: int, seed: int):
 
 
 # =============================================================================
-# Feature encoding (v3 — uses the v1 CombinedFeatureEncoder)
+# Feature encoding (v3 — supports all 4 encodings)
 # =============================================================================
 
 def _encode_features_v3(df: pd.DataFrame, encoding: str = "combined") -> tuple:
     """Encode the DataFrame for the v3 path.
 
+    Supports ``"ordinal"``, ``"onehot"``, ``"fullseq"``, and ``"combined"``
+    encodings.  For ``"fullseq"``, wildtype sequences are loaded lazily
+    from :func:`vep.data.loader.load_wildtype_sequences`.
+
     Returns ``(X, y_canonical, feature_names)``.
     """
-    if encoding != "combined":
-        # v3.0.0 only supports the ``combined`` encoding; other encodings
-        # require a different feature engineering path that was deferred
-        # in the v3 plan.  Raise a clear error so the user knows.
-        raise NotImplementedError(
-            f"v3.0.0 only supports the 'combined' encoding; got {encoding!r}.  "
-            f"Other encodings are deferred to a future v3 release."
+    if encoding == "combined":
+        from vep.features.noah_original import CombinedFeatureEncoder
+        encoder = CombinedFeatureEncoder()
+        X = encoder.fit_transform(df)
+        feature_names = list(encoder.get_feature_names_out())
+    elif encoding == "ordinal":
+        from vep.data.encoders import OrdinalEncoder
+        encoder = OrdinalEncoder(scale=False)
+        X = encoder.fit_transform(df)
+        feature_names = encoder.feature_names  # 4 features
+    elif encoding == "onehot":
+        from vep.data.encoders import OneHotEncoder
+        encoder = OneHotEncoder(scale=False)
+        X = encoder.fit_transform(df)
+        feature_names = [f"feat_{i}" for i in range(X.shape[1])]
+    elif encoding == "fullseq":
+        from vep.data.encoders import FullSequenceEncoder
+        from vep.data.loader import load_wildtype_sequences
+        wt_sequences = load_wildtype_sequences()
+        encoder = FullSequenceEncoder(scale=False)
+        X = encoder.fit_transform(df, wildtype_sequences=wt_sequences)
+        feature_names = [f"seq_pos_{i}" for i in range(X.shape[1])]
+    else:
+        raise ValueError(
+            f"Unknown encoding: {encoding!r}.  "
+            f"Supported: 'ordinal', 'onehot', 'fullseq', 'combined'."
         )
-    encoder = CombinedFeatureEncoder()
-    X = encoder.fit_transform(df)
-    feature_names = list(encoder.get_feature_names_out())
     y = _labels_from_dataframe_v3(df)
     return X, y, feature_names
+
+
+# =============================================================================
+# Feature-group ablation helpers (v3 — for the combined encoding only)
+# =============================================================================
+# For the ``combined`` encoding, the feature groups are defined by
+# pattern-matching the feature names.  This mirrors the v2 logic in
+# [scripts/experiments/run_ablation.py:84-147](scripts/experiments/run_ablation.py:84).
+# Only the ``combined`` encoding has named features with discernible groups;
+# the other three encodings (ordinal, onehot, fullseq) produce opaque
+# feature vectors and are not ablated.
+
+V3_ABLATION_GROUP_NAMES = ["physicochemical", "structural", "sequential_evolutionary"]
+
+
+def _build_v3_feature_groups(feature_names: list[str]) -> dict[str, list[int]]:
+    """Map ablation group names to column indices for the ``combined`` encoding.
+
+    Uses keyword patterns to assign each feature name to one of three groups:
+    ``physicochemical``, ``structural``, or ``sequential_evolutionary``.
+
+    Parameters
+    ----------
+    feature_names : list of str
+        Feature names from :meth:`CombinedFeatureEncoder.get_feature_names_out`.
+
+    Returns
+    -------
+    dict[str, list[int]]
+        Mapping from group name to list of column indices.
+    """
+    groups: dict[str, list[int]] = {}
+
+    # Physicochemical: any feature mentioning an amino-acid property.
+    _PHYSIO_PATTERNS = [
+        "hydrophob", "polarity", "volume", "molecular_weight",
+        "charge", "isoelectric", "aromaticity", "secondary_structure",
+        "bulkiness", "flexibility", "net_charge",
+        "helix_propensity", "sheet_propensity",
+    ]
+    groups["physicochemical"] = [
+        i for i, n in enumerate(feature_names)
+        if any(p in n.lower() for p in _PHYSIO_PATTERNS)
+    ]
+
+    # Structural: features derived from the 3-D PDB structure.
+    _STRUCT_PATTERNS = [
+        "rsa", "bfactor", "b_factor", "dssp", "cbeta",
+        "ss_dssp", "is_unmappable",
+    ]
+    groups["structural"] = [
+        i for i, n in enumerate(feature_names)
+        if any(p in n.lower() for p in _STRUCT_PATTERNS)
+    ]
+
+    # Sequential / evolutionary: sequence context, conservation, metadata.
+    _SEQ_PATTERNS = [
+        "blosum", "aligned_position", "position_normalized",
+        "subunit_", "species_",
+    ]
+    groups["sequential_evolutionary"] = [
+        i for i, n in enumerate(feature_names)
+        if any(p in n.lower() for p in _SEQ_PATTERNS)
+    ]
+
+    # Warn about unassigned features.
+    assigned = set()
+    for idxs in groups.values():
+        assigned.update(idxs)
+    unassigned = [n for i, n in enumerate(feature_names) if i not in assigned]
+    if unassigned:
+        warnings.warn(
+            f"{len(unassigned)} features could not be assigned to any ablation group: "
+            f"{unassigned[:10]}{'...' if len(unassigned) > 10 else ''}"
+        )
+
+    return groups
 
 
 # =============================================================================
@@ -252,12 +349,25 @@ def run_ablation_v3(
 ) -> pd.DataFrame:
     """Run the v3 ablation over a ``(model, encoding)`` grid.
 
+    For the ``"combined"`` encoding, this performs a leave-one-feature-group-out
+    ablation with 7 conditions:
+
+    * ``"full"`` — all features
+    * ``"drop_physicochemical"``, ``"drop_structural"``,
+      ``"drop_sequential_evolutionary"`` — drop one group at a time
+    * ``"only_physicochemical"``, ``"only_structural"``,
+      ``"only_sequential_evolutionary"`` — keep only one group
+
+    For other encodings (``ordinal``, ``onehot``, ``fullseq``), only the
+    ``"full"`` condition is run (no named feature groups to ablate).
+
     Parameters
     ----------
     models : sequence of str
         Model names (must be in :data:`AVAILABLE_MODELS_V3`).
     encodings : sequence of str, default ("combined",)
-        Encoding names.  v3.0.0 only supports ``"combined"``.
+        Encoding names.  Supports ``"ordinal"``, ``"onehot"``,
+        ``"fullseq"``, and ``"combined"``.
     data_source : str, default "curated"
         Data source for :func:`vep.data.loader.load_mutation_data`.
     n_outer_folds, n_inner_folds : int
@@ -287,9 +397,11 @@ def run_ablation_v3(
     Returns
     -------
     pd.DataFrame
-        Per-fold results (one row per (model, encoding, seed, fold)).
+        Per-fold results (one row per (model, encoding, condition, seed, fold)).
+        For ``combined``, there are 7 condition rows per (model, seed, fold)
+        (14 rows with 2 outer folds).
 
-    Version: v3.0.0
+    Version: v3.1.0
     """
     if seeds is None:
         seeds = [42, 43, 44]
@@ -327,71 +439,112 @@ def run_ablation_v3(
         X, y_canonical, feature_names = _encode_features_v3(df, encoding=encoding)
         groups = _select_groups_v3(df, cv_splitter)
 
+        # ── Build ablation conditions ───────────────────────────────────
+        # For the ``combined`` encoding, create 7 conditions: full + 3
+        # drop_* + 3 only_*.  For other encodings, just use the full matrix.
+        conditions: list[tuple[str, np.ndarray, list[str]]] = [("full", X, list(feature_names))]
+
+        if encoding == "combined":
+            group_idx = _build_v3_feature_groups(feature_names)
+            if verbose >= 1:
+                print(f"  Feature groups for {encoding}:")
+                for g, idxs in group_idx.items():
+                    print(f"    {g}: {len(idxs)} features")
+
+            # Drop one group at a time.
+            for group, idxs in group_idx.items():
+                if len(idxs) == 0:
+                    continue
+                keep_mask = np.ones(X.shape[1], dtype=bool)
+                keep_mask[idxs] = False
+                X_abl = X[:, keep_mask]
+                names_abl = [n for i, n in enumerate(feature_names) if keep_mask[i]]
+                conditions.append((f"drop_{group}", X_abl, names_abl))
+
+            # Keep only one group (drop the other two).
+            for group in V3_ABLATION_GROUP_NAMES:
+                keep_mask = np.zeros(X.shape[1], dtype=bool)
+                for g, idxs in group_idx.items():
+                    if g == group:
+                        keep_mask[idxs] = True
+                if keep_mask.sum() == 0:
+                    continue
+                X_abl = X[:, keep_mask]
+                names_abl = [n for i, n in enumerate(feature_names) if keep_mask[i]]
+                conditions.append((f"only_{group}", X_abl, names_abl))
+
         for model_name in models:
-            cell_log = (
-                f"\n=== v3 ablation | model={model_name} | encoding={encoding} | "
-                f"imbalance={imbalance} ==="
-            )
-            print(cell_log)
-            log_lines.append(cell_log)
-
-            cell_rows: List[pd.DataFrame] = []
-            for seed in seeds:
-                outer_cv = _make_outer_cv_v3(cv_splitter, n_outer_folds, seed)
-                df_fold = nested_cv_v3(
-                    X, y_canonical, groups,
-                    outer_cv=outer_cv,
-                    model_name=model_name,
-                    encoding=encoding,
-                    imbalance_strategy=imbalance,
-                    inner_metric=optuna_objective,
-                    n_trials=n_trials,
-                    n_inner=n_inner_folds,
-                    seed=seed,
-                    n_jobs=n_jobs,
-                    verbose=(verbose >= 1),
-                    save_models=save_models,
-                    model_save_dir=model_save_dir,
-                )
-                df_fold.insert(0, "seed", seed)
-                df_fold.insert(0, "model", model_name)
-                df_fold.insert(0, "encoding", encoding)
-                df_fold.insert(0, "imbalance", imbalance)
-                cell_rows.append(df_fold)
-            cell_df = pd.concat(cell_rows, ignore_index=True) if cell_rows else pd.DataFrame()
-            all_results.append(cell_df)
-
-            # Per-cell summary.
-            if not cell_df.empty:
-                mean_f1 = float(cell_df["test_macro_f1"].mean())
-                std_f1 = float(cell_df["test_macro_f1"].std(ddof=1)) if len(cell_df) > 1 else 0.0
-                per_class = []
-                for js in cell_df["test_per_class_f1_json"]:
-                    per_class.append(json.loads(js))
-                per_class_mean = np.mean(per_class, axis=0) if per_class else [0, 0, 0]
-                cell_summary = {
-                    "model": model_name,
-                    "encoding": encoding,
-                    "imbalance": imbalance,
-                    "n_seeds": len(seeds),
-                    "n_folds_per_seed": n_outer_folds,
-                    "mean_macro_f1": mean_f1,
-                    "std_macro_f1": std_f1,
-                    "per_class_f1_mean": per_class_mean.tolist(),
-                    "n_cells": len(cell_df),
-                }
-                cell_summaries.append(cell_summary)
+            for cond_name, X_cond, names_cond in conditions:
                 cell_log = (
-                    f"  → {model_name}/{encoding}/{imbalance} | "
-                    f"mean_macro_f1={mean_f1:.4f} ± {std_f1:.4f} | "
-                    f"per_class_f1={[f'{x:.3f}' for x in per_class_mean]}"
+                    f"\n=== v3 ablation | model={model_name} | encoding={encoding} | "
+                    f"condition={cond_name} | n_features={X_cond.shape[1]} | "
+                    f"imbalance={imbalance} ==="
                 )
                 print(cell_log)
                 log_lines.append(cell_log)
 
+                cell_rows: List[pd.DataFrame] = []
+                for seed in seeds:
+                    outer_cv = _make_outer_cv_v3(cv_splitter, n_outer_folds, seed)
+                    df_fold = nested_cv_v3(
+                        X_cond, y_canonical, groups,
+                        outer_cv=outer_cv,
+                        model_name=model_name,
+                        encoding=encoding,
+                        imbalance_strategy=imbalance,
+                        inner_metric=optuna_objective,
+                        n_trials=n_trials,
+                        n_inner=n_inner_folds,
+                        seed=seed,
+                        n_jobs=n_jobs,
+                        verbose=(verbose >= 1),
+                        save_models=save_models,
+                        model_save_dir=model_save_dir,
+                    )
+                    df_fold.insert(0, "condition", cond_name)
+                    df_fold.insert(0, "seed", seed)
+                    df_fold.insert(0, "model", model_name)
+                    df_fold.insert(0, "encoding", encoding)
+                    df_fold.insert(0, "imbalance", imbalance)
+                    cell_rows.append(df_fold)
+                cell_df = pd.concat(cell_rows, ignore_index=True) if cell_rows else pd.DataFrame()
+                all_results.append(cell_df)
+
+                # Per-cell summary (grouped by condition).
+                if not cell_df.empty:
+                    mean_f1 = float(cell_df["test_macro_f1"].mean())
+                    std_f1 = float(cell_df["test_macro_f1"].std(ddof=1)) if len(cell_df) > 1 else 0.0
+                    per_class = []
+                    for js in cell_df["test_per_class_f1_json"]:
+                        per_class.append(json.loads(js))
+                    per_class_mean = np.mean(per_class, axis=0) if per_class else [0, 0, 0]
+                    cell_summary = {
+                        "model": model_name,
+                        "encoding": encoding,
+                        "condition": cond_name,
+                        "imbalance": imbalance,
+                        "n_seeds": len(seeds),
+                        "n_folds_per_seed": n_outer_folds,
+                        "mean_macro_f1": mean_f1,
+                        "std_macro_f1": std_f1,
+                        "per_class_f1_mean": per_class_mean.tolist(),
+                        "n_cells": len(cell_df),
+                    }
+                    cell_summaries.append(cell_summary)
+                    cell_log = (
+                        f"  → {model_name}/{encoding}/{cond_name}/{imbalance} | "
+                        f"mean_macro_f1={mean_f1:.4f} ± {std_f1:.4f} | "
+                        f"per_class_f1={[f'{x:.3f}' for x in per_class_mean]}"
+                    )
+                    print(cell_log)
+                    log_lines.append(cell_log)
+
     results_df = pd.concat(all_results, ignore_index=True) if all_results else pd.DataFrame()
+    hps_cols = ["model", "encoding", "imbalance", "seed", "fold", "best_params"]
+    if "condition" in results_df.columns:
+        hps_cols.insert(3, "condition")
     hps_df = (
-        results_df[["model", "encoding", "imbalance", "seed", "fold", "best_params"]]
+        results_df[hps_cols]
         if not results_df.empty
         else pd.DataFrame()
     )
