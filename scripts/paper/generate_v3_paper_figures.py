@@ -320,8 +320,8 @@ def _fig_delta_f1_heatmap(all_data, output_dir):
                 if key not in wilcoxon_p:
                     continue
                 sub = df[(df["model"] == model) & (df["encoding"] == enc)]
-                human = sub[sub["condition"] == "human_only"]["test_macro_f1"]
-                mixed = sub[sub["condition"] == "mixed"]["test_macro_f1"]
+                human = sub[sub["condition"] == "human_only"]["macro_f1"]
+                mixed = sub[sub["condition"] == "mixed"]["macro_f1"]
                 if len(human) > 0 and len(mixed) > 0:
                     deltas = mixed.values - human.values
                     delta_mean[mi, ci] = deltas.mean()
@@ -385,8 +385,8 @@ def _fig_macro_delta_f1_bar(all_data, output_dir):
             cis = []
             for model in MODEL_ORDER:
                 sub = df[(df["model"] == model) & (df["encoding"] == enc)]
-                human = sub[sub["condition"] == "human_only"]["test_macro_f1"]
-                mixed = sub[sub["condition"] == "mixed"]["test_macro_f1"]
+                human = sub[sub["condition"] == "human_only"]["macro_f1"]
+                mixed = sub[sub["condition"] == "mixed"]["macro_f1"]
                 if len(human) > 0 and len(mixed) > 0:
                     deltas = mixed.values - human.values
                     mean_d = deltas.mean()
@@ -560,8 +560,8 @@ def _fig_top_models_bar(all_data, output_dir):
             candidates = []
             for model in MODEL_ORDER:
                 sub = sub_enc[sub_enc["model"] == model]
-                human = sub[sub["condition"] == "human_only"]["test_macro_f1"]
-                mixed = sub[sub["condition"] == "mixed"]["test_macro_f1"]
+                human = sub[sub["condition"] == "human_only"]["macro_f1"]
+                mixed = sub[sub["condition"] == "mixed"]["macro_f1"]
                 if len(human) > 0 and len(mixed) > 0:
                     deltas = mixed.values - human.values
                     mean_d = deltas.mean()
