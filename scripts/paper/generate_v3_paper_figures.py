@@ -8,8 +8,9 @@ Reads completed v3 HPC species-transfer results from
   1. delta_f1_heatmap.pdf       — Per-class ΔF1 heatmap (rows=10 models, cols=4 encodings)
   2. macro_delta_f1_bar.pdf     — Grouped bar chart of macro ΔF1 with 95% CI per encoding
   3. wilcoxon_heatmap.pdf       — Per-class Wilcoxon p-value significance heatmap
-  4. per_class_f1_grouped.pdf   — Grouped bar chart of per-class F1 (V4 vs V5)
+  4. per_class_f1_grouped.pdf   — Grouped bar chart of per-class F1 (V4 vs V5) with sig. annotations
   5. top_models_bar.pdf         — Top-3 models by macro ΔF1 per PDB/encoding
+  6. encoding_comparison.pdf    — Per-class encoding-vs-encoding significance heatmap
 
 Usage
 -----
@@ -254,6 +255,47 @@ def _save_fig(fig, output_dir, name):
     print(f"  → Saved {output_dir / name}.{{pdf,png}}")
 
 
+def _draw_significance_bracket(ax, x1, x2, y_top, stars, bracket_height=0.015, fontsize=7, color="black"):
+    """Draw a significance bracket with stars between two bar positions.
+
+    Parameters
+    ----------
+    ax : matplotlib.axes.Axes
+        The axes to draw on.
+    x1, x2 : float
+        The x-positions of the two bars being compared.
+    y_top : float
+        The y-coordinate of the top of the bracket (usually max bar height).
+    stars : str
+        Significance stars string (``*``, ``**``, ``***``, or ``ns``).
+    bracket_height : float
+        Vertical height of the bracket ends.
+    fontsize : int
+        Font size for the stars annotation.
+    color : str
+        Line and text color.
+    """
+    ax.plot([x1, x1, x2, x2],
+            [y_top, y_top + bracket_height, y_top + bracket_height, y_top],
+            lw=0.8, color=color)
+    ax.text((x1 + x2) / 2, y_top + bracket_height + 0.005, stars,
+            ha="center", va="bottom", fontsize=fontsize, color=color)
+
+
+def _fisher_combine_pvalues(p_values):
+    """Combine independent p-values using Fisher's method.
+
+    Returns the combined p-value, or NaN if no valid p-values are provided.
+    """
+    valid = [p for p in p_values if not np.isnan(p) and 0 < p <= 1]
+    if len(valid) == 0:
+        return float("nan")
+    # -2 * sum(log(p)) ~ chi2(2k)
+    fisher_stat = -2.0 * np.sum(np.log(valid))
+    combined_p = 1.0 - stats.chi2.cdf(fisher_stat, 2 * len(valid))
+    return float(combined_p)
+
+
 def _compute_wilcoxon(df, encoding_filter=None):
     """Compute per-class paired Wilcoxon p-values for (mixed - human_only).
 
@@ -486,10 +528,17 @@ def _fig_wilcoxon_heatmap(all_data, output_dir):
         plt.close(fig)
 
 
-# ── Figure 4: Per-class F1 grouped bar (top model per encoding) ───────
+# ── Figure 4: Per-class F1 grouped bar with significance annotations ──
 
 def _fig_per_class_f1_grouped(all_data, output_dir):
-    """Grouped bar chart of per-class F1 for V4 vs V5, one panel per encoding."""
+    """Grouped bar chart of per-class F1 for V4 vs V5, one panel per encoding.
+
+    Adds paired Wilcoxon significance brackets between V4 and V5 bars.
+    P-values are computed from a single paired Wilcoxon on all
+    ``(model, seed, fold)`` pairs within the encoding — directly testing
+    the overall effect shown by the bars.  Mean ΔF1 is shown alongside
+    the significance stars so the effect size is visible.
+    """
     pdbs_order = ["6BQN", "6WTH", "6WTH_6BQN"]
 
     for pdb in pdbs_order:
@@ -498,7 +547,7 @@ def _fig_per_class_f1_grouped(all_data, output_dir):
         df = all_data[pdb]["results_df"]
 
         fig, axes = plt.subplots(1, len(ENCODING_ORDER),
-                                 figsize=(5 * len(ENCODING_ORDER), 4), squeeze=False)
+                                 figsize=(5 * len(ENCODING_ORDER), 4.8), squeeze=False)
 
         for ei, enc in enumerate(ENCODING_ORDER):
             ax = axes[0][ei]
@@ -522,25 +571,217 @@ def _fig_per_class_f1_grouped(all_data, output_dir):
             mixed_mean = np.nanmean(f1_mixed, axis=0) if len(f1_mixed) > 0 else np.zeros(3)
             mixed_std = np.nanstd(f1_mixed, axis=0, ddof=1) if len(f1_mixed) > 1 else np.zeros(3)
 
+            # ── Compute per-class Wilcoxon p-values (mixed vs human-only) ──
+            # Pool ALL (model, seed, fold) pairs within the encoding and
+            # run a single paired Wilcoxon per class.  This tests exactly
+            # the same data shown in the bars and avoids Fisher's method
+            # (which assumed independence across models).
+            sub_sorted = sub.sort_values(["model", "seed", "fold"])
+            human_s = sub_sorted[sub_sorted["condition"] == "human_only"]
+            mixed_s = sub_sorted[sub_sorted["condition"] == "mixed"]
+
+            f1_human_s = _parse_per_class_f1(human_s["per_class_f1"])
+            f1_mixed_s = _parse_per_class_f1(mixed_s["per_class_f1"])
+
+            p_per_class = [float("nan")] * 3
+            delta_mean_class = [float("nan")] * 3
+            for k in range(3):
+                delta_k = f1_mixed_s[:, k] - f1_human_s[:, k]
+                valid = delta_k[~np.isnan(delta_k)]
+                if len(valid) < 2:
+                    continue
+                delta_mean_class[k] = float(np.nanmean(valid))
+                if np.allclose(valid, 0):
+                    continue
+                try:
+                    _, p = stats.wilcoxon(valid, zero_method="wilcox",
+                                          alternative="two-sided")
+                    p_per_class[k] = float(p)
+                except (ValueError, ZeroDivisionError):
+                    pass
+
+            # ── Draw bars ──
             ax.bar(x - width / 2, human_mean, width, yerr=human_std,
                    label="V4 (human-only)", color="#4c72b0", capsize=3)
             ax.bar(x + width / 2, mixed_mean, width, yerr=mixed_std,
                    label="V5 (mixed)", color="#dd8452", capsize=3)
 
+            # ── Draw significance brackets ──
+            max_top = max(np.nanmax(human_mean + human_std),
+                          np.nanmax(mixed_mean + mixed_std), 0.05)
+            bracket_positions = []
+            for k in range(3):
+                pv = p_per_class[k]
+                if np.isnan(pv):
+                    continue
+                stars = _wilcoxon_stars(pv)
+                if not stars:
+                    continue
+                x1 = x[k] - width / 2 + 0.02
+                x2 = x[k] + width / 2 - 0.02
+                bracket_y = max_top + 0.02 + 0.035 * len(bracket_positions)
+                _draw_significance_bracket(ax, x1, x2, bracket_y, stars,
+                                           bracket_height=0.012, fontsize=8)
+                # Show mean ΔF1 value below the stars
+                delta_val = delta_mean_class[k]
+                if not np.isnan(delta_val):
+                    ax.text(x[k], bracket_y - 0.008, f"Δ={delta_val:+.3f}",
+                            ha="center", va="top", fontsize=6, color="gray",
+                            style="italic")
+                bracket_positions.append(k)
+
             ax.set_xticks(x)
             ax.set_xticklabels(CLASS_LABELS, fontsize=9)
             ax.set_ylabel("F1 Score")
             ax.set_title(ENCODING_LABELS.get(enc, enc), fontsize=10)
-            ax.legend(fontsize=8)
-            ax.set_ylim(0, 1)
+            # Legend below the subplot
+            ax.legend(fontsize=8, loc="upper center",
+                      bbox_to_anchor=(0.5, -0.08), ncol=2)
+            # Adjust y-limit to leave room for significance brackets
+            ax.set_ylim(0, min(max_top + 0.15, 1.15))
 
-        fig.suptitle(f"Per-Class F1 — {PDB_LABELS.get(pdb, pdb)}", fontsize=11)
-        fig.tight_layout()
+        fig.suptitle(
+            f"Per-Class F1 — {PDB_LABELS.get(pdb, pdb)}\n"
+            "Brackets: mixed vs human-only paired Wilcoxon  (*p<0.05, **p<0.01, ***p<0.001)",
+            fontsize=10, y=1.02)
+        fig.tight_layout(rect=[0, 0, 1, 0.93])  # Leave room for suptitle
         _save_fig(fig, output_dir, f"per_class_f1_grouped_{pdb}")
         plt.close(fig)
 
 
-# ── Figure 5: Top models bar ──────────────────────────────────────────
+# ── Figure 5: Encoding comparison significance heatmap ────────────────
+
+def _fig_encoding_comparison(all_data, output_dir):
+    """Per-class encoding-vs-encoding Wilcoxon significance matrix.
+
+    For each functional class (LoF, NnE, GoF), produces a 4×4 heatmap
+    of pairwise encoding comparisons using paired Wilcoxon signed-rank
+    tests.  Tests are paired on ``(model, seed, fold, condition)``.
+
+    The lower triangle shows the mean ΔF1 (row - column encoding).
+    The upper triangle shows significance stars.
+    Diagonal shows the encoding label.
+    """
+    pdbs_order = ["6BQN", "6WTH", "6WTH_6BQN"]
+    n_enc = len(ENCODING_ORDER)
+
+    for pdb in pdbs_order:
+        if pdb not in all_data:
+            continue
+        df = all_data[pdb]["results_df"]
+
+        fig, axes = plt.subplots(
+            1, len(CLASS_LABELS),
+            figsize=(5 * len(CLASS_LABELS), 4.5),
+            squeeze=False,
+        )
+
+        for ci, cls_label in enumerate(CLASS_LABELS):
+            ax = axes[0][ci]
+
+            # Build the 4×4 matrix: (row_enc_idx, col_enc_idx)
+            delta_mean = np.full((n_enc, n_enc), np.nan)
+            p_val_mat = np.full((n_enc, n_enc), np.nan)
+
+            for ri, enc_row in enumerate(ENCODING_ORDER):
+                # Diagonal: self-comparison → identity
+                delta_mean[ri, ri] = 0.0
+                p_val_mat[ri, ri] = 1.0
+
+                for ci2, enc_col in enumerate(ENCODING_ORDER):
+                    if ri == ci2:
+                        continue
+
+                    # Compare enc_row vs enc_col: same (model, seed, fold, condition)
+                    rows = df[df["encoding"] == enc_row].copy()
+                    cols = df[df["encoding"] == enc_col].copy()
+
+                    # Merge on (model, seed, fold, condition) to get paired rows
+                    merged = pd.merge(
+                        rows, cols,
+                        on=["model", "seed", "fold", "condition"],
+                        suffixes=("_row", "_col"),
+                    )
+                    if len(merged) < 2:
+                        continue
+
+                    # Parse per-class F1 for both encodings
+                    f1_row = _parse_per_class_f1(merged["per_class_f1_row"])
+                    f1_col = _parse_per_class_f1(merged["per_class_f1_col"])
+
+                    # Compute delta and Wilcoxon for the current class only
+                    delta = f1_row[:, ci] - f1_col[:, ci]
+                    delta_mean[ri, ci2] = float(np.nanmean(delta))
+
+                    valid = delta[~np.isnan(delta)]
+                    if len(valid) < 2:
+                        continue
+
+                    try:
+                        _, p = stats.wilcoxon(
+                            valid, zero_method="wilcox", alternative="two-sided"
+                        )
+                        p_val_mat[ri, ci2] = float(p)
+                    except (ValueError, ZeroDivisionError):
+                        pass
+
+            # ── Visualise as a split-cell heatmap ──
+            vmax = max(abs(np.nanmin(delta_mean)), abs(np.nanmax(delta_mean)))
+            vmax = max(vmax, 0.05)
+
+            # Colormap: red (neg) → white → green (pos) for delta
+            cmap_delta = sns.diverging_palette(10, 130, s=80, l=55, center="light", as_cmap=True)
+
+            im = ax.imshow(delta_mean, cmap=cmap_delta, vmin=-vmax, vmax=vmax,
+                           aspect="auto", interpolation="nearest")
+
+            for ri in range(n_enc):
+                for ci2 in range(n_enc):
+                    if ri == ci2:
+                        ax.text(ci2, ri, ENCODING_LABELS.get(ENCODING_ORDER[ri], ""),
+                                ha="center", va="center", fontsize=8, fontweight="bold",
+                                color="black")
+                    elif ri < ci2:
+                        # Upper triangle: significance stars
+                        pv = p_val_mat[ri, ci2]
+                        if np.isnan(pv):
+                            ax.text(ci2, ri, "—", ha="center", va="center", fontsize=7, color="gray")
+                        else:
+                            stars = _wilcoxon_stars(pv)
+                            txt = stars if stars else "ns"
+                            ax.text(ci2, ri, txt, ha="center", va="center", fontsize=9,
+                                    color="green" if stars else "gray",
+                                    fontweight="bold" if stars else "normal")
+                    else:
+                        # Lower triangle: mean ΔF1
+                        val = delta_mean[ri, ci2]
+                        if np.isnan(val):
+                            ax.text(ci2, ri, "—", ha="center", va="center", fontsize=7, color="gray")
+                        else:
+                            color = "white" if abs(val) > vmax * 0.6 else "black"
+                            ax.text(ci2, ri, f"{val:+.3f}", ha="center", va="center",
+                                    fontsize=7, color=color)
+
+            ax.set_xticks(range(n_enc))
+            ax.set_xticklabels([ENCODING_LABELS.get(e, "") for e in ENCODING_ORDER], fontsize=8)
+            ax.set_yticks(range(n_enc))
+            ax.set_yticklabels([ENCODING_LABELS.get(e, "") for e in ENCODING_ORDER], fontsize=8)
+            ax.set_title(f"{cls_label} — Encoding Comparison", fontsize=10)
+
+            cbar = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+            cbar.set_label("ΔF1 (row − col encoding)", fontsize=8)
+
+        fig.suptitle(
+            f"Encoding-Wise Comparison — {PDB_LABELS.get(pdb, pdb)}\n"
+            "Upper: Wilcoxon significance  |  Lower: mean ΔF1 (row − col)\n"
+            "(*p<0.05, **p<0.01, ***p<0.001; Bonferroni: α'=0.05/6≈0.0083 for 6 pairs)",
+            fontsize=10, y=1.08)
+        fig.tight_layout()
+        _save_fig(fig, output_dir, f"encoding_comparison_{pdb}")
+        plt.close(fig)
+
+
+# ── Figure 6: Top models bar ──────────────────────────────────────────
 
 def _fig_top_models_bar(all_data, output_dir):
     """Top-3 models by macro ΔF1 per encoding, horizontal bar chart."""
@@ -669,19 +910,22 @@ def main():
     # Generate figures
     print("\nGenerating figures...")
 
-    print("  [1/5] ΔF1 heatmap (encodings × models)...")
+    print("  [1/6] ΔF1 heatmap (encodings × models)...")
     _fig_delta_f1_heatmap(all_data, output_dir)
 
-    print("  [2/5] Macro ΔF1 bar chart per encoding...")
+    print("  [2/6] Macro ΔF1 bar chart per encoding...")
     _fig_macro_delta_f1_bar(all_data, output_dir)
 
-    print("  [3/5] Wilcoxon heatmap...")
+    print("  [3/6] Wilcoxon heatmap...")
     _fig_wilcoxon_heatmap(all_data, output_dir)
 
-    print("  [4/5] Per-class F1 grouped bar...")
+    print("  [4/6] Per-class F1 grouped bar with significance...")
     _fig_per_class_f1_grouped(all_data, output_dir)
 
-    print("  [5/5] Top models bar...")
+    print("  [5/6] Encoding comparison heatmap...")
+    _fig_encoding_comparison(all_data, output_dir)
+
+    print("  [6/6] Top models bar...")
     _fig_top_models_bar(all_data, output_dir)
 
     print(f"\nAll figures saved to {output_dir.resolve()}")
