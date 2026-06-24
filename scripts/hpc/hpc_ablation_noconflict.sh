@@ -4,7 +4,7 @@
 #SBATCH --error=logs/vep_ablation_curated_%j.err
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=64
-#SBATCH --time=24:00:00
+#SBATCH --time=72:00:00
 #SBATCH --mem=128G
 #SBATCH --partition=hpc
 

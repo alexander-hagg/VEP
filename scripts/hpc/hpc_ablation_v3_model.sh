@@ -4,7 +4,7 @@
 #SBATCH --error=logs/vep_ablation_model_v3_%j.err
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=8
-#SBATCH --time=48:00:00
+#SBATCH --time=72:00:00
 #SBATCH --mem=16G
 #SBATCH --partition=hpc
 
