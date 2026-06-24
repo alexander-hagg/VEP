@@ -132,14 +132,27 @@ CLASS_LABELS = ["LoF", "NnE", "GoF"]
 # ── Data loading helpers ──────────────────────────────────────────────
 
 def discover_v3_ablation_dirs(base_dir, pdbs=None, tag="v3_hpc_ablation_featuregroup"):
-    """Return list of (pdb, dir_path) tuples."""
+    """Return list of (pdb, pdb_dir_path) tuples for PDBs that have per-model results.
+
+    Scans for ``{tag}_*`` subdirectories under each PDB directory (the on-disk
+    layout from HPC per-model parallelism).  PDBs with no matching subdirectories
+    are skipped with a warning.
+    """
     if pdbs is None:
         pdbs = ["6BQN", "6WTH", "6WTH_6BQN"]
     dirs = []
     for pdb in pdbs:
-        d = Path(base_dir) / pdb / tag
-        if d.is_dir():
-            dirs.append((pdb, d))
+        pdb_dir = Path(base_dir) / pdb
+        if not pdb_dir.is_dir():
+            print(f"  WARNING: PDB directory {pdb_dir} does not exist, skipping")
+            continue
+        # Look for subdirectories matching {tag}_*
+        model_dirs = sorted(pdb_dir.glob(f"{tag}_*"))
+        if not model_dirs:
+            print(f"  WARNING: No {tag}_* subdirectories found under {pdb_dir}, "
+                  f"skipping PDB {pdb}")
+            continue
+        dirs.append((pdb, pdb_dir))
     return dirs
 
 
@@ -153,6 +166,70 @@ def load_v3_ablation_results(dir_path):
         with open(summary_json) as f:
             summary = json.load(f)
     return df, summary
+
+
+def _load_combined_v3_ablation_results(pdb_dir, tag, verbose=False):
+    """Load and combine per-model ablation results from ``{pdb_dir}/{tag}_*``.
+
+    The HPC ablation jobs write results into per-model subdirectories
+    (``{tag}_{model_name}/``).  This function:
+
+    * Scans all ``{tag}_*`` subdirectories under *pdb_dir*.
+    * Reads ``results.csv`` from each (they already contain a ``model`` column).
+    * Skips directories without ``results.csv`` with a warning.
+    * Reads ``summary.json`` from each model where available.
+    * Concatenates all individual DataFrames into a single combined DataFrame.
+    * Returns ``(combined_df, combined_summary_dict)``.
+
+    The model name is read from the ``model`` column in each CSV.  As a fallback,
+    if the column is missing, it is inferred from the directory name by stripping
+    the ``{tag}_`` prefix.
+    """
+    pdb_dir = Path(pdb_dir)
+    model_subdirs = sorted(pdb_dir.glob(f"{tag}_*"))
+    if not model_subdirs:
+        return pd.DataFrame(), {}
+
+    all_frames = []
+    all_summaries = {}
+
+    for subdir in model_subdirs:
+        csv_path = subdir / "results.csv"
+        if not csv_path.exists():
+            print(f"  WARNING: No results.csv in {subdir}, skipping")
+            continue
+
+        # Infer model name from directory name as fallback
+        dir_model_name = subdir.name[len(tag) + 1:]  # strip "{tag}_" prefix
+
+        df = pd.read_csv(csv_path)
+        if df.empty:
+            print(f"  WARNING: Empty results.csv in {subdir}, skipping")
+            continue
+
+        # Ensure model column exists
+        if "model" not in df.columns:
+            df["model"] = dir_model_name
+
+        all_frames.append(df)
+
+        # Load summary.json if available
+        summary_path = subdir / "summary.json"
+        if summary_path.exists():
+            try:
+                with open(summary_path) as f:
+                    all_summaries[dir_model_name] = json.load(f)
+            except (json.JSONDecodeError, OSError) as e:
+                print(f"  WARNING: Could not load {summary_path}: {e}")
+
+        if verbose:
+            print(f"    Loaded {len(df)} rows from {subdir.name}")
+
+    if not all_frames:
+        return pd.DataFrame(), all_summaries
+
+    combined = pd.concat(all_frames, ignore_index=True)
+    return combined, all_summaries
 
 
 def _parse_per_class_f1_json(series):
@@ -406,25 +483,30 @@ def main():
         sys.exit(1)
 
     if args.verbose:
-        print(f"Found {len(dirs)} v3 ablation result directories:")
+        print(f"Found {len(dirs)} PDBs with per-model ablation subdirectories:")
         for pdb, d in dirs:
-            print(f"  PDB={pdb}: {d}")
+            model_dirs = sorted(d.glob(f"{args.tag}_*"))
+            print(f"  PDB={pdb}: {len(model_dirs)} model subdirs under {d}")
 
-    # Load all data
+    # Load all data (combined from per-model subdirectories)
     all_data = {}
-    for pdb, d in dirs:
-        df, summary = load_v3_ablation_results(d)
+    for pdb, pdb_dir in dirs:
+        df, summary = _load_combined_v3_ablation_results(
+            pdb_dir, tag=args.tag, verbose=args.verbose,
+        )
         if df.empty:
-            print(f"  WARNING: Empty results.csv in {d}, skipping")
+            print(f"  WARNING: No ablation results could be loaded for PDB {pdb}, "
+                  f"skipping")
             continue
         # Verify the condition column exists.
         if "condition" not in df.columns:
-            print(f"  WARNING: No 'condition' column in {d}; skipping (old ablation format)")
+            print(f"  WARNING: Combined DataFrame for {pdb} has no 'condition' "
+                  f"column; skipping (old ablation format)")
             continue
         all_data[pdb] = {"results_df": df, "summary": summary}
         if args.verbose:
             n_cond = df["condition"].nunique()
-            print(f"  Loaded {len(df)} rows, {n_cond} conditions from {d}")
+            print(f"  Combined {len(df)} rows, {n_cond} conditions for PDB {pdb}")
 
     # Generate figures
     print("\nGenerating ablation figures...")
