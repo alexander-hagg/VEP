@@ -110,22 +110,49 @@ ENCODING_COLORS = {
 # ── Data loading helpers ──────────────────────────────────────────────
 
 def discover_v3_species_dirs(base_dir, pdbs=None, tag="v3_hpc_species_ssp"):
-    """Return list of (pdb, dir_path) tuples.
+    """Return list of (pdb, dir_path) tuples for per-encoding directories.
 
-    The v3 species-transfer output layout is::
+    The v3 species-transfer output layout when using the per-encoding
+    submit script (``submit_all_v3_max_parallel.sh``) produces::
 
-        {base_dir}/{PDB}/{tag}/
+        {base_dir}/{PDB}/{tag}_{encoding}/
 
-    Where ``tag`` is typically ``v3_hpc_species_ssp`` (the only splitter
-    used in the v3 multi-encoding campaign).
+    Where encoding ∈ {ordinal, onehot, fullseq, combined}.
+
+    This function discovers which PDBs have at least one valid encoding
+    directory (one containing ``results.csv``) and returns the parent PDB
+    directory.  The downstream loading logic scans for encoding subdirs
+    and combines them into a single DataFrame.
+
+    Only returns PDBs that have at least one valid encoding subdirectory.
     """
     if pdbs is None:
         pdbs = ["6BQN", "6WTH", "6WTH_6BQN"]
+    encodings = ["ordinal", "onehot", "fullseq", "combined"]
+
     dirs = []
     for pdb in pdbs:
-        d = Path(base_dir) / pdb / tag
-        if d.is_dir():
-            dirs.append((pdb, d))
+        pdb_dir = Path(base_dir) / pdb
+        if not pdb_dir.is_dir():
+            print(f"  WARNING: PDB directory {pdb_dir} not found, skipping")
+            continue
+
+        # Check at least one encoding subdirectory has valid results.
+        has_results = False
+        for enc in encodings:
+            enc_dir = pdb_dir / f"{tag}_{enc}"
+            if enc_dir.is_dir():
+                csv_path = enc_dir / "results.csv"
+                if csv_path.exists():
+                    has_results = True
+                else:
+                    print(f"  WARNING: {enc_dir} exists but no results.csv found, skipping")
+            else:
+                print(f"  WARNING: {enc_dir} not found, skipping")
+
+        if has_results:
+            dirs.append((pdb, pdb_dir))
+
     return dirs
 
 
@@ -153,6 +180,47 @@ def load_v3_species_summary(dir_path):
         with open(p) as f:
             return json.load(f)
     return {}
+
+
+def _load_combined_v3_species_results(pdb_dir, tag="v3_hpc_species_ssp"):
+    """Load and concatenate results.csv from per-encoding subdirectories.
+
+    Scans ``{pdb_dir}/{tag}_{encoding}/results.csv`` for each encoding
+    and concatenates them into a single DataFrame.  Encodings without a
+    valid results.csv are skipped with a warning.
+
+    The combined DataFrame has the same columns as individual results.csv
+    files, including an ``encoding`` column that distinguishes rows.
+    """
+    encodings = ["ordinal", "onehot", "fullseq", "combined"]
+    dfs = []
+    for enc in encodings:
+        enc_dir = pdb_dir / f"{tag}_{enc}"
+        csv_path = enc_dir / "results.csv"
+        if csv_path.exists():
+            df_enc = pd.read_csv(csv_path)
+            if not df_enc.empty:
+                dfs.append(df_enc)
+            print(f"  Loaded {len(df_enc)} rows from {enc_dir.name}")
+        else:
+            print(f"  WARNING: {csv_path} not found, skipping encoding '{enc}'")
+
+    if not dfs:
+        return pd.DataFrame()
+
+    combined = pd.concat(dfs, ignore_index=True)
+
+    # Parse per_class_f1 JSON strings into float arrays for convenience.
+    if "per_class_f1" in combined.columns:
+        parsed = []
+        for val in combined["per_class_f1"]:
+            try:
+                parsed.append(json.loads(val) if isinstance(val, str) else val)
+            except (json.JSONDecodeError, TypeError):
+                parsed.append([np.nan, np.nan, np.nan])
+        combined["per_class_f1_array"] = [np.array(p, dtype=float) for p in parsed]
+
+    return combined
 
 
 # ── Figure helpers ────────────────────────────────────────────────────
@@ -586,14 +654,13 @@ def main():
     # Load all data
     all_data = {}
     for pdb, d in dirs:
-        df = load_v3_species_results(d)
-        summary = load_v3_species_summary(d)
+        df = _load_combined_v3_species_results(d, tag=args.tag)
         if df.empty:
-            print(f"  WARNING: Empty results.csv in {d}, skipping")
+            print(f"  WARNING: No valid results for {pdb}, skipping")
             continue
         all_data[pdb] = {
             "results_df": df,
-            "summary": summary,
+            "summary": {},
         }
         if args.verbose:
             n_enc = df["encoding"].nunique() if "encoding" in df.columns else 1
