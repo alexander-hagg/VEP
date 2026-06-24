@@ -35,7 +35,7 @@
 set -euo pipefail
 
 # Defaults (override via env vars).
-V3_SEEDS=${V3_SEEDS:-"42 43 44 45 46 47 48 49 50 51"}
+V3_SEEDS=${V3_SEEDS:-"42 43 44 45 46 47 48 49 50 51 101 102 103 104 105 106 107 108 109 110"}
 V3_IMBALANCE=${V3_IMBALANCE:-cost_sensitive}
 V3_TAG_PREFIX=${V3_TAG_PREFIX:-v3_hpc}
 V3_SAVE_MODELS=${V3_SAVE_MODELS:-true}
