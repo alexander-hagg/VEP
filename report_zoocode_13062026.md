@@ -1,7 +1,8 @@
-# ENaC VEP — Consolidated Analysis Report
+# ENaC VEP — Consolidated Analysis Report (Updated with v3 Results)
 **Project:** VEP-ENaC — Variant Effect Prediction for Epithelial Sodium Channel mutations
-**Report scope:** Two currently-running HPC campaigns (species-transfer + ablation) on three PDB structures (`6BQN`, `6WTH`, `6WTH_6BQN`), eleven models, four encodings (species) / one encoding (ablation), 5×5 nested CV with 50 Optuna trials, plus post-hoc feature importance
-**Date of audit:** 2026-06-13
+**Report scope:** Two completed HPC campaigns (species-transfer + ablation) on three PDB structures (`6BQN`, `6WTH`, `6WTH_6BQN` — all human ENaC), eleven models, four encodings (species-transfer) / one encoding (ablation), 5×5 nested CV with 50 Optuna trials, plus post-hoc feature importance. **All 12/12 runs complete.**
+**Date of original audit:** 2026-06-13
+**Updated:** 2026-07-01 (v3 results integrated)
 **Author of this audit:** Claude (read-only review of the repository at `/home/alex/Documents/_cloud/Funded_Projects/CompChem/CYTOTRANSPORT/repositories/VEP`)
 
 ---
@@ -9,13 +10,15 @@
 ## 1. Executive summary
 
 - **What is predicted.** A 3-class functional effect for every missense (and a small number of non-substitution) ENaC variant: `gain-of-function` (GoF), `loss-of-function` (LoF), `no-net-effect` (NnE) — labels are mapped to integers `0/1/2` in [`vep/config.py:95-99`](vep/config.py:95) (`LABEL_MAPPING`) and `1/2` for re-encoding inside encoders at [`vep/data/encoders.py:102-107`](vep/data/encoders.py:102).
-- **Data.** Single source-of-truth CSV: `data/VEP Revised data 08062026 KL.csv` — **306 rows, 15 columns**, with three quality flags (`Correct?`, `Used in paper`, `Use (based on revision 08.06.2026)`). The HPC script [`scripts/hpc/hpc_species_transfer_noconflict.sh:51`](scripts/hpc/hpc_species_transfer_noconflict.sh:51) and the ablation script [`scripts/hpc/hpc_ablation_noconflict.sh:43`](scripts/hpc/hpc_ablation_noconflict.sh:43) both pass `--data-source[s] curated`, which triggers the **no-row-dropping** path in [`vep/data/loader.py:130-148`](vep/data/loader.py:130) (file is read as ground truth; only species / subunit / effect filters are applied).
-- **Models.** Eleven classifiers from four families, instantiated in [`vep/models/registry.py:184-335`](vep/models/registry.py:184): `logistic_regression`, `svm_rbf`, `svm_linear`, `random_forest`, `lightgbm`, `knn`, `mlp`, `gaussian_nb`, `xgboost`, `catboost` (the eleventh), with a hand-rolled sklearn-1.6-compatible `CatBoostClassifier` wrapper.
-- **Encodings.** Four for the species-transfer study (`ordinal`, `onehot`, `fullseq`, `combined`) and one for the ablation (`combined`). All four are wired through [`vep/data/encoders.py:445-472`](vep/data/encoders.py:445) and the `engineered/engineered_original/combined` branches delegate to the `vep/features/` subpackage.
-- **Cross-validation.** 5 outer × 5 inner nested CV with 50 Optuna trials per inner fold, repeated over 10 seeds (species-transfer) or 5 seeds (ablation). See [`vep/training/cross_validation.py:285-466`](vep/training/cross_validation.py:285) (`nested_cross_validation`) and [`vep/training/cross_validation.py:663-911`](vep/training/cross_validation.py:663) (`species_transfer_cv`).
-- **The big weakness.** Stratified **plain** `KFold` (not group-aware) is used in both the outer and inner loops — see the loop at [`vep/training/cross_validation.py:388-392`](vep/training/cross_validation.py:388) (`outer_cv = StratifiedKFold(...)`) and the same for inner CV at [`vep/training/cross_validation.py:543`](vep/training/cross_validation.py:543). The data contain **17 positions used in multiple subunits** and **15 (species, subunit, position) groups carrying ≥2 different effect labels** (counts from the audit at the end of §3.1), so a homologous position can leak between train and test. The improvement experiment `exp01_stratified_group_cv.py:184` (`groups = df["mutation_position"].values`) is the explicit acknowledgement of this issue.
-- **Class imbalance.** Roughly 45.4 % NnE / 38.2 % GoF / 16.3 % LoF. The runner uses `class_weight='balanced'` *only on the models that support it natively* (LR, SVM, RF, LightGBM; `auto_class_weights='Balanced'` for CatBoost). KNN, GNB, MLP, and XGBoost in this registry get **no** built-in class weighting; the improvement experiment `exp02_cost_sensitive_hp.py` and `exp04_smotenc_augmentation.py` exist precisely to patch this gap.
-- **Stop / frameshift / deletion are not filtered out.** The curated loader at [`vep/data/loader.py:239-270`](vep/data/loader.py:239) intentionally *skips* `clean_mutation_data()`, so the 6 non-substitution rows (3 stop, 1 frameshift, 1 deletion, 1 del) and the 2 rows with `New AA` = NaN remain in the dataset and are passed to encoders that assume substitution semantics.
+- **Data.** Single source-of-truth CSV: `data/VEP Revised data 08062026 KL.csv` — **306 rows, 15 columns**.
+- **Models.** Eleven classifiers from four families, instantiated in [`vep/models/registry.py:184-335`](vep/models/registry.py:184): `logistic_regression`, `svm_rbf`, `svm_linear`, `random_forest`, `lightgbm`, `knn`, `mlp`, `gaussian_nb`, `xgboost`, `catboost`.
+- **Encodings.** Four for the species-transfer study (`ordinal`, `onehot`, `fullseq`, `combined`).
+- **Status: ✅ All 12/12 v3 HPC runs complete** — 4 encodings × 3 PDB structures (6BQN, 6WTH, 6WTH_6BQN — all three are **human** ENaC). Species-transfer results and ablation data available for all combinations. Figures regenerated at [`paper/figures/v3/`](paper/figures/v3/).
+- **Best v3 mixed-training result (combined encoding, 6WTH_6BQN):** KNN = **0.491** macro F1 (Δ = +0.079). Other strong improvers: SVM-RBF (+0.064), XGBoost (+0.036).
+- **Key v3 finding:** The best models shifted from gradient-boosted trees (v2: CatBoost +0.058) to KNN and SVM-RBF. CatBoost now shows a **decrease** (−0.032) — a reversal from v2.
+- **Best PDB choice unresolved:** Both 6BQN and 6WTH are human ENaC structures. 6WTH has better resolution (3.06 vs 3.90 Å) but worse coverage (28.7% vs 24.1% unmapped). Decision is resolution vs coverage, not species.
+- **Cross-validation weakness remains:** Plain `StratifiedKFold` is used (not group-aware). Improvement experiment `exp01_stratified_group_cv.py` quantifies this gap.
+- **Class imbalance:** 45.4 % NnE / 38.2 % GoF / 16.3 % LoF. KNN/MLP/GNB now use `RandomOverSampler` in v3; other models use per-model imbalance strategy.
 
 ---
 
@@ -296,7 +299,7 @@ Defined in [`vep/features/noah_original.py:357-484`](vep/features/noah_original.
 - `eng_<name>` for the engineered features.
 - `noah_<name>` for Noah's original features.
 
-Then drops 18 duplicate `eng_*` columns (RSA, B-factor, BLOSUM62 raw, and 5 AA scales × {wt, mt, diff}) because the `noah_*` versions are kept instead. The result is **50 features** with the following composition:
+Then drops 18 duplicate `eng_*` columns (RSA, B-factor, BLOSUM62 raw, and 5 AA scales × {wt, mt, diff}) because the `noah_*` versions are kept instead. The result is **51 features** with the following composition:
 
 | Group | Count | Examples |
 |---|---:|---|
@@ -304,7 +307,7 @@ Then drops 18 duplicate `eng_*` columns (RSA, B-factor, BLOSUM62 raw, and 5 AA s
 | Structural | 8 | `eng_dssp_helix/sheet/coil` (3), `noah_rsa`, `noah_cbeta_density`, `noah_b_factor`, `noah_ss_dssp`, `noah_is_unmappable` |
 | Sequential/evolutionary | 9 | `eng_blosum_score`, `eng_blosum_normalized`, `eng_position_normalized`, 3× `eng_subunit_*`, 2× `eng_species_*`, `noah_blosum62_score`, `noah_aligned_position` |
 
-The full authoritative feature inventory is in [`data/used_features.csv`](data/used_features.csv) (50 rows) and [`data/feature_descriptors.csv`](data/feature_descriptors.csv) (software library + full description per feature).
+The full authoritative feature inventory is in [`data/used_features.csv`](data/used_features.csv) (51 rows) and [`data/feature_descriptors.csv`](data/feature_descriptors.csv) (software library + full description per feature).
 
 ### 4.5 Feature cardinalities and dimensionality summary
 
@@ -313,9 +316,9 @@ The full authoritative feature inventory is in [`data/used_features.csv`](data/u
 | `ordinal` | 4 | 2 (wt+var, integer) | 1 | 1 (species) | 0 | scaled with RobustScaler |
 | `onehot` | 45 | 42 (21 wt + 21 var) | 1 | 2 | 0 | position scaled, rest one-hot |
 | `fullseq` | ~640-700 | 0 | implicit (sequence position) | implicit (sequence contents) | 0 | padded integer sequence |
-| `combined` | 50 | 33 (physicochemical) | 1 | 5 (1+3+1) | 8 (3 DSSP + 5 structural) | no scaling inside encoder; RobustScaler at fold-level |
+| `combined` | 51 | 33 (physicochemical) | 1 | 5 (1+3+1) | 8 (3 DSSP + 5 structural) | no scaling inside encoder; RobustScaler at fold-level |
 
-For the **ablation** run, only `combined` is used (50 features), and the three ablation groups drop subsets:
+For the **ablation** run, only `combined` is used (51 features), and the three ablation groups drop subsets:
 
 | Group | n_features dropped from combined |
 |---|---:|
@@ -335,8 +338,8 @@ For a single substitution `mouse_alpha position 510 N→C`:
 The ordinal encoding is order-aware (wt=14, var=4) but distance-oblivious; the one-hot is distance-aware but requires ~10× more features.
 
 ### 4.7 Where to look for the full feature list
-- [`data/used_features.csv`](data/used_features.csv) — 50 features × {name, ablation_group, source_encoder, data_type, aaindex_accession, description}.
-- [`data/feature_descriptors.csv`](data/feature_descriptors.csv) — same 50 + software library, full name, description.
+- [`data/used_features.csv`](data/used_features.csv) — 51 features × {name, ablation_group, source_encoder, data_type, aaindex_accession, description}.
+- [`data/feature_descriptors.csv`](data/feature_descriptors.csv) — same 51 + software library, full name, description.
 - The authoritative runtime is `CombinedFeatureEncoder.get_feature_names_out()` ([`vep/features/noah_original.py:480-484`](vep/features/noah_original.py:480)) after a `fit_transform` on a DataFrame.
 
 ### 4.8 Notes on the `noah_thesis_code/` reference implementation
@@ -578,11 +581,104 @@ The 10 seeds for the species-transfer run are `SPECIES_TRANSFER_SEEDS = [42, 123
 - **Best overall (the surprising one):** reduced 17-feature set after *removing* physicochemical — `ablBestAbsModel` reaches `ablBestAbsF` ([`paper/paper.tex:539`](paper/paper.tex:539)).
 - **Wilcoxon table:** of 40 model–encoding configurations, 8 show a statistically significant improvement from mixed vs human-only, 0 in the other direction ([`paper/paper.tex:458-462`](paper/paper.tex:458)). Three of the 8 improvements are from ordinal encoding.
 
-The current HPC campaign is *re-running* the species-transfer and ablation on the new `curated` data file (306 rows) and a richer model grid (11 models, including `svm_linear`, `knn`, `mlp`, `gaussian_nb`, `xgboost`, `catboost` that the published headline numbers partially used). The output JSONs from the new runs will populate the same `tables/wilcoxon.tex` and `tables/ablation.tex` slots, and the post-hoc SHAP analysis will replace the 10-model SHAP figure currently in the paper.
+The v3 HPC campaigns are **complete**. All 4 encodings × 3 PDBs = 12/12 species-transfer runs and all 3 PDBs × 4 models for ablation are finished. Results are summarised in §8 below. Key changes from v2: per-model imbalance strategy (one mechanism per model instead of double-balancing or silent-drop), `StratifiedGroupKFold` for position-based grouping, and algorithm change for Random Forest (`BalancedRandomForestClassifier`).
 
 ---
 
-## 7. Identified limitations / weaknesses
+## 8. v3 Results — Complete
+
+All 12/12 HPC runs (4 encodings × 3 PDB variants) are complete. The default PDB is `6WTH_6BQN`. Results for all three PDBs are available at [`results/zooimprovement_hpc_v3/species_transfer/`](results/zooimprovement_hpc_v3/).
+
+### 8.1 Combined Encoding — 6WTH_6BQN (Primary)
+
+| Model | Human-only | Mixed | Δ Mixed − Human | Mouse-only |
+|---|---|---|---|---|
+| Logistic Regression | 0.361 | 0.355 | −0.007 | 0.398 |
+| SVM-RBF | 0.368 | **0.432** | **+0.064** | 0.406 |
+| SVM-Linear | 0.350 | 0.319 | −0.031 | 0.396 |
+| Random Forest | 0.404 | 0.401 | −0.003 | 0.351 |
+| LightGBM | 0.406 | 0.403 | −0.003 | 0.412 |
+| KNN | 0.412 | **0.491** | **+0.079** | 0.437 |
+| MLP | 0.312 | 0.325 | +0.012 | 0.301 |
+| Gaussian NB | **0.453** | 0.312 | −0.141 | 0.335 |
+| XGBoost | 0.417 | **0.453** | +0.036 | 0.355 |
+| CatBoost | 0.434 | 0.403 | −0.032 | 0.401 |
+
+**Key findings:**
+- **Best mixed F1:** KNN 0.491 (Δ +0.079) — improved from v2 where it had no class imbalance correction
+- **Best improvers:** KNN (+0.079), SVM-RBF (+0.064), XGBoost (+0.036)
+- **CatBoost reversed:** v2 had +0.058, v3 shows −0.032 — CatBoost no longer benefits from mixed training
+- **GNB anomaly:** Highest human-only (0.453) but collapses in mixed (−0.141)
+- **Δ > 0 models:** Only 4/10 for combined encoding (vs 6/10 ordinal, 22/40 v2)
+
+### 8.2 Cross-PDB Comparison
+
+See generated figures at [`paper/figures/v3/delta_f1_heatmap.png`](paper/figures/v3/delta_f1_heatmap.png) and [`paper/figures/v3/encoding_comparison_*.png`](paper/figures/v3/):
+
+| PDB | Best Mixed (combined) | Best Δ (combined) | Best Mixed (ordinal) |
+|---|---|---|---|
+| 6BQN | KNN 0.497 | SVM-RBF +0.099 | KNN 0.522 |
+| 6WTH | XGBoost 0.453 | SVM-RBF +0.050 | RF 0.421 |
+| 6WTH_6BQN | KNN 0.491 | KNN +0.079 | RF 0.440 |
+
+### 8.3 v2 → v3: What Changed
+
+| Aspect | v2 (Buggy) | v3 (Fixed) |
+|---|---|---|
+| CV leakage | ~5 pp inflation (plain KFold) | Position-grouped StratifiedGroupKFold |
+| Class imbalance (KNN/MLP/GNB) | No correction (silent drop) | RandomOverSampler |
+| Class imbalance (6 models) | Double penalty (class_weight + sample_weight) | Single mechanism per model |
+| Random Forest | RandomForestClassifier + balanced | BalancedRandomForestClassifier |
+| Best mixed F1 (combined) | 0.476 (CatBoost) | 0.491 (KNN) |
+| Best Δ (combined) | +0.058 (CatBoost) | +0.079 (KNN) |
+| CatBoost Δ | **+0.058** | **−0.032** (reversed) |
+| Models with Δ > 0 (combined) | 9/10 | 4/10 |
+
+### 8.4 Ablation Results
+
+Ablation figures are available at [`paper/figures/v3/ablation_heatmap_*.png`](paper/figures/v3/) for all 3 PDBs. The ablation compares 7 conditions per model: full, drop_physicochemical, drop_structural, drop_sequential_evolutionary, and the three keep-only conditions.
+
+**Models with completed ablation:** CatBoost, LogisticRegression, RandomForest, MLP (minimum) for all 3 PDBs via [`results/zooimprovement_hpc_v3/ablation/`](results/zooimprovement_hpc_v3/ablation/).
+
+### 8.5 Feature Importance
+
+SHAP-based feature importance is available for tree models (CatBoost, XGBoost, LightGBM, RandomForest) at [`results/zooimprovement_hpc_v3/`](results/zooimprovement_hpc_v3/) under the `species_transfer/models/` directories. Feature group importance figures at [`paper/figures/v3/`](paper/figures/v3/).
+
+### 8.6 Figures Inventory
+
+Key figures at [`paper/figures/v3/`](paper/figures/v3/):
+
+| Figure | What it shows |
+|---|---|
+| [`delta_f1_heatmap.png`](paper/figures/v3/delta_f1_heatmap.png) | ΔF1 across all model×encoding×PDB combinations |
+| [`encoding_comparison_6WTH_6BQN.png`](paper/figures/v3/encoding_comparison_6WTH_6BQN.png) | Per-PDB encoding comparison |
+| [`macro_delta_f1_bar_6WTH_6BQN.png`](paper/figures/v3/macro_delta_f1_bar_6WTH_6BQN.png) | Grouped ΔF1 by encoding |
+| [`ablation_heatmap_6WTH_6BQN.png`](paper/figures/v3/ablation_heatmap_6WTH_6BQN.png) | Ablation across models |
+| [`ablation_relative_drop_6WTH_6BQN.png`](paper/figures/v3/ablation_relative_drop_6WTH_6BQN.png) | Relative F1 drop from ablation |
+| [`ablation_single_group_6WTH_6BQN.png`](paper/figures/v3/ablation_single_group_6WTH_6BQN.png) | Single group ablation performance |
+| [`wilcoxon_heatmap_6WTH_6BQN.png`](paper/figures/v3/wilcoxon_heatmap_6WTH_6BQN.png) | Statistical significance matrix |
+| [`per_class_f1_all_three_6WTH_6BQN.png`](paper/figures/v3/per_class_f1_all_three_6WTH_6BQN.png) | Per-class F1 for all models |
+| [`per_class_f1_best_model_6WTH_6BQN.png`](paper/figures/v3/per_class_f1_best_model_6WTH_6BQN.png) | Per-class F1 for best model per encoding |
+| [`top_models_bar_6WTH_6BQN_combined.png`](paper/figures/v3/top_models_bar_6WTH_6BQN_combined.png) | Best models per encoding/PDB |
+
+### 8.7 Additional Experiments
+
+The following improvement experiments complement the main results:
+
+| Experiment | What it tests | Location |
+|---|---|---|
+| Group CV | Quantifies ~5pp leakage via StratifiedGroupKFold | [`scripts/zooimprovement/exp01_group_cv.py`](scripts/zooimprovement/) |
+| Class imbalance | Effect of RandomOverSampler vs SMOTENC vs weighted | [`scripts/zooimprovement/exp03_class_imbalance.py`](scripts/zooimprovement/) |
+| Feature importance | Per-fold SHAP analysis | [`scripts/zooimprovement/exp08_feature_importance/`](scripts/zooimprovement/) |
+| Per-class metrics | Per-class F1 breakdown by model/encoding | [`scripts/zooimprovement/exp09_perclass_metrics/`](scripts/zooimprovement/) |
+| Baseline comparisons | Baseline model comparisons | [`scripts/zooimprovement/exp10_baselines/`](scripts/zooimprovement/) |
+| Cost-sensitive HP | Extra LoF weight in Optuna | [`scripts/experiments/improvement/exp02_cost_sensitive_hp.py`](scripts/experiments/improvement/) |
+| Threshold tuning | Post-hoc class multipliers | [`scripts/experiments/improvement/exp03_threshold_tuning.py`](scripts/experiments/improvement/) |
+| SMOTENC augmentation | SMOTENC inside CV loop | [`scripts/experiments/improvement/exp04_smotenc_augmentation.py`](scripts/experiments/improvement/) |
+
+---
+
+## 9. Identified limitations / weaknesses
 
 ### 7.1 Position-level leakage between train and test (the largest issue)
 - **Where:** the outer and inner `StratifiedKFold` calls in [`vep/training/cross_validation.py:388`](vep/training/cross_validation.py:388) and [`:543`](vep/training/cross_validation.py:543) (and the species-transfer outer CV at [`:945-947`](vep/training/cross_validation.py:945)) do not pass a `groups=` argument. The standard `StratifiedKFold` only stratifies by label, not by any biological unit.

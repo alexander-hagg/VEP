@@ -250,6 +250,55 @@ def _save_fig(fig, output_dir, name):
     print(f"  → Saved {output_dir / name}.{{pdf,png}}")
 
 
+# ── Significance helpers ──────────────────────────────────────────────
+
+def _wilcoxon_stars(p):
+    """Return significance stars for a p-value."""
+    if p < 0.001:
+        return "***"
+    elif p < 0.01:
+        return "**"
+    elif p < 0.05:
+        return "*"
+    return ""
+
+
+def _draw_significance_bracket(ax, x1, x2, y_top, stars,
+                                bracket_height=0.015, fontsize=7, color="black"):
+    """Draw a significance bracket with stars between two bar positions."""
+    ax.plot([x1, x1, x2, x2],
+            [y_top, y_top + bracket_height, y_top + bracket_height, y_top],
+            lw=0.8, color=color)
+    ax.text((x1 + x2) / 2, y_top + bracket_height + 0.005, stars,
+            ha="center", va="bottom", fontsize=fontsize, color=color)
+
+
+def _ablation_paired_wilcoxon(df, model, cond_a, cond_b, metric="test_macro_f1"):
+    """Paired Wilcoxon test comparing two conditions for a given model.
+
+    Pairs observations from *cond_a* and *cond_b* by ``(seed, fold)``.
+    Returns ``(mean_delta, p_value)`` or ``(nan, nan)`` if the test
+    cannot be performed.
+    """
+    a = df[(df["model"] == model) & (df["condition"] == cond_a)].sort_values(["seed", "fold"])
+    b = df[(df["model"] == model) & (df["condition"] == cond_b)].sort_values(["seed", "fold"])
+    if len(a) != len(b) or len(a) < 2:
+        return float("nan"), float("nan")
+    vals_a = a[metric].values
+    vals_b = b[metric].values
+    delta = vals_a - vals_b
+    mean_delta = float(np.nanmean(delta))
+    valid = delta[~np.isnan(delta)]
+    if len(valid) < 2 or np.allclose(valid, 0):
+        return mean_delta, float("nan")
+    try:
+        from scipy import stats
+        _, p = stats.wilcoxon(valid, zero_method="wilcox", alternative="two-sided")
+        return mean_delta, float(p)
+    except (ImportError, ValueError, ZeroDivisionError):
+        return mean_delta, float("nan")
+
+
 def _aggregate_by_condition(df: pd.DataFrame, metric: str = "test_macro_f1"):
     """Aggregate metric by (model, condition) returning mean and std."""
     rows = []
@@ -272,6 +321,9 @@ def _fig_ablation_relative_drop(all_data, output_dir):
 
     Positive Δ means the full model outperforms the ablated one
     (i.e., the dropped group contributed positively).
+
+    Adds paired Wilcoxon significance stars above bars where the drop is
+    statistically significant (full vs ablated, paired on seed/fold).
     """
     pdbs_order = ["6BQN", "6WTH", "6WTH_6BQN"]
 
@@ -282,7 +334,7 @@ def _fig_ablation_relative_drop(all_data, output_dir):
         agg = _aggregate_by_condition(df)
         full_means = agg[agg["condition"] == "full"].set_index("model")["mean"]
 
-        fig, ax = plt.subplots(figsize=(12, 5))
+        fig, ax = plt.subplots(figsize=(12, 5.5))
         x = np.arange(len(MODEL_ORDER))
         width = 0.22
 
@@ -291,30 +343,50 @@ def _fig_ablation_relative_drop(all_data, output_dir):
         for di, cond in enumerate(drop_conditions):
             deltas = []
             errs = []
+            p_vals = []
             for model in MODEL_ORDER:
                 sub = agg[(agg["model"] == model) & (agg["condition"] == cond)]
                 if not sub.empty and model in full_means.index:
                     d = full_means[model] - sub.iloc[0]["mean"]
                     deltas.append(d)
-                    # Propagate std in quadrature.
+                    # Propagate std in quadrature (always, regardless of sign of delta).
                     full_std = agg[(agg["model"] == model) & (agg["condition"] == "full")].iloc[0]["std"]
                     cond_std = sub.iloc[0]["std"]
-                    errs.append(np.sqrt(full_std**2 + cond_std**2) if d > 0 else 0.0)
+                    errs.append(np.sqrt(full_std**2 + cond_std**2))
+                    # Paired Wilcoxon: full vs drop_ condition
+                    _, p = _ablation_paired_wilcoxon(df, model, "full", cond)
+                    p_vals.append(p)
                 else:
                     deltas.append(0)
                     errs.append(0)
+                    p_vals.append(float("nan"))
 
             offset = (di - 1) * width
-            ax.bar(x + offset, deltas, width, yerr=errs,
-                   label=CONDITION_LABELS.get(cond, cond),
-                   color=DROP_COLORS.get(cond, "#999999"),
-                   capsize=3, error_kw={"linewidth": 1})
+            bars = ax.bar(x + offset, deltas, width, yerr=errs,
+                          label=CONDITION_LABELS.get(cond, cond),
+                          color=DROP_COLORS.get(cond, "#999999"),
+                          capsize=3, error_kw={"linewidth": 1})
+
+            # Add significance stars above bars where Δ > 0 and p < 0.05
+            for mi, (dv, pv) in enumerate(zip(deltas, p_vals)):
+                if np.isnan(pv) or dv <= 0:
+                    continue
+                stars = _wilcoxon_stars(pv)
+                if not stars:
+                    continue
+                bar_x = x[mi] + offset
+                bar_height = dv + errs[mi]
+                ax.text(bar_x, bar_height + 0.005, stars,
+                        ha="center", va="bottom", fontsize=7, fontweight="bold")
 
         ax.set_xticks(x)
         ax.set_xticklabels([MODEL_LABELS.get(m, m) for m in MODEL_ORDER],
                            rotation=45, ha="right", fontsize=9)
         ax.set_ylabel("Δ Macro F1 (Full − Ablated)")
-        ax.set_title(f"Feature Ablation Impact — {PDB_LABELS.get(pdb, pdb)}", fontsize=11)
+        ax.set_title(
+            f"Feature Ablation Impact — {PDB_LABELS.get(pdb, pdb)}\n"
+            "Stars: full vs ablated paired Wilcoxon (*p<0.05, **p<0.01, ***p<0.001)",
+            fontsize=10)
         ax.axhline(y=0, color="gray", linestyle="--", linewidth=0.8)
         ax.legend(fontsize=8, loc="best")
         fig.tight_layout()
@@ -328,6 +400,8 @@ def _fig_ablation_single_group(all_data, output_dir):
     """Bar chart: F1 score for each only_* condition per model.
 
     Shows how well each feature group performs in isolation.
+    Adds significance stars indicating whether the single-group F1 differs
+    significantly from the full model (paired Wilcoxon on seed/fold).
     """
     pdbs_order = ["6BQN", "6WTH", "6WTH_6BQN"]
 
@@ -337,7 +411,7 @@ def _fig_ablation_single_group(all_data, output_dir):
         df = all_data[pdb]["results_df"]
         agg = _aggregate_by_condition(df)
 
-        fig, ax = plt.subplots(figsize=(12, 5))
+        fig, ax = plt.subplots(figsize=(12, 5.5))
         x = np.arange(len(MODEL_ORDER))
         width = 0.22
 
@@ -346,20 +420,38 @@ def _fig_ablation_single_group(all_data, output_dir):
         for oi, cond in enumerate(only_conditions):
             means = []
             stds = []
+            p_vals = []
             for model in MODEL_ORDER:
                 sub = agg[(agg["model"] == model) & (agg["condition"] == cond)]
                 if not sub.empty:
                     means.append(sub.iloc[0]["mean"])
                     stds.append(sub.iloc[0]["std"])
+                    # Paired Wilcoxon: full vs only_ condition
+                    # (tests whether the single-group differs from the full model)
+                    _, p = _ablation_paired_wilcoxon(df, model, "full", cond)
+                    p_vals.append(p)
                 else:
                     means.append(0)
                     stds.append(0)
+                    p_vals.append(float("nan"))
 
             offset = (oi - 1) * width
-            ax.bar(x + offset, means, width, yerr=stds,
-                   label=CONDITION_LABELS.get(cond, cond),
-                   color=ONLY_COLORS.get(cond, "#999999"),
-                   capsize=3, error_kw={"linewidth": 1})
+            bars = ax.bar(x + offset, means, width, yerr=stds,
+                          label=CONDITION_LABELS.get(cond, cond),
+                          color=ONLY_COLORS.get(cond, "#999999"),
+                          capsize=3, error_kw={"linewidth": 1})
+
+            # Add significance stars above bars where p < 0.05
+            for mi, (mv, pv) in enumerate(zip(means, p_vals)):
+                if np.isnan(pv):
+                    continue
+                stars = _wilcoxon_stars(pv)
+                if not stars:
+                    continue
+                bar_x = x[mi] + offset
+                bar_height = mv + stds[mi]
+                ax.text(bar_x, bar_height + 0.005, stars,
+                        ha="center", va="bottom", fontsize=7, fontweight="bold")
 
         # Add full model baseline as a horizontal line (mean across models).
         full_means = agg[agg["condition"] == "full"].set_index("model")["mean"]
@@ -371,7 +463,10 @@ def _fig_ablation_single_group(all_data, output_dir):
         ax.set_xticklabels([MODEL_LABELS.get(m, m) for m in MODEL_ORDER],
                            rotation=45, ha="right", fontsize=9)
         ax.set_ylabel("Macro F1")
-        ax.set_title(f"Single Feature Group Performance — {PDB_LABELS.get(pdb, pdb)}", fontsize=11)
+        ax.set_title(
+            f"Single Feature Group Performance — {PDB_LABELS.get(pdb, pdb)}\n"
+            "Stars: only-* vs full model paired Wilcoxon (*p<0.05, **p<0.01, ***p<0.001)",
+            fontsize=10)
         ax.legend(fontsize=8, loc="best")
         ax.set_ylim(0, 1)
         fig.tight_layout()

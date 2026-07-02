@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""
+Generate a per-class ΔF1 bar chart for KNN, SVM-RBF, and XGBoost
+under the combined (Features) encoding with 6WTH_6BQN hybrid PDB.
+
+This is a central figure showing Δ per class (LoF, NnE, GoF) for the
+three models, with significance markers from paired Wilcoxon tests.
+
+Usage
+-----
+    python scripts/paper/generate_per_class_delta_figure.py
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+
+# ── Paths ─────────────────────────────────────────────────────────────
+PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+RESULTS_DIR = (
+    PROJECT_ROOT
+    / "results"
+    / "zooimprovement_hpc_v3"
+    / "species_transfer"
+    / "6WTH_6BQN"
+    / "v3_hpc_species_ssp_combined"
+)
+OUTPUT_DIR = PROJECT_ROOT / "paper" / "figures" / "v3"
+
+# ── Style ─────────────────────────────────────────────────────────────
+plt.rcParams.update({
+    "font.family": "sans-serif",
+    "font.sans-serif": ["DejaVu Sans", "Helvetica", "Arial"],
+    "figure.dpi": 300,
+    "savefig.dpi": 300,
+    "savefig.bbox": "tight",
+    "pdf.fonttype": 42,
+    "ps.fonttype": 42,
+    "axes.labelsize": 12,
+    "xtick.labelsize": 11,
+    "ytick.labelsize": 11,
+})
+
+CLASS_LABELS = ["LoF", "NnE", "GoF"]
+MODEL_LABELS = {"knn": "KNN", "svm_rbf": "SVM-RBF", "xgboost": "XGBoost"}
+MODEL_ORDER = ["knn", "svm_rbf", "xgboost"]
+
+# Colours for each class
+CLASS_COLORS = {"LoF": "#e74c3c", "NnE": "#3498db", "GoF": "#2ecc71"}
+
+# Annotation:  ΔF1 colormap for bar edges
+BAR_EDGE_COLOR = "#333333"
+
+
+def wilcoxon_stars(p: float) -> str:
+    """Return significance stars for a p-value."""
+    if p < 0.001:
+        return "***"
+    elif p < 0.01:
+        return "**"
+    elif p < 0.05:
+        return "*"
+    return "ns"
+
+
+def load_per_class_summary(path: Path) -> dict:
+    """Load the per-class summary JSON."""
+    with open(path) as f:
+        return json.load(f)
+
+
+def build_data(summary: dict) -> dict:
+    """Extract delta and p-values for the three models of interest."""
+    models = ["knn", "svm_rbf", "xgboost"]
+    data = {}
+    for model in models:
+        key = f"{model}/combined"
+        if key not in summary:
+            print(f"  WARNING: {key} not found in summary")
+            continue
+        entry = summary[key]
+        data[model] = {
+            "deltas": np.array(entry["delta_per_class_f1_mean"]),
+            "stds": np.array(entry["delta_per_class_f1_std"]),
+            "p_values": np.array(entry["wilcoxon_per_class_p"]),
+        }
+    return data
+
+
+def _draw_significance_bracket(ax, x1, x2, y_top, stars, bracket_height=0.008, fontsize=8, color="black"):
+    """Draw a significance bracket with stars between two bar positions."""
+    ax.plot([x1, x1, x2, x2],
+            [y_top, y_top + bracket_height, y_top + bracket_height, y_top],
+            lw=0.8, color=color)
+    ax.text((x1 + x2) / 2, y_top + bracket_height + 0.005, stars,
+            ha="center", va="bottom", fontsize=fontsize, color=color)
+
+
+def generate_figure(data: dict, output_dir: Path):
+    """Generate the per-class ΔF1 grouped bar chart."""
+    n_models = len(MODEL_ORDER)
+    n_classes = len(CLASS_LABELS)
+
+    fig, ax = plt.subplots(figsize=(8, 5))
+
+    # Bar positions
+    x = np.arange(n_models)  # [0, 1, 2]
+    width = 0.25             # bar width within each group
+    spacing = 0.05           # small gap between bars within a group
+
+    # Group offsets: centre the 3 bars around each x position
+    offsets = np.linspace(-width, width, n_classes)  # [-0.25, 0, 0.25]
+
+    # Track max y for significance bracket placement
+    max_y = 0.0
+
+    # Draw bars for each class
+    for ci, cls in enumerate(CLASS_LABELS):
+        means = []
+        errors = []
+        for mi, model in enumerate(MODEL_ORDER):
+            if model not in data:
+                means.append(0)
+                errors.append(0)
+            else:
+                means.append(data[model]["deltas"][ci])
+                errors.append(data[model]["stds"][ci] / np.sqrt(50))  # SEM
+
+        bar_positions = x + offsets[ci]
+        bars = ax.bar(
+            bar_positions, means, width,
+            yerr=errors,
+            label=cls,
+            color=CLASS_COLORS[cls],
+            edgecolor=BAR_EDGE_COLOR,
+            linewidth=0.8,
+            capsize=3,
+            error_kw={"linewidth": 1, "capthick": 1},
+        )
+
+        # Track max_y (bar top + error)
+        for val, err in zip(means, errors):
+            top = val + err
+            if top > max_y:
+                max_y = top
+
+        # Annotate Δ values on bars
+        for bi, (val, bar) in enumerate(zip(means, bars)):
+            if val != 0:
+                ax.text(
+                    bar.get_x() + bar.get_width() / 2,
+                    bar.get_height() + (errors[bi] if errors[bi] else 0) + 0.005,
+                    f"{val:+.3f}",
+                    ha="center", va="bottom", fontsize=7, color="gray", style="italic",
+                )
+
+    # ── Significance markers ──
+    bracket_pad = 0.02
+    for mi, model in enumerate(MODEL_ORDER):
+        if model not in data:
+            continue
+        p_vals = data[model]["p_values"]
+        # Draw a significance bracket from the zero line to the bar top for each class
+        for ci in range(n_classes):
+            pv = p_vals[ci]
+            stars = wilcoxon_stars(pv)
+            if stars == "ns":
+                continue
+            x_pos = x[mi] + offsets[ci]
+            bar_top = data[model]["deltas"][ci] + data[model]["stds"][ci] / np.sqrt(50)
+            bracket_y = max(bar_top, 0) + bracket_pad + 0.015 * ci
+            _draw_significance_bracket(
+                ax,
+                x_pos - width / 2 + 0.02,
+                x_pos + width / 2 - 0.02,
+                bracket_y,
+                stars,
+                bracket_height=0.008,
+                fontsize=8,
+                color="#333333",
+            )
+
+    # ── Axes ──
+    ax.set_xticks(x)
+    ax.set_xticklabels([MODEL_LABELS[m] for m in MODEL_ORDER], fontsize=12)
+    ax.set_ylabel("Δ Macro F1 (Mixed − Human-only)", fontsize=12)
+    ax.set_title(
+        "Per-Class ΔF1 — Features/Combined Encoding (6WTH+6BQN)",
+        fontsize=13, fontweight="bold",
+    )
+    ax.axhline(y=0, color="gray", linestyle="--", linewidth=0.8, zorder=0)
+
+    # Legend
+    ax.legend(
+        title="Functional Class",
+        fontsize=10, title_fontsize=11,
+        loc="upper left",
+    )
+
+    # Y-axis limits
+    y_max = max_y + 0.08
+    y_min = -0.05
+    ax.set_ylim(y_min, y_max)
+
+    # Grid
+    ax.grid(axis="y", alpha=0.3, linestyle="--")
+
+    fig.tight_layout()
+
+    # Save
+    output_dir.mkdir(parents=True, exist_ok=True)
+    fname = "per_class_delta_bar_6WTH_6BQN"
+    fig.savefig(output_dir / f"{fname}.pdf")
+    fig.savefig(output_dir / f"{fname}.png", dpi=300)
+    print(f"  → Saved {output_dir / fname}.{{pdf,png}}")
+    plt.close(fig)
+
+
+def main():
+    print("Loading per-class summary...")
+    summary_path = RESULTS_DIR / "per_class_summary.json"
+    if not summary_path.exists():
+        print(f"ERROR: {summary_path} not found")
+        sys.exit(1)
+
+    summary = load_per_class_summary(summary_path)
+    data = build_data(summary)
+
+    if not data:
+        print("ERROR: No model data found for knn, svm_rbf, xgboost")
+        sys.exit(1)
+
+    print(f"Found data for: {', '.join(data.keys())}")
+    for model, d in data.items():
+        print(f"  {model}:")
+        for ci, cls in enumerate(CLASS_LABELS):
+            print(f"    {cls}: Δ={d['deltas'][ci]:+.3f}, p={d['p_values'][ci]:.4f} {wilcoxon_stars(d['p_values'][ci])}")
+
+    print("\nGenerating figure...")
+    generate_figure(data, OUTPUT_DIR)
+    print("Done.")
+
+
+if __name__ == "__main__":
+    main()

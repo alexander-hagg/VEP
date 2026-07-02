@@ -5,12 +5,14 @@ Generate publication-quality v3 species-transfer figures for the ENaC VEP paper.
 Reads completed v3 HPC species-transfer results from
 ``results/zooimprovement_hpc_v3/species_transfer/`` and produces:
 
-  1. delta_f1_heatmap.pdf       — Per-class ΔF1 heatmap (rows=10 models, cols=4 encodings)
-  2. macro_delta_f1_bar.pdf     — Grouped bar chart of macro ΔF1 with 95% CI per encoding
-  3. wilcoxon_heatmap.pdf       — Per-class Wilcoxon p-value significance heatmap
-  4. per_class_f1_grouped.pdf   — Grouped bar chart of per-class F1 (V4 vs V5) with sig. annotations
-  5. top_models_bar.pdf         — Top-3 models by macro ΔF1 per PDB/encoding
-  6. encoding_comparison.pdf    — Per-class encoding-vs-encoding significance heatmap
+  1. delta_f1_heatmap.pdf            — Per-class ΔF1 heatmap (rows=10 models, cols=4 encodings)
+  2. macro_delta_f1_bar.pdf           — Grouped bar chart of macro ΔF1 with 95% CI per encoding
+  3. wilcoxon_heatmap.pdf             — Per-class Wilcoxon p-value significance heatmap
+  4. per_class_f1_grouped.pdf         — Per-class F1 grouped bar (all models averaged)
+  5. per_class_f1_best_model.pdf      — Per-class F1 for best model per encoding
+  6. per_class_f1_all_three.pdf       — Per-class F1 for model with ΔF1>0 across all 3 classes
+  7. encoding_comparison.pdf          — Per-class encoding-vs-encoding significance heatmap
+  8. top_models_bar.pdf               — Top-3 models by macro ΔF1 per PDB/encoding
 
 Usage
 -----
@@ -637,19 +639,271 @@ def _fig_per_class_f1_grouped(all_data, output_dir):
             # Legend below the subplot
             ax.legend(fontsize=8, loc="upper center",
                       bbox_to_anchor=(0.5, -0.08), ncol=2)
-            # Adjust y-limit to leave room for significance brackets
-            ax.set_ylim(0, min(max_top + 0.15, 1.15))
+            # Y-axis: fixed 0-1.15 range across all per-class F1 variants
+            # so the three sub-figures are visually comparable.
+            ax.set_ylim(0, 1.15)
 
         fig.suptitle(
-            f"Per-Class F1 — {PDB_LABELS.get(pdb, pdb)}\n"
+            f"Per-Class F1 (All Models) — {PDB_LABELS.get(pdb, pdb)}\n"
             "Brackets: mixed vs human-only paired Wilcoxon  (*p<0.05, **p<0.01, ***p<0.001)",
             fontsize=10, y=1.02)
         fig.tight_layout(rect=[0, 0, 1, 0.93])  # Leave room for suptitle
         _save_fig(fig, output_dir, f"per_class_f1_grouped_{pdb}")
+        _save_fig(fig, output_dir, f"per_class_f1_grouped_{pdb}")
         plt.close(fig)
 
 
-# ── Figure 5: Encoding comparison significance heatmap ────────────────
+# ── Figure 5a: Per-class F1 grouped — best model per encoding ─────────
+
+def _best_model_per_encoding(df):
+    """Return dict {encoding: best_model_name} based on macro ΔF1 (mixed - human_only)."""
+    best = {}
+    for enc in ENCODING_ORDER:
+        sub = df[df["encoding"] == enc]
+        model_deltas = {}
+        for model in MODEL_ORDER:
+            human = sub[(sub["model"] == model) & (sub["condition"] == "human_only")]["macro_f1"]
+            mixed = sub[(sub["model"] == model) & (sub["condition"] == "mixed")]["macro_f1"]
+            if len(human) > 0 and len(mixed) > 0:
+                delta = mixed.mean() - human.mean()
+                model_deltas[model] = delta
+        if model_deltas:
+            best[enc] = max(model_deltas, key=model_deltas.get)
+    return best
+
+
+def _model_improves_all_classes(df, encoding):
+    """Return the first model where mixed > human_only for ALL 3 classes, or None."""
+    sub = df[df["encoding"] == encoding]
+    candidates = []
+    for model in MODEL_ORDER:
+        human = sub[(sub["model"] == model) & (sub["condition"] == "human_only")]
+        mixed = sub[(sub["model"] == model) & (sub["condition"] == "mixed")]
+        if len(human) == 0 or len(mixed) == 0:
+            continue
+        h_pc = _parse_per_class_f1(human["per_class_f1"])
+        m_pc = _parse_per_class_f1(mixed["per_class_f1"])
+        delta = np.nanmean(m_pc - h_pc, axis=0)
+        if np.all(delta > 0) and not np.any(np.isnan(delta)):
+            # Prioritise by macro ΔF1
+            macro_delta = mixed["macro_f1"].mean() - human["macro_f1"].mean()
+            candidates.append((macro_delta, model))
+    if candidates:
+        candidates.sort(key=lambda x: x[0], reverse=True)
+        return candidates[0][1]
+    return None
+
+
+def _fig_per_class_f1_grouped_best_model(all_data, output_dir):
+    """Per-class F1 grouped bar for the best model per encoding.
+
+    The best model is selected as the one with the highest macro ΔF1
+    (mixed - human_only) within each encoding.
+    """
+    pdbs_order = ["6BQN", "6WTH", "6WTH_6BQN"]
+
+    for pdb in pdbs_order:
+        if pdb not in all_data:
+            continue
+        df = all_data[pdb]["results_df"]
+        best_models = _best_model_per_encoding(df)
+
+        fig, axes = plt.subplots(1, len(ENCODING_ORDER),
+                                 figsize=(5 * len(ENCODING_ORDER), 4.5), squeeze=False)
+
+        for ei, enc in enumerate(ENCODING_ORDER):
+            ax = axes[0][ei]
+            model = best_models.get(enc)
+            if model is None:
+                ax.text(0.5, 0.5, "No data", ha="center", va="center", transform=ax.transAxes)
+                ax.set_title(ENCODING_LABELS.get(enc, enc))
+                continue
+
+            sub = df[(df["encoding"] == enc) & (df["model"] == model)]
+            human = sub[sub["condition"] == "human_only"]
+            mixed = sub[sub["condition"] == "mixed"]
+
+            f1_human = _parse_per_class_f1(human["per_class_f1"])
+            f1_mixed = _parse_per_class_f1(mixed["per_class_f1"])
+
+            x = np.arange(len(CLASS_LABELS))
+            width = 0.3
+
+            human_mean = np.nanmean(f1_human, axis=0)
+            human_std = np.nanstd(f1_human, axis=0, ddof=1) if len(f1_human) > 1 else np.zeros(3)
+            mixed_mean = np.nanmean(f1_mixed, axis=0)
+            mixed_std = np.nanstd(f1_mixed, axis=0, ddof=1) if len(f1_mixed) > 1 else np.zeros(3)
+
+            # Pooled paired Wilcoxon for this single model
+            sub_sorted = sub.sort_values(["seed", "fold"])
+            hum_s = sub_sorted[sub_sorted["condition"] == "human_only"]
+            mix_s = sub_sorted[sub_sorted["condition"] == "mixed"]
+
+            f1_h = _parse_per_class_f1(hum_s["per_class_f1"])
+            f1_m = _parse_per_class_f1(mix_s["per_class_f1"])
+
+            p_per_class = [float("nan")] * 3
+            delta_mean_class = [float("nan")] * 3
+            for k in range(3):
+                dk = f1_m[:, k] - f1_h[:, k]
+                valid = dk[~np.isnan(dk)]
+                if len(valid) >= 2 and not np.allclose(valid, 0):
+                    _, p = stats.wilcoxon(valid, zero_method="wilcox", alternative="two-sided")
+                    p_per_class[k] = float(p)
+                    delta_mean_class[k] = float(np.nanmean(valid))
+
+            ax.bar(x - width / 2, human_mean, width, yerr=human_std,
+                   label="V4 (human-only)", color="#4c72b0", capsize=3)
+            ax.bar(x + width / 2, mixed_mean, width, yerr=mixed_std,
+                   label="V5 (mixed)", color="#dd8452", capsize=3)
+
+            # Significance brackets
+            max_top = max(np.nanmax(human_mean + human_std),
+                          np.nanmax(mixed_mean + mixed_std), 0.05)
+            brackets = []
+            for k in range(3):
+                if np.isnan(p_per_class[k]):
+                    continue
+                stars = _wilcoxon_stars(p_per_class[k])
+                if not stars:
+                    continue
+                bx = x[k]
+                by = max_top + 0.02 + 0.035 * len(brackets)
+                _draw_significance_bracket(ax, bx - width / 2 + 0.02,
+                                           bx + width / 2 - 0.02, by, stars,
+                                           bracket_height=0.012, fontsize=8)
+                dv = delta_mean_class[k]
+                if not np.isnan(dv):
+                    ax.text(bx, by - 0.008, f"Δ={dv:+.3f}",
+                            ha="center", va="top", fontsize=6, color="gray", style="italic")
+                brackets.append(k)
+
+            ax.set_xticks(x)
+            ax.set_xticklabels(CLASS_LABELS, fontsize=9)
+            ax.set_ylabel("F1 Score")
+            ax.set_title(f"{ENCODING_LABELS.get(enc, enc)}\nbest: {MODEL_LABELS.get(model, model)}",
+                         fontsize=9)
+            ax.legend(fontsize=8, loc="upper center", bbox_to_anchor=(0.5, -0.08), ncol=2)
+            ax.set_ylim(0, 1.15)
+
+        fig.suptitle(
+            f"Per-Class F1 (Best Model per Encoding) — {PDB_LABELS.get(pdb, pdb)}\n"
+            "Best = highest macro ΔF1 (mixed − human-only)",
+            fontsize=10, y=1.02)
+        fig.tight_layout(rect=[0, 0, 1, 0.93])
+        _save_fig(fig, output_dir, f"per_class_f1_best_model_{pdb}")
+        plt.close(fig)
+
+
+# ── Figure 5b: Per-class F1 grouped — model improving all 3 classes ──
+
+def _fig_per_class_f1_grouped_all_three(all_data, output_dir):
+    """Per-class F1 grouped bar for a model where mixed > human_only for ALL 3 classes.
+
+    If multiple models qualify, the one with the highest macro ΔF1 is shown.
+    If no model qualifies for an encoding, the best overall model is shown
+    with a note ``(best available)``.
+    """
+    pdbs_order = ["6BQN", "6WTH", "6WTH_6BQN"]
+
+    for pdb in pdbs_order:
+        if pdb not in all_data:
+            continue
+        df = all_data[pdb]["results_df"]
+        best_models = _best_model_per_encoding(df)
+
+        fig, axes = plt.subplots(1, len(ENCODING_ORDER),
+                                 figsize=(5 * len(ENCODING_ORDER), 4.5), squeeze=False)
+
+        for ei, enc in enumerate(ENCODING_ORDER):
+            ax = axes[0][ei]
+            model = _model_improves_all_classes(df, enc)
+            subtitle = ""
+            if model is None:
+                # Fall back to best overall model
+                model = best_models.get(enc)
+                if model is None:
+                    ax.text(0.5, 0.5, "No data", ha="center", va="center", transform=ax.transAxes)
+                    ax.set_title(ENCODING_LABELS.get(enc, enc))
+                    continue
+                subtitle = "(best available)"
+
+            sub = df[(df["encoding"] == enc) & (df["model"] == model)]
+            human = sub[sub["condition"] == "human_only"]
+            mixed = sub[sub["condition"] == "mixed"]
+
+            f1_human = _parse_per_class_f1(human["per_class_f1"])
+            f1_mixed = _parse_per_class_f1(mixed["per_class_f1"])
+
+            x = np.arange(len(CLASS_LABELS))
+            width = 0.3
+
+            human_mean = np.nanmean(f1_human, axis=0)
+            human_std = np.nanstd(f1_human, axis=0, ddof=1) if len(f1_human) > 1 else np.zeros(3)
+            mixed_mean = np.nanmean(f1_mixed, axis=0)
+            mixed_std = np.nanstd(f1_mixed, axis=0, ddof=1) if len(f1_mixed) > 1 else np.zeros(3)
+
+            # Pooled paired Wilcoxon
+            sub_sorted = sub.sort_values(["seed", "fold"])
+            hum_s = sub_sorted[sub_sorted["condition"] == "human_only"]
+            mix_s = sub_sorted[sub_sorted["condition"] == "mixed"]
+            f1_h = _parse_per_class_f1(hum_s["per_class_f1"])
+            f1_m = _parse_per_class_f1(mix_s["per_class_f1"])
+
+            p_per_class = [float("nan")] * 3
+            delta_mean_class = [float("nan")] * 3
+            for k in range(3):
+                dk = f1_m[:, k] - f1_h[:, k]
+                valid = dk[~np.isnan(dk)]
+                if len(valid) >= 2 and not np.allclose(valid, 0):
+                    _, p = stats.wilcoxon(valid, zero_method="wilcox", alternative="two-sided")
+                    p_per_class[k] = float(p)
+                    delta_mean_class[k] = float(np.nanmean(valid))
+
+            ax.bar(x - width / 2, human_mean, width, yerr=human_std,
+                   label="V4 (human-only)", color="#4c72b0", capsize=3)
+            ax.bar(x + width / 2, mixed_mean, width, yerr=mixed_std,
+                   label="V5 (mixed)", color="#dd8452", capsize=3)
+
+            max_top = max(np.nanmax(human_mean + human_std),
+                          np.nanmax(mixed_mean + mixed_std), 0.05)
+            brackets = []
+            for k in range(3):
+                if np.isnan(p_per_class[k]):
+                    continue
+                stars = _wilcoxon_stars(p_per_class[k])
+                if not stars:
+                    continue
+                bx = x[k]
+                by = max_top + 0.02 + 0.035 * len(brackets)
+                _draw_significance_bracket(ax, bx - width / 2 + 0.02,
+                                           bx + width / 2 - 0.02, by, stars,
+                                           bracket_height=0.012, fontsize=8)
+                dv = delta_mean_class[k]
+                if not np.isnan(dv):
+                    ax.text(bx, by - 0.008, f"Δ={dv:+.3f}",
+                            ha="center", va="top", fontsize=6, color="gray", style="italic")
+                brackets.append(k)
+
+            ax.set_xticks(x)
+            ax.set_xticklabels(CLASS_LABELS, fontsize=9)
+            ax.set_ylabel("F1 Score")
+            ax.set_title(f"{ENCODING_LABELS.get(enc, enc)}\n{model}: {subtitle}" if subtitle
+                         else f"{ENCODING_LABELS.get(enc, enc)}\n{MODEL_LABELS.get(model, model)}",
+                         fontsize=9)
+            ax.legend(fontsize=8, loc="upper center", bbox_to_anchor=(0.5, -0.08), ncol=2)
+            ax.set_ylim(0, 1.15)
+
+        fig.suptitle(
+            f"Per-Class F1 (All-3-Classes Model) — {PDB_LABELS.get(pdb, pdb)}\n"
+            "Model with ΔF1 > 0 for LoF, NnE & GoF simultaneously",
+            fontsize=10, y=1.02)
+        fig.tight_layout(rect=[0, 0, 1, 0.93])
+        _save_fig(fig, output_dir, f"per_class_f1_all_three_{pdb}")
+        plt.close(fig)
+
+
+# ── Figure 6: Encoding comparison significance heatmap ────────────────
 
 def _fig_encoding_comparison(all_data, output_dir):
     """Per-class encoding-vs-encoding Wilcoxon significance matrix.
@@ -841,6 +1095,205 @@ def _fig_top_models_bar(all_data, output_dir):
             plt.close(fig)
 
 
+# ── Figure 9: Human-only F1 heatmap (per PDB) ────────────────────────
+
+def _fig_human_f1_heatmap(all_data, output_dir):
+    """Heatmap of human-only macro F1 for all 10 models x 4 encodings.
+
+    Generates per-PDB figures (``human_f1_heatmap_{pdb}.pdf``) and the
+    primary ``human_f1_heatmap.pdf`` using the 6WTH_6BQN structure.
+    """
+    random_baseline = 0.328
+    vmin, vmax = 0.15, 0.50
+    norm = plt.matplotlib.colors.TwoSlopeNorm(
+        vmin=vmin, vcenter=random_baseline, vmax=vmax
+    )
+    pdbs_order = ["6BQN", "6WTH", "6WTH_6BQN"]
+
+    for pdb in pdbs_order:
+        if pdb not in all_data:
+            continue
+        df = all_data[pdb]["results_df"]
+
+        # Filter to human-only training and compute mean macro_f1 per (model, encoding)
+        sub = df[df["condition"] == "human_only"]
+        grouped = sub.groupby(["model", "encoding"], observed=True)["macro_f1"].mean().reset_index()
+        pivot = grouped.pivot(index="model", columns="encoding", values="macro_f1")
+        pivot = pivot.reindex(index=MODEL_ORDER, columns=ENCODING_ORDER)
+        pivot.index = [MODEL_LABELS.get(m, m) for m in pivot.index]
+        pivot.columns = [ENCODING_LABELS.get(e, e) for e in pivot.columns]
+
+        annot_arr = pivot.map(lambda v: f"{v:.3f}" if pd.notna(v) else "")
+
+        fig, ax = plt.subplots(figsize=(7, 5))
+        sns.heatmap(
+            pivot,
+            annot=annot_arr,
+            fmt="",
+            cmap="RdYlGn",
+            norm=norm,
+            linewidths=0.5,
+            cbar_kws={"label": r"Macro $F_1$"},
+            ax=ax,
+        )
+        ax.set_xlabel("Encoding")
+        ax.set_ylabel("Model")
+        ax.set_title(f"Human-Only Training: Macro $F_1$ — {PDB_LABELS.get(pdb, pdb)}")
+        fig.tight_layout()
+
+        # Save per-PDB version
+        _save_fig(fig, output_dir, f"human_f1_heatmap_{pdb}")
+
+        # Also save as the generic path for the 6WTH_6BQN structure
+        if pdb == "6WTH_6BQN":
+            ax.set_title(r"Human-Only Training: Macro $F_1$")
+            fig.savefig(output_dir / "human_f1_heatmap.pdf")
+            fig.savefig(output_dir / "human_f1_heatmap.png", dpi=300)
+            print(f"  → Saved {output_dir / 'human_f1_heatmap'}.{{pdf,png}}")
+
+        plt.close(fig)
+
+    print("  → human_f1_heatmap (per PDB) done")
+
+
+# ── Figure 10: Mouse-transfer F1 heatmap (per PDB) ────────────────────
+
+def _fig_mouse_transfer_heatmap(all_data, output_dir):
+    """Heatmap of mouse-only macro F1 for all 10 models x 4 encodings.
+
+    Generates per-PDB figures (``mouse_transfer_heatmap_{pdb}.pdf``) and
+    the primary ``mouse_transfer_heatmap.pdf`` using the 6WTH_6BQN structure.
+    """
+    random_baseline = 0.328
+    vmin, vmax = 0.15, 0.50
+    norm = plt.matplotlib.colors.TwoSlopeNorm(
+        vmin=vmin, vcenter=random_baseline, vmax=vmax
+    )
+    pdbs_order = ["6BQN", "6WTH", "6WTH_6BQN"]
+
+    for pdb in pdbs_order:
+        if pdb not in all_data:
+            continue
+        df = all_data[pdb]["results_df"]
+
+        # Filter to mouse-only training and compute mean macro_f1 per (model, encoding)
+        sub = df[df["condition"] == "mouse_only"]
+        if sub.empty:
+            print(f"  WARNING: No mouse_only rows for {pdb}, skipping")
+            continue
+        grouped = sub.groupby(["model", "encoding"], observed=True)["macro_f1"].mean().reset_index()
+        pivot = grouped.pivot(index="model", columns="encoding", values="macro_f1")
+        pivot = pivot.reindex(index=MODEL_ORDER, columns=ENCODING_ORDER)
+        pivot.index = [MODEL_LABELS.get(m, m) for m in pivot.index]
+        pivot.columns = [ENCODING_LABELS.get(e, e) for e in pivot.columns]
+
+        annot_arr = pivot.map(lambda v: f"{v:.3f}" if pd.notna(v) else "")
+
+        fig, ax = plt.subplots(figsize=(7, 5))
+        sns.heatmap(
+            pivot,
+            annot=annot_arr,
+            fmt="",
+            cmap="RdYlGn",
+            norm=norm,
+            linewidths=0.5,
+            cbar_kws={"label": r"Macro $F_1$"},
+            ax=ax,
+        )
+        ax.set_xlabel("Encoding")
+        ax.set_ylabel("Model")
+        ax.set_title(f"Mouse-Only → Human Test: Macro $F_1$ — {PDB_LABELS.get(pdb, pdb)}")
+        fig.tight_layout()
+
+        # Save per-PDB version
+        _save_fig(fig, output_dir, f"mouse_transfer_heatmap_{pdb}")
+
+        # Also save as the generic path for the 6WTH_6BQN structure
+        if pdb == "6WTH_6BQN":
+            ax.set_title(r"Mouse-Only $\rightarrow$ Human Test: Macro $F_1$")
+            fig.savefig(output_dir / "mouse_transfer_heatmap.pdf")
+            fig.savefig(output_dir / "mouse_transfer_heatmap.png", dpi=300)
+            print(f"  → Saved {output_dir / 'mouse_transfer_heatmap'}.{{pdf,png}}")
+
+        plt.close(fig)
+
+    print("  → mouse_transfer_heatmap (per PDB) done")
+
+
+# ── Figure 11: Combined 3-panel heatmap ───────────────────────────────
+
+def _fig_combined_heatmap(all_data, output_dir):
+    """Combined 3-panel heatmap: human-only, mouse-only, and mixed → human test.
+
+    Side-by-side comparison of macro F1 for all three training conditions
+    using a shared colour scale.  Uses the 6WTH_6BQN structure.
+    """
+    random_baseline = 0.328
+    vmin, vmax = 0.15, 0.50
+    norm = plt.matplotlib.colors.TwoSlopeNorm(
+        vmin=vmin, vcenter=random_baseline, vmax=vmax
+    )
+
+    pdb = "6WTH_6BQN"
+    if pdb not in all_data:
+        print(f"  WARNING: {pdb} not in data, skipping combined heatmap")
+        return
+
+    df = all_data[pdb]["results_df"]
+
+    conditions = {
+        "human_only": "Human-only → Human test",
+        "mouse_only": "Mouse-only → Human test",
+        "mixed":      "Mixed → Human test",
+    }
+
+    fig, axes = plt.subplots(1, 3, figsize=(16, 5), sharey=True)
+
+    for ax_idx, (cond, title) in enumerate(conditions.items()):
+        ax = axes[ax_idx]
+
+        sub = df[df["condition"] == cond]
+        if sub.empty:
+            ax.text(0.5, 0.5, "No data", ha="center", va="center",
+                    transform=ax.transAxes, fontsize=12)
+            ax.set_title(title, fontsize=11)
+            continue
+
+        grouped = sub.groupby(["model", "encoding"], observed=True)["macro_f1"].mean().reset_index()
+        pivot = grouped.pivot(index="model", columns="encoding", values="macro_f1")
+        pivot = pivot.reindex(index=MODEL_ORDER, columns=ENCODING_ORDER)
+        pivot.index = [MODEL_LABELS.get(m, m) for m in pivot.index]
+        pivot.columns = [ENCODING_LABELS.get(e, e) for e in pivot.columns]
+
+        annot_arr = pivot.map(lambda v: f"{v:.3f}" if pd.notna(v) else "")
+
+        # Only show colorbar on the rightmost panel
+        cbar_kws = {"label": r"Macro $F_1$"} if ax_idx == 2 else None
+
+        sns.heatmap(
+            pivot,
+            annot=annot_arr,
+            fmt="",
+            cmap="RdYlGn",
+            norm=norm,
+            linewidths=0.5,
+            cbar=ax_idx == 2,
+            cbar_kws=cbar_kws,
+            ax=ax,
+        )
+
+        ax.set_xlabel("Encoding")
+        ax.set_ylabel("Model" if ax_idx == 0 else "")
+        ax.set_title(title, fontsize=11, fontweight="bold")
+
+    fig.tight_layout()
+    fig.subplots_adjust(wspace=0.08)
+
+    _save_fig(fig, output_dir, "combined_heatmap")
+    plt.close(fig)
+    print("  → combined_heatmap done")
+
+
 # ── Main ──────────────────────────────────────────────────────────────
 
 def parse_args():
@@ -910,23 +1363,32 @@ def main():
     # Generate figures
     print("\nGenerating figures...")
 
-    print("  [1/6] ΔF1 heatmap (encodings × models)...")
+    print("  [1/8] ΔF1 heatmap (encodings × models)...")
     _fig_delta_f1_heatmap(all_data, output_dir)
 
-    print("  [2/6] Macro ΔF1 bar chart per encoding...")
+    print("  [2/8] Macro ΔF1 bar chart per encoding...")
     _fig_macro_delta_f1_bar(all_data, output_dir)
 
-    print("  [3/6] Wilcoxon heatmap...")
+    print("  [3/8] Wilcoxon heatmap...")
     _fig_wilcoxon_heatmap(all_data, output_dir)
 
-    print("  [4/6] Per-class F1 grouped bar with significance...")
+    print("  [4/8] Per-class F1 grouped (all models averaged)...")
     _fig_per_class_f1_grouped(all_data, output_dir)
 
-    print("  [5/6] Encoding comparison heatmap...")
+    print("  [5/8] Per-class F1 grouped (best model per encoding)...")
+    _fig_per_class_f1_grouped_best_model(all_data, output_dir)
+
+    print("  [6/8] Per-class F1 grouped (model improving all 3 classes)...")
+    _fig_per_class_f1_grouped_all_three(all_data, output_dir)
+
+    print("  [7/8] Encoding comparison heatmap...")
     _fig_encoding_comparison(all_data, output_dir)
 
-    print("  [6/6] Top models bar...")
+    print("  [8/8] Top models bar...")
     _fig_top_models_bar(all_data, output_dir)
+
+    print("  [9/9] Combined 3-panel heatmap (human / mouse / mixed → human test)...")
+    _fig_combined_heatmap(all_data, output_dir)
 
     print(f"\nAll figures saved to {output_dir.resolve()}")
 
