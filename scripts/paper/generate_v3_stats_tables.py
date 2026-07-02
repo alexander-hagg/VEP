@@ -512,10 +512,10 @@ def generate_top_results_table(df: pd.DataFrame, output_path: Path):
     lines = [
         "\\begin{table*}[htb]",
         "\\centering",
-        "\\caption{Top five model--encoding combinations by macro \\fone{}",
+        "\\caption{\\aha{Top five model--encoding combinations by macro \\fone{}",
         "  for each training condition, evaluated on human test folds.",
         "  $\\Delta = \\text{mixed} - \\text{human-only}$.",
-        "  Baselines: random = 0.328, majority = 0.206.}",
+        "  Baselines: random = 0.328, majority = 0.206.}}",
         "\\label{tab:top_results}",
         "\\sisetup{round-mode=places, round-precision=3}",
         "\\begin{tabular}{llSSS[round-precision=3]S}",
@@ -580,14 +580,14 @@ def generate_full_results_table(df: pd.DataFrame, output_path: Path):
 
     lines = [
         "\\begin{longtable}{llSSS}",
-        "\\caption{Complete results for all 40 model--encoding combinations across three training conditions.}",
+        "\\caption{\\aha{Complete macro \\fone{} scores for all 40 model--encoding combinations across three training conditions.}}",
         "\\label{tab:full_results}\\\\",
         "\\toprule",
         "\\textbf{Model} & \\textbf{Encoding} &",
         "{\\textbf{Human-only}} & {\\textbf{Mouse-only}} & {\\textbf{Mixed}} \\\\",
         "\\midrule",
         "\\endfirsthead",
-        "\\caption[]{(continued)}\\\\", "\\toprule",
+        "\\caption[]{\\aha{(continued)}}\\\\", "\\toprule",
         "\\textbf{Model} & \\textbf{Encoding} &",
         "{\\textbf{Human-only}} & {\\textbf{Mouse-only}} & {\\textbf{Mixed}} \\\\",
         "\\midrule",
@@ -669,11 +669,11 @@ def generate_wilcoxon_table(records: list, output_path: Path):
         "\\begin{table*}[htb]",
         "  \\centering",
         "  \\small",
-        "  \\caption{Mixed vs.\\ human-only training: mean change in macro \\fone{}"
+        "  \\caption{\\aha{Mixed vs.\\ human-only training: mean change in macro \\fone{}"
         " ($\\Delta \\bar{F}_1$) and two-sided Wilcoxon signed-rank $p$-value"
-        " for each model--encoding combination ($n=50$ per condition; $\\alpha=0.05$)."
+        " for each model--encoding combination ($n=10$ seed-averaged pairs per condition; $\\alpha=0.05$)."
         " Significant improvements ($p<0.05$, $\\Delta \\bar{F}_1>0$) are shown in bold;"
-        " significant degradations are italicised. The random baseline macro \\fone{} is 0.328.}",
+        " significant degradations are italicised. The random baseline macro \\fone{} is 0.328.}}",
         "  \\label{tab:wilcoxon}",
         "  \\begin{tabular}{lrrrrrrrr}",
         "    \\toprule",
@@ -791,10 +791,10 @@ def generate_perclass_table(df: pd.DataFrame, records: list, output_path: Path):
         "\\begin{table*}[htb]",
         "  \\centering",
         "  \\small",
-        "  \\caption{Per-class \\fone{} scores for the best model under each encoding"
+        "  \\caption{\\aha{Per-class \\fone{} scores for the best model under each encoding"
         " and training condition. Classes: LoF = loss-of-function, NnE = no-net-effect,"
         " GoF = gain-of-function. Macro \\fone{} is the unweighted average of the three"
-        " class scores. Random baseline: macro \\fone{} $= 0.328$.}",
+        " class scores. Random baseline: macro \\fone{} $= 0.328$.}}",
         "  \\label{tab:perclass_f1}",
         "  \\begin{tabular}{llllrrrr}",
         "    \\toprule",
@@ -853,9 +853,11 @@ def generate_ablation_table(df: pd.DataFrame, output_path: Path):
         "\\begin{table*}[htb]",
         "  \\centering",
         "  \\small",
-        "  \\caption{Leave-one-group-out feature ablation for the features",
-        "    encoding (v3). Values are macro \\fone{}; $\\Delta$\\% is the relative",
-        "    change when a feature group is removed.}",
+        "  \\caption{\\aha{Leave-one-group-out feature ablation for the feature",
+        "    encoding. Values are macro \\fone{}; $\\Delta$\\% is the relative",
+        "    change when each of the three feature groups (physicochemical, structural,",
+        "    sequential/evolutionary) is removed. Results are averaged across all three",
+        "    training conditions (human-only, mouse-only, mixed).}}",
         "  \\label{tab:ablation}",
         "  \\sisetup{round-mode=places, round-precision=3}",
         ("  \\begin{tabular}{l S[table-format=1.3] S[table-format=1.3]"
@@ -1054,10 +1056,11 @@ def generate_reduced_features_table(df: pd.DataFrame, output_path: Path):
         "\\begin{table}[H]",
         "  \\centering",
         "  \\small",
-        ("  \\caption{Full (50~features) vs.\\ reduced (17~features: structural"
-         " $+$ sequential/evolutionary) macro \\fone{} for all ten models (v3)."
+        ("  \\caption{\\aha{Full (50~features) vs.\\ reduced (17~features: structural"
+         " $+$ sequential/evolutionary) macro \\fone{} for all ten models."
          " The reduced set is obtained by removing the 33~physicochemical"
-         " features. $\\Delta$\\% is the relative change.}"),
+         " features. $\\Delta$\\% is the relative change. Results are shown"
+         " for mixed training.}}"),
         "  \\label{tab:reduced_features}",
         ("  \\begin{tabular}{l S[table-format=1.3,round-mode=places,round-precision=3]"
          " S[table-format=1.3,round-mode=places,round-precision=3]"
