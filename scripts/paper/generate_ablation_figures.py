@@ -69,13 +69,13 @@ MODEL_LABELS = {
 GROUP_LABELS = {
     "physicochemical": "Physicochemical",
     "structural": "Structural",
-    "sequential_evolutionary": "Seq./Evol.",
+    "sequential_evolutionary": "Sequential",
 }
 
 GROUP_COLORS = {
     "Physicochemical": "#4c72b0",
     "Structural": "#dd8452",
-    "Seq./Evol.": "#55a868",
+    "Sequential": "#55a868",
 }
 
 CONDITION_LABELS = {
@@ -253,7 +253,7 @@ def plot_ablation_merged(drop_df: pd.DataFrame, single_df: pd.DataFrame) -> None
     All panels use the same 0–0.70 y-axis for direct comparison.
     """
     conditions = ["Human-only", "Mixed", "Mouse-only"]
-    groups_order = ["Physicochemical", "Structural", "Seq./Evol."]
+    groups_order = ["Physicochemical", "Structural", "Sequential"]
     n_conds = len(conditions)
 
     fig, axes = plt.subplots(
@@ -422,7 +422,7 @@ def generate_ablation_table(
     Layout: one block per training condition, each with per-model rows
     and a mean row.
     """
-    groups = ["Physicochemical", "Structural", "Seq./Evol."]
+    groups = ["Physicochemical", "Structural", "Sequential"]
     conditions = ["Human-only", "Mixed", "Mouse-only"]
     f1_col_map = {
         "Human-only": "human_only_f1",
@@ -449,7 +449,7 @@ def generate_ablation_table(
         r"    & {Full}"
         r" & {$-$Physchem} & {$\Delta$\%}"
         r" & {$-$Struct} & {$\Delta$\%}"
-        r" & {$-$Seq/Evol} & {$\Delta$\%} \\",
+        r" & {$-$Seq} & {$\Delta$\%} \\",
     ]
 
     for cond in conditions:

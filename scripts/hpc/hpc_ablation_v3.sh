@@ -38,8 +38,8 @@ source /home/ahagg2s/miniforge3/bin/activate vep
 mkdir -p logs
 cd "${SLURM_SUBMIT_DIR}" || exit 1
 
-[ -f "data/VEP Revised data 08062026 KL.csv" ] || {
-    echo "ERROR: VEP Revised data 08062026 KL.csv not found"; exit 1; }
+[ -f "data/2026-07-14_VEP_Revised_Data_KL.csv" ] || {
+    echo "ERROR: 2026-07-14_VEP_Revised_Data_KL.csv not found"; exit 1; }
 
 echo "=========================================="
 echo "v3 Ablation (curated data) — $PDB_ID"

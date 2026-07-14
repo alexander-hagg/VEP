@@ -36,7 +36,7 @@ ALT_MUTATION_FILE = PROJECT_ROOT / "data" / "mutant_data.csv"
 ALT_WILDTYPE_FILE = PROJECT_ROOT / "data" / "wildtype_sequences.json"
 
 # Curated dataset (revised 2026-06-08, all samples unfiltered)
-CURATED_MUTATION_FILE = DATA_DIR / "VEP Revised data 08062026 KL.csv"
+CURATED_MUTATION_FILE = DATA_DIR / "2026-07-14_VEP_Revised_Data_KL.csv"
 
 # Noah's cleaned data (moved from archive to data/processed)
 NOAH_CLEANED_FILE = PROCESSED_DATA_DIR / "noah_cleaned.csv"
@@ -69,6 +69,7 @@ ORIGINAL_TO_STANDARD = {
     'Correct?': 'is_correct',
     # Curated-source-only columns
     'Used in paper': 'used_in_paper',
+    'Use (based on revision 14.07.2026)': 'use_flag',
     'Use (based on revision 08.06.2026)': 'use_flag',
 }
 
@@ -90,6 +91,7 @@ def load_mutation_data(
     effects: Optional[list[str]] = None,
     include_modification_types: Optional[list[str]] = None,
     exclude_modification_types: Optional[list[str]] = None,
+    use_flag_filter: bool = False,
 ) -> pd.DataFrame:
     """
     Load mutation data from various sources with optional filtering.
@@ -132,7 +134,7 @@ def load_mutation_data(
         if not CURATED_MUTATION_FILE.exists():
             raise FileNotFoundError(
                 f"Curated dataset not found at {CURATED_MUTATION_FILE}. "
-                "Ensure 'VEP Revised data 08062026 KL.csv' exists in the data/ directory."
+                "Ensure '2026-07-14_VEP_Revised_Data_KL.csv' exists in the data/ directory."
             )
         df = _load_curated_format(CURATED_MUTATION_FILE)
         # Skip clean_mutation_data() — the curated file is the ground truth
@@ -145,6 +147,16 @@ def load_mutation_data(
             df = df[df['protein_subunit'].str.lower().isin(subunits_lower)]
         if effects is not None:
             df = df[df['effect'].isin(effects)]
+        # Apply use_flag filter if requested
+        if use_flag_filter and 'use_flag' in df.columns:
+            before = len(df)
+            df = df[df['use_flag'].astype(str).str.upper() == 'Y'].copy()
+            if len(df) < before:
+                import warnings
+                warnings.warn(
+                    f"Filtered {before - len(df)} rows where use_flag != 'Y'. "
+                    f"Remaining: {len(df)} rows."
+                )
         return df.reset_index(drop=True)
     elif source == 'original':
         file_path = _find_file(ORIGINAL_MUTATION_FILE, ALT_MUTATION_FILE)

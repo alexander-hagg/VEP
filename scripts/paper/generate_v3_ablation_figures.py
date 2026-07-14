@@ -86,10 +86,10 @@ CONDITION_LABELS = {
     "full": "Full",
     "drop_physicochemical": "−Physicochem.",
     "drop_structural": "−Structural",
-    "drop_sequential_evolutionary": "−Seq./Evol.",
+    "drop_sequential_evolutionary": "−Sequential",
     "only_physicochemical": "Physicochem. only",
     "only_structural": "Structural only",
-    "only_sequential_evolutionary": "Seq./Evol. only",
+    "only_sequential_evolutionary": "Sequential only",
 }
 
 CONDITION_ORDER = [
@@ -102,18 +102,18 @@ CONDITION_ORDER = [
     "only_sequential_evolutionary",
 ]
 
-# Drop condition colors (red-ish for ablation, blue-ish for single-group)
+# Drop condition colors — color-blind friendly
 DROP_COLORS = {
-    "full": "#4c72b0",
-    "drop_physicochemical": "#e74c3c",
-    "drop_structural": "#e67e22",
-    "drop_sequential_evolutionary": "#9b59b6",
+    "full": "#0072B2",
+    "drop_physicochemical": "#D55E00",
+    "drop_structural": "#E69F00",
+    "drop_sequential_evolutionary": "#CC79A7",
 }
 
 ONLY_COLORS = {
-    "only_physicochemical": "#2ecc71",
-    "only_structural": "#3498db",
-    "only_sequential_evolutionary": "#f1c40f",
+    "only_physicochemical": "#009E73",
+    "only_structural": "#56B4E9",
+    "only_sequential_evolutionary": "#F0E442",
 }
 
 ALL_CONDITION_COLORS = {}
@@ -123,7 +123,7 @@ ALL_CONDITION_COLORS.update(ONLY_COLORS)
 GROUP_LABELS = {
     "physicochemical": "Physicochemical",
     "structural": "Structural",
-    "sequential_evolutionary": "Seq./Evol.",
+    "sequential_evolutionary": "Sequential",
 }
 
 CLASS_LABELS = ["LoF", "NnE", "GoF"]
@@ -505,7 +505,7 @@ def _fig_ablation_heatmap(all_data, output_dir):
 
         fig, ax = plt.subplots(figsize=(10, 5.5))
 
-        cmap = sns.light_palette("seagreen", as_cmap=True)
+        cmap = sns.light_palette("navy", as_cmap=True)
         im = ax.imshow(f1_matrix, cmap=cmap, vmin=vmin, vmax=vmax,
                        aspect="auto", interpolation="nearest")
 

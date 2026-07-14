@@ -1,0 +1,307 @@
+OID,Species,ENaC subunit,Modification type,AA position,Initial AA,New AA,Effect,Measuring Technique,Pathology,Reference (PMID),Entry by,Correct?,Used in paper,Use (based on revision 14.07.2026)
+1,mouse,alpha,substitution,510,N,C,no-net-effect,electrophysiology,,36649907,MA,Y,True,Y
+2,mouse,beta,substitution,499,E,C,no-net-effect,electrophysiology,,36649907,MA,Y,True,Y
+4,mouse,alpha,substitution,441,Q,C,no-net-effect,electrophysiology,,36649907,MA,Y,True,Y
+6,mouse,alpha,substitution,557,E,C,no-net-effect,electrophysiology,,36649907,MA,Y,True,Y
+7,mouse,gamma,substitution,398,Q,C,no-net-effect,electrophysiology,,36649907,MA,Y,True,Y
+11,human,beta,substitution,165,G,R,no-net-effect,blood pressure measurement,,36193739,MA,Y,True,N
+13,human,alpha,substitution,663,T,S,no-net-effect,electrophysiology,,15069064,MA,Y,True,Y
+14,human,alpha,substitution,663,T,D,no-net-effect,electrophysiology,,15069064,MA,Y,True,Y
+15,human,alpha,substitution,663,T,K,loss-of-function,electrophysiology,,15069064,MA,Y,True,Y
+16,human,alpha,substitution,663,T,G,loss-of-function,electrophysiology,,15069064,MA,Y,True,Y
+17,human,alpha,substitution,663,T,L,loss-of-function,electrophysiology,,15069064,MA,Y,True,Y
+18,mouse,alpha,substitution,692,A,T,no-net-effect,electrophysiology,,15069064,MA,Y,True,Y
+20,human,alpha,substitution,618,C,F,gain-of-function,electrophysiology,,16249274,MA,Y,True,Y
+21,human,alpha,substitution,663,A,T,gain-of-function,electrophysiology,,16249274,MA,Y,True,Y
+25,mouse,alpha,substitution,508,V,C,gain-of-function,electrophysiology,,35339489,MA,Y,True,Y
+26,mouse,alpha,substitution,517,Y,C,gain-of-function,electrophysiology,,35339489,MA,Y,True,Y
+27,human,alpha,stop,56,R,stop,loss-of-function,clinical and lab data,PHA1,10403853,NP,Y,False,N
+28,human,alpha,stop,508,R,stop,loss-of-function,clinical and lab data,PHA1,10403853,NP,Y,False,N
+30,human,alpha,frameshift,68,I,shift,loss-of-function,clinical and lab data,PHA1,8589714,NP,Y,False,N
+34,human,gamma,stop,574,W,stop,gain-of-function,electrophysiology,Liddle,7550319,NP,?,False,N
+35,human,alpha,substitution,61,F,L,loss-of-function,electrophysiology,CF-like,19462466,NP,Y,True,Y
+36,human,alpha,substitution,114,V,I,gain-of-function,electrophysiology,CF-like,19462466,NP,Y,True,Y
+37,human,alpha,substitution,181,R,W,gain-of-function,electrophysiology,CF-like,19462466,NP,Y,True,Y
+38,human,alpha,substitution,334,A,T,loss-of-function,electrophysiology,CF-like,19462466,NP,Y,False,Y
+41,human,beta,substitution,82,S,C,no-net-effect,electrophysiology,CF-like,19462466,NP,Y,True,Y
+42,human,beta,substitution,589,G,S,no-net-effect,electrophysiology,CF-like,19462466,NP,Y,True,Y
+43,human,gamma,substitution,197,E,K,no-net-effect,electrophysiology,CF-like,19462466,NP,Y,True,Y
+44,human,beta,substitution,267,P,L,loss-of-function,electrophysiology,CF-like,16207733,NP,Y,True,Y
+45,human,beta,substitution,294,G,S,gain-of-function,electrophysiology,,16207733,NP,Y,True,Y
+46,human,beta,substitution,539,E,K,loss-of-function,electrophysiology,CF-like,16207733,NP,Y,True,Y
+47,human,alpha,substitution,493,W,R,gain-of-function,electrophysiology,CF,20194130,NP,Y,False,Y
+48,human,alpha,substitution,493,W,A,gain-of-function,electrophysiology,undefined,20194130,NP,Y,True,Y
+49,human,alpha,substitution,493,W,C,gain-of-function,electrophysiology,undefined,20194130,NP,Y,True,Y
+50,human,alpha,substitution,493,W,E,gain-of-function,electrophysiology,undefined,20194130,NP,Y,True,Y
+51,human,beta,substitution,348,V,M,gain-of-function,electrophysiology,CF-like,23087020,NP,Y,True,Y
+54,human,beta,substitution,348,V,G,gain-of-function,electrophysiology,undefined,23087020,NP,Y,True,Y
+55,human,beta,substitution,348,V,K,gain-of-function,electrophysiology,undefined,23087020,NP,Y,True,Y
+56,human,beta,substitution,348,V,L,gain-of-function,electrophysiology,undefined,23087020,NP,Y,True,Y
+57,human,beta,substitution,348,V,W,gain-of-function,electrophysiology,undefined,23087020,NP,Y,True,Y
+58,human,beta,substitution,348,V,E,no-net-effect,electrophysiology,undefined,23087020,NP,Y,True,Y
+59,human,beta,substitution,348,V,D,loss-of-function,electrophysiology,undefined,23087020,NP,Y,True,Y
+60,human,beta,substitution,348,V,Q,loss-of-function,electrophysiology,undefined,23087020,NP,Y,True,Y
+61,human,beta,deletion,348,V,,loss-of-function,electrophysiology,undefined,23087020,NP,Y,False,N
+62,human,beta,substitution,369,P,T,gain-of-function,clinical and lab data,bronchiextasis,18507830,NP,Y,True,N
+63,human,beta,substitution,288,N,S,loss-of-function,clinical and lab data,bronchiextasis,18507830,NP,Y,True,N
+64,human,gamma,substitution,183,G,S,gain-of-function,clinical and lab data,bronchiextasis,18507830,NP,Y,True,N
+66,human,gamma,substitution,546,V,I,no-net-effect,electrophysiology,hypertension,15661075,NP,Y,True,Y
+67,human,beta,substitution,589,G,S,gain-of-function,electrophysiology,hypertension,9674649,NP,Y,False,Y
+68,human,beta,substitution,594,T,M,no-net-effect,electrophysiology,hypertension,9674649,NP,Y,True,Y
+69,human,beta,substitution,597,R,H,gain-of-function,electrophysiology,hypertension,9674649,NP,Y,True,Y
+70,human,beta,substitution,624,R,C,gain-of-function,electrophysiology,hypertension,9674649,NP,Y,True,Y
+71,human,beta,substitution,632,E,G,no-net-effect,electrophysiology,hypertension,9674649,NP,Y,True,Y
+72,human,beta,substitution,442,G,V,no-net-effect,electrophysiology,hypertension,9674649,NP,Y,True,Y
+73,human,beta,substitution,434,V,M,no-net-effect,electrophysiology,hypertension,9674649,NP,Y,True,Y
+74,human,alpha,substitution,350,R,W,gain-of-function,electrophysiology,,31551351,NP,Y,True,Y
+75,human,alpha,substitution,350,R,G,gain-of-function,electrophysiology,,31551351,NP,Y,True,Y
+76,human,alpha,substitution,350,R,Q,gain-of-function,electrophysiology,,31551351,NP,Y,True,Y
+77,human,alpha,substitution,350,R,L,gain-of-function,electrophysiology,,31551351,NP,Y,True,Y
+78,human,alpha,substitution,355,G,R,gain-of-function,electrophysiology,,31551351,NP,Y,True,Y
+79,human,alpha,substitution,351,V,A,loss-of-function,electrophysiology,,31551351,NP,Y,True,Y
+81,human,alpha,substitution,479,C,R,gain-of-function,electrophysiology,,31551351,NP,Y,True,Y
+82,human,alpha,substitution,354,H,R,gain-of-function,electrophysiology,,31551351,NP,Y,True,Y
+89,mouse,alpha,substitution,520,W,C,gain-of-function,electrophysiology (Na-self-inhibition),,26306034,NP,Y,True,Y
+90,mouse,alpha,substitution,521,P,C,gain-of-function,electrophysiology (Na-self-inhibition),,26306034,NP,Y,True,Y
+91,mouse,alpha,substitution,522,S,C,no-net-effect,electrophysiology (Na-self-inhibition),,26306034,NP,Y,True,Y
+92,mouse,alpha,substitution,523,V,C,no-net-effect,electrophysiology (Na-self-inhibition),,26306034,NP,Y,True,Y
+93,mouse,alpha,substitution,524,K,C,no-net-effect,electrophysiology (Na-self-inhibition),,26306034,NP,Y,True,Y
+94,mouse,alpha,substitution,525,S,C,no-net-effect,electrophysiology (Na-self-inhibition),,26306034,NP,Y,True,Y
+95,mouse,alpha,substitution,526,Q,C,no-net-effect,electrophysiology (Na-self-inhibition),,26306034,NP,Y,True,Y
+96,mouse,alpha,substitution,527,D,C,no-net-effect,electrophysiology (Na-self-inhibition),,26306034,NP,Y,True,Y
+97,mouse,alpha,substitution,528,W,C,no-net-effect,electrophysiology (Na-self-inhibition),,26306034,NP,Y,True,Y
+98,mouse,alpha,substitution,529,I,C,gain-of-function,electrophysiology (Na-self-inhibition),,26306034,NP,Y,True,Y
+99,mouse,alpha,substitution,530,F,C,gain-of-function,electrophysiology (Na-self-inhibition),,26306034,NP,Y,True,Y
+100,mouse,alpha,substitution,531,E,C,no-net-effect,electrophysiology (Na-self-inhibition),,26306034,NP,Y,True,Y
+101,mouse,alpha,substitution,532,M,C,no-net-effect,electrophysiology (Na-self-inhibition),,26306034,NP,Y,True,Y
+102,mouse,alpha,substitution,533,L,C,gain-of-function,electrophysiology (Na-self-inhibition),,26306034,NP,Y,True,Y
+103,mouse,alpha,substitution,534,S,C,gain-of-function,electrophysiology (Na-self-inhibition),,26306034,NP,Y,True,Y
+104,mouse,alpha,substitution,535,L,C,gain-of-function,electrophysiology (Na-self-inhibition),,26306034,NP,Y,True,Y
+105,mouse,alpha,substitution,536,Q,C,no-net-effect,electrophysiology (Na-self-inhibition),,26306034,NP,Y,True,Y
+106,mouse,alpha,substitution,537,N,C,gain-of-function,electrophysiology (Na-self-inhibition),,26306034,NP,Y,True,Y
+107,mouse,alpha,substitution,538,N,C,gain-of-function,electrophysiology (Na-self-inhibition),,26306034,NP,Y,True,Y
+108,mouse,alpha,substitution,539,Y,C,gain-of-function,electrophysiology (Na-self-inhibition),,26306034,NP,Y,True,Y
+109,mouse,alpha,substitution,540,T,C,gain-of-function,electrophysiology (Na-self-inhibition),,26306034,NP,Y,True,Y
+110,mouse,alpha,substitution,541,I,C,no-net-effect,electrophysiology (Na-self-inhibition),,26306034,NP,Y,True,Y
+111,mouse,alpha,substitution,542,N,C,no-net-effect,electrophysiology (Na-self-inhibition),,26306034,NP,Y,True,Y
+112,mouse,alpha,substitution,543,N,C,gain-of-function,electrophysiology (Na-self-inhibition),,26306034,NP,Y,True,Y
+113,mouse,alpha,substitution,544,K,C,gain-of-function,electrophysiology (Na-self-inhibition),,26306034,NP,Y,True,Y
+114,mouse,alpha,substitution,545,R,C,no-net-effect,electrophysiology (Na-self-inhibition),,26306034,NP,Y,True,Y
+115,mouse,alpha,substitution,546,N,C,no-net-effect,electrophysiology (Na-self-inhibition),,26306034,NP,Y,True,Y
+116,mouse,alpha,substitution,547,G,C,gain-of-function,electrophysiology (Na-self-inhibition),,26306034,NP,Y,True,Y
+117,mouse,beta,substitution,461,P,C,gain-of-function,electrophysiology (Na-self-inhibition),,26306034,NP,Y,True,Y
+118,mouse,beta,substitution,469,I,C,no-net-effect,electrophysiology (Na-self-inhibition),,26306034,NP,Y,True,Y
+119,mouse,beta,substitution,474,S,C,no-net-effect,electrophysiology (Na-self-inhibition),,26306034,NP,Y,True,Y
+120,mouse,gamma,substitution,478,P,C,gain-of-function,electrophysiology (Na-self-inhibition),,26306034,NP,Y,True,Y
+121,mouse,gamma,substitution,486,L,C,no-net-effect,electrophysiology (Na-self-inhibition),,26306034,NP,Y,True,Y
+122,mouse,gamma,substitution,491,T,C,no-net-effect,electrophysiology (Na-self-inhibition),,26306034,NP,Y,True,Y
+123,mouse,alpha,substitution,167,E,W,no-net-effect,electrophysiology (Na-self-inhibition),,25389295,NP,Y,True,Y
+124,mouse,alpha,substitution,170,E,W,no-net-effect,electrophysiology (Na-self-inhibition),,25389295,NP,Y,True,Y
+125,mouse,alpha,substitution,173,E,W,loss-of-function,electrophysiology (Na-self-inhibition),,25389295,NP,Y,True,Y
+126,mouse,alpha,substitution,176,D,W,gain-of-function,electrophysiology (Na-self-inhibition),,25389295,NP,Y,True,Y
+127,mouse,alpha,substitution,180,E,W,no-net-effect,electrophysiology (Na-self-inhibition),,25389295,NP,Y,True,Y
+128,mouse,alpha,substitution,298,E,W,no-net-effect,electrophysiology (Na-self-inhibition),,25389295,NP,Y,True,Y
+129,mouse,alpha,substitution,299,E,W,no-net-effect,electrophysiology (Na-self-inhibition),,25389295,NP,Y,True,Y
+130,mouse,alpha,substitution,300,E,W,no-net-effect,electrophysiology (Na-self-inhibition),,25389295,NP,Y,True,Y
+131,mouse,alpha,substitution,362,E,W,gain-of-function,electrophysiology (Na-self-inhibition),,25389295,NP,Y,True,Y
+132,mouse,alpha,substitution,363,Q,W,gain-of-function,electrophysiology (Na-self-inhibition),,25389295,NP,Y,True,Y
+133,mouse,alpha,substitution,364,N,W,no-net-effect,electrophysiology (Na-self-inhibition),,25389295,NP,Y,True,Y
+134,mouse,alpha,substitution,365,D,W,gain-of-function,electrophysiology (Na-self-inhibition),,25389295,NP,Y,True,Y
+135,mouse,alpha,substitution,366,F,W,no-net-effect,electrophysiology (Na-self-inhibition),,25389295,NP,Y,True,Y
+136,mouse,alpha,substitution,367,I,W,no-net-effect,electrophysiology (Na-self-inhibition),,25389295,NP,Y,True,Y
+137,mouse,alpha,substitution,368,P,W,no-net-effect,electrophysiology (Na-self-inhibition),,25389295,NP,Y,True,Y
+138,mouse,alpha,substitution,369,L,W,loss-of-function,electrophysiology (Na-self-inhibition),,25389295,NP,Y,True,Y
+139,mouse,alpha,substitution,370,L,W,no-net-effect,electrophysiology (Na-self-inhibition),,25389295,NP,Y,True,Y
+140,mouse,alpha,substitution,371,S,W,gain-of-function,electrophysiology (Na-self-inhibition),,25389295,NP,Y,True,Y
+141,mouse,alpha,substitution,372,T,W,gain-of-function,electrophysiology (Na-self-inhibition),,25389295,NP,Y,True,Y
+142,mouse,alpha,substitution,373,V,W,gain-of-function,electrophysiology (Na-self-inhibition),,25389295,NP,Y,True,Y
+143,mouse,alpha,substitution,374,T,W,gain-of-function,electrophysiology (Na-self-inhibition),,25389295,NP,Y,True,Y
+144,mouse,alpha,substitution,135,F,C,no-net-effect,electrophysiology,,23144453,NP,Y,True,Y
+145,mouse,alpha,substitution,136,S,C,gain-of-function,electrophysiology (Na-self-inhibition),,23144453,NP,Y,True,Y
+146,mouse,alpha,substitution,137,Y,C,gain-of-function,electrophysiology (Na-self-inhibition),,23144453,NP,Y,True,Y
+147,mouse,alpha,substitution,138,P,C,gain-of-function,electrophysiology,,23144453,NP,Y,True,Y
+148,mouse,alpha,substitution,568,S,C,gain-of-function,electrophysiology,,23144453,NP,Y,True,Y
+149,mouse,alpha,substitution,569,V,C,no-net-effect,electrophysiology,,23144453,NP,Y,True,Y
+150,mouse,alpha,substitution,570,T,C,no-net-effect,electrophysiology,,23144453,NP,Y,True,Y
+151,mouse,alpha,substitution,571,M,C,no-net-effect,electrophysiology,,23144453,NP,Y,True,Y
+153,mouse,alpha,substitution,138,P,W,no-net-effect,electrophysiology,,23144453,NP,Y,True,Y
+154,mouse,alpha,substitution,568,S,W,no-net-effect,electrophysiology,,23144453,NP,Y,True,Y
+160,mouse,beta,substitution,77,W,C,no-net-effect,electrophysiology,,23144453,NP,Y,True,Y
+161,mouse,beta,substitution,78,E,C,no-net-effect,electrophysiology,,23144453,NP,Y,True,Y
+162,mouse,beta,substitution,79,V,C,loss-of-function,electrophysiology,,23144453,NP,Y,True,Y
+163,mouse,beta,substitution,509,P,C,loss-of-function,electrophysiology,,23144453,NP,Y,True,Y
+164,mouse,beta,substitution,510,A,C,no-net-effect,electrophysiology,,23144453,NP,Y,True,Y
+165,mouse,beta,substitution,511,N,C,loss-of-function,electrophysiology,,23144453,NP,Y,True,Y
+166,mouse,gamma,substitution,80,T,C,no-net-effect,electrophysiology,,23144453,NP,Y,True,Y
+167,mouse,gamma,substitution,81,V,C,loss-of-function,electrophysiology,,23144453,NP,Y,True,Y
+168,mouse,gamma,substitution,526,P,C,loss-of-function,electrophysiology,,23144453,NP,Y,True,Y
+169,mouse,gamma,substitution,527,A,C,no-net-effect,electrophysiology,,23144453,NP,Y,True,Y
+170,mouse,gamma,substitution,528,N,C,no-net-effect,electrophysiology,,23144453,NP,Y,True,Y
+200,human,beta,substitution,442,G,V,no-net-effect,electrophysiology,Liddle,10523338,NF,Y,False,Y
+201,human,alpha,substitution,115,S,N,gain-of-function,electrophysiology,Liddle,27582106,NF,Y,True,Y
+202,human,alpha,substitution,476,R,W,gain-of-function,electrophysiology,Liddle,27582106,NF,Y,True,Y
+203,human,alpha,substitution,481,V,M,gain-of-function,electrophysiology,Liddle,27582106,NF,Y,True,Y
+204,human,alpha,substitution,173,G,R,no-net-effect,electrophysiology,Liddle,27582106,NF,Y,True,Y
+205,human,alpha,substitution,283,R,H,no-net-effect,electrophysiology,Liddle,27582106,NF,Y,True,Y
+206,human,beta,substitution,635,S,N,gain-of-function,electrophysiology,Liddle,27582106,NF,Y,True,Y
+207,human,beta,substitution,31,D,N,loss-of-function,electrophysiology,Liddle,27582106,NF,Y,True,Y
+208,human,beta,substitution,286,S,L,no-net-effect,electrophysiology,Liddle,27582106,NF,Y,True,Y
+209,human,gamma,substitution,438,L,Q,gain-of-function,electrophysiology,Liddle,27582106,NF,Y,True,Y
+210,human,gamma,substitution,183,G,S,no-net-effect,electrophysiology,Liddle,27582106,NF,Y,False,Y
+211,human,gamma,substitution,253,A,S,no-net-effect,electrophysiology,Liddle,27582106,NF,Y,True,Y
+212,human,gamma,substitution,340,V,I,no-net-effect,electrophysiology,Liddle,27582106,NF,Y,True,Y
+213,human,gamma,substitution,647,D,Y,no-net-effect,electrophysiology,Liddle,27582106,NF,Y,True,Y
+214,mouse,alpha,substitution,414,L,A,gain-of-function,electrophysiology (Na-self-inhibition),,21367859,NP,Y,True,Y
+215,mouse,alpha,substitution,414,L,W,gain-of-function,electrophysiology (Na-self-inhibition),,21367859,NP,Y,True,Y
+216,mouse,alpha,substitution,415,G,A,no-net-effect,electrophysiology (Na-self-inhibition),,21367859,NP,Y,True,Y
+217,mouse,alpha,substitution,415,G,W,gain-of-function,electrophysiology (Na-self-inhibition),,21367859,NP,Y,True,Y
+218,mouse,alpha,substitution,416,G,A,no-net-effect,electrophysiology (Na-self-inhibition),,21367859,NP,Y,True,Y
+219,mouse,alpha,substitution,416,G,W,gain-of-function,electrophysiology (Na-self-inhibition),,21367859,NP,Y,True,Y
+220,mouse,alpha,substitution,417,N,A,no-net-effect,electrophysiology (Na-self-inhibition),,21367859,NP,Y,True,Y
+221,mouse,alpha,substitution,417,N,W,no-net-effect,electrophysiology (Na-self-inhibition),,21367859,NP,Y,True,Y
+222,mouse,alpha,substitution,418,Y,A,gain-of-function,electrophysiology (Na-self-inhibition),,21367859,NP,Y,True,Y
+223,mouse,alpha,substitution,418,Y,C,gain-of-function,electrophysiology (Na-self-inhibition),,21367859,NP,Y,True,Y
+224,mouse,alpha,substitution,418,Y,W,gain-of-function,electrophysiology (Na-self-inhibition),,21367859,NP,Y,True,Y
+225,mouse,alpha,substitution,419,G,A,loss-of-function,electrophysiology (Na-self-inhibition),,21367859,NP,Y,True,Y
+226,mouse,alpha,substitution,419,G,C,loss-of-function,electrophysiology (Na-self-inhibition),,21367859,NP,Y,True,Y
+227,mouse,alpha,substitution,419,G,W,gain-of-function,electrophysiology (Na-self-inhibition),,21367859,NP,Y,True,Y
+228,mouse,alpha,substitution,420,D,A,no-net-effect,electrophysiology (Na-self-inhibition),,21367859,NP,Y,True,Y
+229,mouse,alpha,substitution,420,D,W,gain-of-function,electrophysiology (Na-self-inhibition),,21367859,NP,Y,True,Y
+230,mouse,beta,substitution,356,Y,A,no-net-effect,electrophysiology (Na-self-inhibition),,21367859,NP,Y,True,Y
+231,mouse,beta,substitution,356,Y,C,no-net-effect,electrophysiology (Na-self-inhibition),,21367859,NP,Y,True,Y
+232,mouse,beta,substitution,356,Y,W,gain-of-function,electrophysiology (Na-self-inhibition),,21367859,NP,Y,True,Y
+233,mouse,gamma,substitution,375,Y,A,no-net-effect,electrophysiology (Na-self-inhibition),,21367859,NP,Y,True,Y
+234,mouse,gamma,substitution,375,Y,C,no-net-effect,electrophysiology (Na-self-inhibition),,21367859,NP,Y,True,Y
+235,mouse,gamma,substitution,375,Y,W,no-net-effect,electrophysiology (Na-self-inhibition),,21367859,NP,Y,True,Y
+236,mouse,beta,substitution,357,S,C,gain-of-function,electrophysiology (Na-self-inhibition),,21367859,NP,Y,True,Y
+237,mouse,beta,substitution,357,S,W,gain-of-function,electrophysiology (Na-self-inhibition),,21367859,NP,Y,True,Y
+238,mouse,gamma,substitution,376,S,C,gain-of-function,electrophysiology,,21367859,NP,Y,True,Y
+239,mouse,gamma,substitution,376,S,W,loss-of-function,electrophysiology (Na-self-inhibition),,21367859,NP,Y,True,Y
+270,mouse,beta,substitution,43,C,A,loss-of-function,electrophysiology,,20663869,NP,Y,False,Y
+271,mouse,beta,substitution,557,C,A,loss-of-function,electrophysiology,,20663869,NP,Y,False,Y
+273,mouse,beta,substitution,10,C,A,no-net-effect,electrophysiology,,20663869,NP,Y,True,Y
+274,mouse,beta,substitution,30,C,A,no-net-effect,electrophysiology,,20663869,NP,Y,True,Y
+275,mouse,beta,substitution,595,C,A,no-net-effect,electrophysiology,,20663869,NP,Y,True,Y
+276,mouse,beta,substitution,518,S,K,gain-of-function,electrophysiology,,20663869,NP,Y,True,Y
+278,mouse,gamma,substitution,239,H,F,gain-of-function,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+279,mouse,gamma,substitution,239,H,W,gain-of-function,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+280,mouse,gamma,substitution,239,H,Y,gain-of-function,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+281,mouse,gamma,substitution,214,S,C,no-net-effect,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+282,mouse,gamma,substitution,215,N,C,no-net-effect,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+283,mouse,gamma,substitution,216,D,C,no-net-effect,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+284,mouse,gamma,substitution,217,T,C,no-net-effect,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+285,mouse,gamma,substitution,218,S,C,no-net-effect,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+286,mouse,gamma,substitution,219,D,C,no-net-effect,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+287,mouse,gamma,substitution,221,A,C,no-net-effect,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+288,mouse,gamma,substitution,222,T,C,no-net-effect,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+289,mouse,gamma,substitution,223,Y,C,no-net-effect,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+290,mouse,gamma,substitution,224,T,C,no-net-effect,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+291,mouse,gamma,substitution,225,F,C,gain-of-function,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+292,mouse,gamma,substitution,226,S,C,no-net-effect,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+293,mouse,gamma,substitution,227,S,C,gain-of-function,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+294,mouse,gamma,substitution,228,G,C,gain-of-function,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+295,mouse,gamma,substitution,229,I,C,no-net-effect,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+296,mouse,gamma,substitution,230,N,C,gain-of-function,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+297,mouse,gamma,substitution,231,A,C,no-net-effect,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+298,mouse,gamma,substitution,232,I,C,gain-of-function,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+299,mouse,gamma,substitution,233,Q,C,no-net-effect,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+300,mouse,gamma,substitution,234,E,C,loss-of-function,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+301,mouse,gamma,substitution,235,W,C,gain-of-function,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+302,mouse,gamma,substitution,236,Y,C,gain-of-function,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+303,mouse,gamma,substitution,237,K,C,no-net-effect,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+304,mouse,gamma,substitution,238,L,C,loss-of-function,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+305,mouse,gamma,substitution,239,H,C,gain-of-function,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+306,mouse,gamma,substitution,240,Y,C,loss-of-function,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+307,mouse,gamma,substitution,241,M,C,no-net-effect,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+308,mouse,gamma,substitution,242,N,C,gain-of-function,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+309,mouse,gamma,substitution,243,I,C,gain-of-function,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+310,mouse,gamma,substitution,244,M,C,gain-of-function,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+311,mouse,gamma,substitution,245,A,C,gain-of-function,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+312,mouse,gamma,substitution,246,Q,C,gain-of-function,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+313,mouse,gamma,substitution,247,V,C,no-net-effect,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+314,mouse,gamma,substitution,248,P,C,no-net-effect,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+315,mouse,gamma,substitution,249,L,C,no-net-effect,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+316,mouse,gamma,substitution,250,E,C,no-net-effect,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+317,mouse,gamma,substitution,251,K,C,no-net-effect,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+318,mouse,gamma,substitution,252,K,C,no-net-effect,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+319,mouse,gamma,substitution,253,I,C,no-net-effect,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+320,mouse,gamma,substitution,254,N,C,no-net-effect,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+321,mouse,gamma,substitution,255,M,C,no-net-effect,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+322,mouse,gamma,substitution,256,S,C,no-net-effect,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+323,mouse,gamma,substitution,257,Y,C,no-net-effect,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+324,mouse,gamma,substitution,258,S,C,no-net-effect,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+325,mouse,gamma,substitution,259,A,C,no-net-effect,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+326,mouse,gamma,substitution,260,E,C,no-net-effect,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+327,mouse,gamma,substitution,261,E,C,no-net-effect,electrophysiology (Na-self-inhibition),,20587418,NP,Y,True,Y
+328,mouse,gamma,substitution,438,M,G,loss-of-function,electrophysiology (Na-self-inhibition),,19158091,NP,Y,True,Y
+329,mouse,gamma,substitution,438,M,N,loss-of-function,electrophysiology (Na-self-inhibition),,19158091,NP,Y,True,Y
+330,mouse,gamma,substitution,438,M,L,loss-of-function,electrophysiology (Na-self-inhibition),,19158091,NP,Y,True,Y
+331,mouse,gamma,substitution,438,M,K,no-net-effect,electrophysiology (Na-self-inhibition),,19158091,NP,Y,True,Y
+332,mouse,gamma,substitution,438,M,H,gain-of-function,electrophysiology (Na-self-inhibition),,19158091,NP,Y,True,Y
+333,mouse,gamma,substitution,438,M,Q,gain-of-function,electrophysiology (Na-self-inhibition),,19158091,NP,Y,True,Y
+334,mouse,gamma,substitution,438,M,R,gain-of-function,electrophysiology (Na-self-inhibition),,19158091,NP,Y,True,Y
+335,mouse,gamma,substitution,438,M,E,gain-of-function,electrophysiology (Na-self-inhibition),,19158091,NP,Y,True,Y
+336,mouse,gamma,substitution,438,M,I,gain-of-function,electrophysiology (Na-self-inhibition),,19158091,NP,Y,True,Y
+337,mouse,gamma,substitution,438,M,S,gain-of-function,electrophysiology (Na-self-inhibition),,19158091,NP,Y,True,Y
+338,mouse,gamma,substitution,438,M,C,gain-of-function,electrophysiology (Na-self-inhibition),,19158091,NP,Y,True,Y
+339,mouse,gamma,substitution,438,M,D,gain-of-function,electrophysiology (Na-self-inhibition),,19158091,NP,Y,True,Y
+340,mouse,gamma,substitution,438,M,Y,gain-of-function,electrophysiology (Na-self-inhibition),,19158091,NP,Y,True,Y
+341,mouse,gamma,substitution,438,M,F,gain-of-function,electrophysiology (Na-self-inhibition),,19158091,NP,Y,True,Y
+342,mouse,gamma,substitution,438,M,T,gain-of-function,electrophysiology (Na-self-inhibition),,19158091,NP,Y,True,Y
+343,mouse,gamma,substitution,438,M,P,gain-of-function,electrophysiology (Na-self-inhibition),,19158091,NP,Y,True,Y
+344,mouse,gamma,substitution,438,M,A,gain-of-function,electrophysiology (Na-self-inhibition),,19158091,NP,Y,True,Y
+345,mouse,gamma,substitution,438,M,V,gain-of-function,electrophysiology (Na-self-inhibition),,19158091,NP,Y,True,Y
+346,mouse,alpha,substitution,481,G,A,loss-of-function,electrophysiology (Na-self-inhibition),,19158091,NP,Y,True,Y
+347,mouse,alpha,substitution,481,G,C,loss-of-function,electrophysiology (Na-self-inhibition),,19158091,NP,Y,True,Y
+348,mouse,alpha,substitution,481,G,M,loss-of-function,electrophysiology (Na-self-inhibition),,19158091,NP,Y,True,Y
+349,mouse,beta,substitution,422,A,M,gain-of-function,electrophysiology (Na-self-inhibition),,19158091,NP,Y,True,Y
+350,mouse,beta,substitution,422,A,C,no-net-effect,electrophysiology (Na-self-inhibition),,19158091,NP,Y,True,Y
+352,mouse,alpha,substitution,480,W,A,no-net-effect,electrophysiology (Na-self-inhibition),,19158091,NP,Y,True,Y
+353,mouse,alpha,substitution,482,Y,A,no-net-effect,electrophysiology (Na-self-inhibition),,19158091,NP,Y,True,Y
+354,mouse,alpha,substitution,484,Y,A,loss-of-function,electrophysiology (Na-self-inhibition),,19158091,NP,Y,True,Y
+355,mouse,alpha,substitution,485,Y,A,loss-of-function,electrophysiology (Na-self-inhibition),,19158091,NP,Y,True,Y
+356,mouse,gamma,substitution,437,W,A,gain-of-function,electrophysiology (Na-self-inhibition),,19158091,NP,Y,True,Y
+357,mouse,gamma,substitution,439,Y,A,gain-of-function,electrophysiology (Na-self-inhibition),,19158091,NP,Y,True,Y
+358,mouse,gamma,substitution,441,Y,A,no-net-effect,electrophysiology (Na-self-inhibition),,19158091,NP,Y,True,Y
+359,mouse,gamma,substitution,442,Y,A,no-net-effect,electrophysiology (Na-self-inhibition),,19158091,NP,Y,True,Y
+360,mouse,beta,substitution,631,S,A,loss-of-function,electrophysiology,,34272444,KL,Y,True,Y
+373,mouse,gamma,substitution,536,N,S,gain-of-function,electrophysiology,Liddle,26537344,KL,Y,True,Y
+376,human,alpha,substitution,658,G,A,no-net-effect,electrophysiology,,22573385,NP,Y,True,Y
+377,human,alpha,substitution,660,S,A,no-net-effect,electrophysiology,,22573385,NP,Y,True,Y
+378,human,alpha,substitution,661,S,A,no-net-effect,electrophysiology,,22573385,NP,Y,True,Y
+379,human,alpha,substitution,662,S,A,no-net-effect,electrophysiology,,22573385,NP,Y,True,Y
+380,human,alpha,substitution,664,C,A,loss-of-function,electrophysiology,,22573385,NP,Y,True,Y
+381,human,alpha,substitution,665,P,A,no-net-effect,electrophysiology,,22573385,NP,Y,True,Y
+382,human,alpha,substitution,666,L,A,no-net-effect,electrophysiology,,22573385,NP,Y,True,Y
+383,human,alpha,substitution,667,G,A,gain-of-function,electrophysiology,,22573385,NP,Y,True,Y
+384,human,alpha,substitution,668,G,A,no-net-effect,electrophysiology,,22573385,NP,Y,True,Y
+385,human,alpha,substitution,664,C,M,loss-of-function,electrophysiology,,22573385,NP,Y,True,Y
+386,human,alpha,substitution,663,T,A,loss-of-function,electrophysiology,,22573385,NP,Y,False,Y
+388,mouse,gamma,substitution,33,C,A,loss-of-function,electrophysiology,,24692558,NP,Y,False,Y
+389,mouse,gamma,substitution,41,C,A,loss-of-function,electrophysiology,,24692558,NP,Y,False,Y
+393,mouse,alpha,substitution,519,R,C,no-net-effect,electrophysiology (Na-self-inhibition),,35339489,NP,Y,True,Y
+394,mouse,alpha,substitution,518,S,C,no-net-effect,electrophysiology (Na-self-inhibition),,35339489,NP,Y,True,Y
+395,mouse,alpha,substitution,517,Y,C,gain-of-function,electrophysiology (Na-self-inhibition),,35339489,NP,Y,False,Y
+396,mouse,alpha,substitution,516,G,C,no-net-effect,electrophysiology (Na-self-inhibition),,35339489,NP,Y,True,Y
+397,mouse,alpha,substitution,515,A,C,no-net-effect,electrophysiology (Na-self-inhibition),,35339489,NP,Y,True,Y
+398,mouse,alpha,substitution,514,S,C,no-net-effect,electrophysiology (Na-self-inhibition),,35339489,NP,Y,True,Y
+399,mouse,alpha,substitution,513,L,C,no-net-effect,electrophysiology (Na-self-inhibition),,35339489,NP,Y,True,Y
+400,mouse,alpha,substitution,512,K,C,no-net-effect,electrophysiology (Na-self-inhibition),,35339489,NP,Y,True,Y
+401,mouse,alpha,substitution,511,Y,C,no-net-effect,electrophysiology (Na-self-inhibition),,35339489,NP,Y,True,Y
+402,mouse,alpha,substitution,510,N,C,loss-of-function,electrophysiology (Na-self-inhibition),,35339489,NP,Y,False,Y
+403,mouse,alpha,substitution,509,T,C,loss-of-function,electrophysiology (Na-self-inhibition),,35339489,NP,Y,True,Y
+404,mouse,alpha,substitution,508,V,C,gain-of-function,electrophysiology (Na-self-inhibition),,35339489,NP,Y,False,Y
+405,mouse,alpha,substitution,507,S,C,no-net-effect,electrophysiology (Na-self-inhibition),,35339489,NP,Y,True,Y
+408,mouse,gamma,substitution,635,T,D,no-net-effect,electrophysiology,,16203727,NP,Y,True,Y
+410,mouse,gamma,substitution,635,T,E,no-net-effect,electrophysiology,,16203727,NP,Y,True,Y
+413,mouse,alpha,substitution,589,S,P,loss-of-function,electrophysiology,,26537344,NP,Y,True,Y
+,human,beta,del,579,,,gain-of-function,electrophysiology,Liddle Syndrome,9674649,NP,Y,,N
+,mouse,gamma,substitution,474,L,C,no-net-effect,electrophysiology (Na-self-inhibition),,35339489,KL,Y,,Y
+,mouse,gamma,substitution,471,T,C,no-net-effect,electrophysiology (Na-self-inhibition),,35339489,KL,Y,,Y
+,mouse,gamma,substitution,467,E,C,gain-of-function,electrophysiology (Na-self-inhibition),,35339489,KL,Y,,Y
+,mouse,gamma,substitution,465,F,C,loss-of-function,electrophysiology (Na-self-inhibition),,35339489,KL,Y,,Y
+,mouse,beta,substitution,457,M,C,gain-of-function,electrophysiology (Na-self-inhibition),,35339489,KL,Y,,Y
+,mouse,beta,substitution,454,T,C,no-net-effect,electrophysiology (Na-self-inhibition),,35339489,KL,Y,,Y
+,mouse,beta,substitution,450,Q,C,gain-of-function,electrophysiology (Na-self-inhibition),,35339489,KL,Y,,Y
+,mouse,beta,substitution,448,D,C,no-net-effect,electrophysiology (Na-self-inhibition),,35339489,KL,Y,,Y
+,human,beta,substitution,37,G,S,loss-of-function,electrophysiology,PHA1,8589714,KL,Y,,Y

@@ -421,7 +421,7 @@ def run_ablation_v3(
     model_save_dir = output_dir / "models" if save_models else None
 
     # Load data.
-    df = load_mutation_data(source=data_source)
+    df = load_mutation_data(source=data_source, use_flag_filter=True)
     log_lines: List[str] = [
         f"v3 ablation | tag={tag} | imbalance={imbalance} | cv_splitter={cv_splitter} | "
         f"optuna_objective={optuna_objective} | data={data_source} (n={len(df)})",
@@ -645,7 +645,7 @@ def run_species_transfer_comparison_v3(
     model_save_dir = output_dir / "models" if save_models else None
 
     # Load data.
-    df = load_mutation_data(source=data_sources[0])
+    df = load_mutation_data(source=data_sources[0], use_flag_filter=True)
     log_lines: List[str] = [
         f"v3 species-transfer | tag={tag} | imbalance={imbalance} | cv_splitter={cv_splitter} | "
         f"optuna_objective={optuna_objective} | data={data_sources[0]} (n={len(df)})",

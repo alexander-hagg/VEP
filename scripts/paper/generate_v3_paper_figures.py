@@ -89,7 +89,7 @@ ENCODING_LABELS = {
     "ordinal": "Ordinal",
     "onehot": "OneHot",
     "fullseq": "FullSeq",
-    "combined": "Combined",
+    "combined": "Features",
 }
 
 ENCODING_ORDER = ["ordinal", "onehot", "fullseq", "combined"]
@@ -98,15 +98,15 @@ CLASS_LABELS = ["LoF", "NnE", "GoF"]
 
 CONDITION_LABELS = {"human_only": "V4 (human-only)", "mixed": "V5 (mixed)"}
 
-# ΔF1 colormap: red (negative) → white (zero) → green (positive)
-DELTA_CMAP = sns.diverging_palette(10, 130, s=80, l=55, center="light", as_cmap=True)
+# ΔF1 colormap: blue (negative) → white (zero) → red (positive) — color-blind safe
+DELTA_CMAP = sns.diverging_palette(250, 15, s=80, l=55, center="light", as_cmap=True)
 
-# Encoding colours (for bar charts)
+# Encoding colours (for bar charts) — color-blind friendly (Wong palette)
 ENCODING_COLORS = {
-    "ordinal": "#4c72b0",
-    "onehot": "#dd8452",
-    "fullseq": "#55a868",
-    "combined": "#c44e52",
+    "ordinal": "#0072B2",
+    "onehot": "#D55E00",
+    "fullseq": "#009E73",
+    "combined": "#CC79A7",
 }
 
 
@@ -983,8 +983,8 @@ def _fig_encoding_comparison(all_data, output_dir):
             vmax = max(abs(np.nanmin(delta_mean)), abs(np.nanmax(delta_mean)))
             vmax = max(vmax, 0.05)
 
-            # Colormap: red (neg) → white → green (pos) for delta
-            cmap_delta = sns.diverging_palette(10, 130, s=80, l=55, center="light", as_cmap=True)
+            # Colormap: blue (neg) → white → red (pos) — color-blind safe
+            cmap_delta = sns.diverging_palette(250, 15, s=80, l=55, center="light", as_cmap=True)
 
             im = ax.imshow(delta_mean, cmap=cmap_delta, vmin=-vmax, vmax=vmax,
                            aspect="auto", interpolation="nearest")
@@ -1004,7 +1004,7 @@ def _fig_encoding_comparison(all_data, output_dir):
                             stars = _wilcoxon_stars(pv)
                             txt = stars if stars else "ns"
                             ax.text(ci2, ri, txt, ha="center", va="center", fontsize=9,
-                                    color="green" if stars else "gray",
+                                    color="black" if stars else "gray",
                                     fontweight="bold" if stars else "normal")
                     else:
                         # Lower triangle: mean ΔF1
@@ -1075,9 +1075,14 @@ def _fig_top_models_bar(all_data, output_dir):
             deltas_top = [t[1] for t in top]
             cis_top = [t[2] for t in top]
 
+            # Use grayscale for the combined encoding, color-blind palette otherwise
+            if enc == "combined":
+                bar_colors = ["#555555", "#777777", "#999999"][:len(models_top)]
+            else:
+                bar_colors = ENCODING_COLORS.get(enc, "#55a868")
             y_pos = np.arange(len(models_top))
             ax.barh(y_pos, deltas_top, 0.6, xerr=cis_top,
-                    color=ENCODING_COLORS.get(enc, "#55a868"),
+                    color=bar_colors,
                     capsize=3, edgecolor="gray", linewidth=0.5)
             ax.set_yticks(y_pos)
             ax.set_yticklabels([MODEL_LABELS.get(m, m) for m in models_top], fontsize=9)
@@ -1130,7 +1135,7 @@ def _fig_human_f1_heatmap(all_data, output_dir):
             pivot,
             annot=annot_arr,
             fmt="",
-            cmap="RdYlGn",
+            cmap="viridis",
             norm=norm,
             linewidths=0.5,
             cbar_kws={"label": r"Macro $F_1$"},
@@ -1194,7 +1199,7 @@ def _fig_mouse_transfer_heatmap(all_data, output_dir):
             pivot,
             annot=annot_arr,
             fmt="",
-            cmap="RdYlGn",
+            cmap="viridis",
             norm=norm,
             linewidths=0.5,
             cbar_kws={"label": r"Macro $F_1$"},
@@ -1274,7 +1279,7 @@ def _fig_combined_heatmap(all_data, output_dir):
             pivot,
             annot=annot_arr,
             fmt="",
-            cmap="RdYlGn",
+            cmap="viridis",
             norm=norm,
             linewidths=0.5,
             cbar=ax_idx == 2,
@@ -1292,6 +1297,145 @@ def _fig_combined_heatmap(all_data, output_dir):
     _save_fig(fig, output_dir, "combined_heatmap")
     plt.close(fig)
     print("  → combined_heatmap done")
+
+
+# ── Figure 12: PDB structure comparison strip plot (macro + per-class) ─
+
+def _fig_structure_pdb_comparison_strip(all_data, output_dir):
+    """Faceted strip plot comparing ΔF1 across 3 PDBs for macro + 3 classes.
+
+    Features (combined) encoding only. 1×4 layout:
+      Macro F1 | LoF ΔF1 | NnE ΔF1 | GoF ΔF1
+    Each dot is one model's mean ΔF1. Large diamond = mean across 10 models.
+    """
+    encoding = "combined"
+    pdbs_order = ["6BQN", "6WTH", "6WTH_6BQN"]
+    CLASS_LABELS_LOCAL = ["LoF", "NnE", "GoF"]
+
+    # Color-blind friendly palette for PDBs
+    pdb_colors = {
+        "6BQN": "#0072B2",
+        "6WTH": "#D55E00",
+        "6WTH_6BQN": "#009E73",
+    }
+
+    # Metric names: "Macro" + per-class
+    metric_names = ["Macro"] + CLASS_LABELS_LOCAL
+
+    # Collect Δ per metric per model per PDB
+    records = []
+    for pdb in pdbs_order:
+        if pdb not in all_data:
+            print(f"  WARNING: {pdb} not in data, skipping PDB comparison")
+            continue
+        df = all_data[pdb]["results_df"]
+        sub = df[df["encoding"] == encoding]
+        if sub.empty:
+            print(f"  WARNING: No {encoding} data for {pdb}, skipping")
+            continue
+
+        for model in MODEL_ORDER:
+            msub = sub[sub["model"] == model]
+            human = msub[msub["condition"] == "human_only"]
+            mixed = msub[msub["condition"] == "mixed"]
+            if len(human) == 0 or len(mixed) == 0:
+                continue
+
+            # Macro ΔF1
+            macro_d = (mixed["macro_f1"].values - human["macro_f1"].values).mean()
+            records.append({
+                "pdb": pdb, "model": model,
+                "model_label": MODEL_LABELS.get(model, model),
+                "metric": "Macro", "delta": macro_d,
+            })
+
+            # Per-class ΔF1
+            h_pc = _parse_per_class_f1(human["per_class_f1"])
+            m_pc = _parse_per_class_f1(mixed["per_class_f1"])
+            if len(h_pc) > 0 and len(m_pc) > 0:
+                for ci, cls in enumerate(CLASS_LABELS_LOCAL):
+                    d_per_class = (m_pc[:, ci] - h_pc[:, ci]).mean()
+                    records.append({
+                        "pdb": pdb, "model": model,
+                        "model_label": MODEL_LABELS.get(model, model),
+                        "metric": cls, "delta": d_per_class,
+                    })
+
+    if not records:
+        print("  WARNING: No data for PDB comparison strip plot")
+        return
+
+    plot_df = pd.DataFrame(records)
+
+    # ── 1×4 faceted plot ──
+    fig, axes = plt.subplots(1, 4, figsize=(16, 4.5), sharey=True)
+
+    np.random.seed(42)
+    x_positions = {pdb: i for i, pdb in enumerate(pdbs_order)}
+    jitter_width = 0.2
+
+    for ax_idx, metric in enumerate(metric_names):
+        ax = axes[ax_idx]
+        sub_df = plot_df[plot_df["metric"] == metric]
+
+        # Per-PDB means
+        pdb_means = sub_df.groupby("pdb")["delta"].mean()
+
+        for pdb in pdbs_order:
+            psub = sub_df[sub_df["pdb"] == pdb]
+            if psub.empty:
+                continue
+            x_base = x_positions[pdb]
+            jittered = x_base + np.random.uniform(-jitter_width, jitter_width, size=len(psub))
+            ax.scatter(jittered, psub["delta"].values,
+                       color=pdb_colors[pdb], alpha=0.7, s=45,
+                       edgecolors="gray", linewidth=0.5, zorder=3)
+            # Mean diamond
+            if pdb in pdb_means.index:
+                ax.scatter(x_base, pdb_means[pdb], marker="D", s=100,
+                           color=pdb_colors[pdb], edgecolors="black",
+                           linewidth=1.2, zorder=4)
+
+        ax.set_xticks(list(range(len(pdbs_order))))
+        ax.set_xticklabels([PDB_LABELS.get(p, p) for p in pdbs_order],
+                           fontsize=9, rotation=20, ha="right")
+        ax.set_title(metric, fontsize=12, fontweight="bold")
+        ax.axhline(y=0, color="gray", linestyle="--", linewidth=0.8,
+                   zorder=0, alpha=0.6)
+        ax.grid(axis="y", alpha=0.3, linestyle="--")
+        ax.set_axisbelow(True)
+
+        if ax_idx == 0:
+            ax.set_ylabel(r"$\Delta$ F1 (Mixed − Human-only)", fontsize=10)
+
+    # Shared y-axis limits across all panels
+    all_deltas = plot_df["delta"].values
+    y_max = max(abs(np.nanmin(all_deltas)), abs(np.nanmax(all_deltas))) + 0.03
+    y_max = max(y_max, 0.10)
+    for ax in axes:
+        ax.set_ylim(-y_max, y_max)
+
+    # Global legend
+    from matplotlib.lines import Line2D
+    legend_elements = [
+        Line2D([0], [0], marker="o", color="w", markerfacecolor="#555555",
+               markersize=8, label="One model (mean ΔF1)"),
+        Line2D([0], [0], marker="D", color="w", markerfacecolor="#555555",
+               markersize=10, label="Mean across 10 models"),
+    ]
+    fig.legend(handles=legend_elements, fontsize=9, loc="lower center",
+               ncol=2, bbox_to_anchor=(0.5, -0.02))
+
+    fig.suptitle(
+        "PDB Structure Comparison — Features Encoding\n"
+        "Species Transfer Effect (Mixed vs Human-only)",
+        fontsize=13, fontweight="bold", y=1.02,
+    )
+    fig.tight_layout()
+    fig.subplots_adjust(bottom=0.12, wspace=0.08)
+    _save_fig(fig, output_dir, "pdb_structure_comparison_strip")
+    plt.close(fig)
+    print("  → pdb_structure_comparison_strip done")
 
 
 # ── Main ──────────────────────────────────────────────────────────────
@@ -1389,6 +1533,9 @@ def main():
 
     print("  [9/9] Combined 3-panel heatmap (human / mouse / mixed → human test)...")
     _fig_combined_heatmap(all_data, output_dir)
+
+    print("  [10/10] PDB structure comparison strip plot...")
+    _fig_structure_pdb_comparison_strip(all_data, output_dir)
 
     print(f"\nAll figures saved to {output_dir.resolve()}")
 

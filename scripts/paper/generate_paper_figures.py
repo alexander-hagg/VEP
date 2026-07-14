@@ -647,15 +647,15 @@ for f in ("eng_blosum_score", "eng_blosum_normalized",
           "eng_position_normalized", "eng_subunit_alpha",
           "eng_subunit_beta", "eng_subunit_gamma",
           "eng_species_mouse", "eng_species_human"):
-    _COMBINED_GROUPS[f] = "Seq./Evol."
+    _COMBINED_GROUPS[f] = "Sequential"
 # Noah sequential (2)
 for f in ("noah_blosum62_score", "noah_aligned_position"):
-    _COMBINED_GROUPS[f] = "Seq./Evol."
+    _COMBINED_GROUPS[f] = "Sequential"
 
 GROUP_COLORS = {
     "Physicochemical": "#4c72b0",
     "Structural": "#dd8452",
-    "Seq./Evol.": "#55a868",
+    "Sequential": "#55a868",
 }
 
 # Prettier feature labels
@@ -789,7 +789,7 @@ def plot_feature_group_importance(
     conditions = ["human_only", "mouse_only", "mixed"]
     cond_labels = {"human_only": "Human-only", "mouse_only": "Mouse-only",
                    "mixed": "Mixed"}
-    groups = ["Physicochemical", "Structural", "Seq./Evol."]
+    groups = ["Physicochemical", "Structural", "Sequential"]
 
     rows = []
     for model in models_to_use:

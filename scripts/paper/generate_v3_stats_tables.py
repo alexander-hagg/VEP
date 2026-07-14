@@ -23,11 +23,13 @@ import numpy as np
 import pandas as pd
 from scipy.stats import wilcoxon
 
+from vep.data.loader import _load_curated_format
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_SPECIES_DIR = PROJECT_ROOT / "results" / "zooimprovement_hpc_v3" / "species_transfer"
 DEFAULT_ABLATION_DIR = PROJECT_ROOT / "results" / "zooimprovement_hpc_v3" / "ablation"
 DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "paper" / "tables"
-DEFAULT_DATASET_PATH = PROJECT_ROOT / "data" / "VEP Revised data 08062026 KL.csv"
+DEFAULT_DATASET_PATH = PROJECT_ROOT / "data" / "2026-07-14_VEP_Revised_Data_KL.csv"
 DEFAULT_DATA_SOURCE = PROJECT_ROOT / "data" / "mutant_data_annotated.csv"
 
 MODELS_ORDERED = [
@@ -85,7 +87,7 @@ ABLATION_GROUP_LABELS = {
     "full": "Full",
     "drop_physicochemical": "$-$Physchem",
     "drop_structural": "$-$Struct",
-    "drop_sequential_evolutionary": "$-$Seq/Evol",
+    "drop_sequential_evolutionary": "$-$Seq",
     "only_physicochemical": "Only Physchem",
     "only_structural": "Only Struct",
     "only_sequential_evolutionary": "Only Seq/Evo",
@@ -143,48 +145,63 @@ def load_species_transfer_data(pdb: str, base_dir: Path, tag: str) -> pd.DataFra
 
 def load_ablation_data(pdb: str, base_dir: Path, tag: str) -> pd.DataFrame:
     """
-    Load results.csv for all 10 models under a given PDB.
+    Load results.csv for all 10 models under all three PDB conditions.
 
     The ablation CSV uses:
       - 'condition' column for the feature group (full, drop_physicochemical, etc.)
       - 'test_macro_f1' column for the F1 score
       - 'encoding' is always 'combined' (single encoding)
 
+    Loads from 6BQN (human), 6WTH (mouse), and 6WTH_6BQN (mixed) subdirectories
+    and adds a 'condition' column to track the training condition.
+
     Returns a DataFrame with columns:
         model, feature_group, condition, macro_f1
     """
+    PDB_CONDITION_MAP = {
+        "6BQN": "human_only",
+        "6WTH": "mouse_only",
+        "6WTH_6BQN": "mixed",
+    }
+
     rows = []
-    for model in MODELS_ORDERED:
-        model_dir = base_dir / pdb / f"{tag}_{model}"
-        csv_path = model_dir / "results.csv"
-        if not csv_path.exists():
-            print(f"[WARN] Missing ablation: {csv_path}")
-            continue
-        df = pd.read_csv(csv_path)
-        for _, row in df.iterrows():
-            rows.append(
-                {
-                    "model": row["model"],
-                    "feature_group": row["condition"],  # condition column stores the feature group
-                    "macrof1": row["test_macro_f1"],    # test_macro_f1 column
-                }
-            )
+    for pdb_cond, train_cond in PDB_CONDITION_MAP.items():
+        for model in MODELS_ORDERED:
+            model_dir = base_dir / pdb_cond / f"{tag}_{model}"
+            csv_path = model_dir / "results.csv"
+            if not csv_path.exists():
+                print(f"[WARN] Missing ablation: {csv_path}")
+                continue
+            df = pd.read_csv(csv_path)
+            for _, row in df.iterrows():
+                rows.append(
+                    {
+                        "model": row["model"],
+                        "feature_group": row["condition"],  # condition column stores the feature group
+                        "condition": train_cond,
+                        "macrof1": row["test_macro_f1"],    # test_macro_f1 column
+                    }
+                )
     result_df = pd.DataFrame(rows)
     # Rename macrof1 column to macro_f1 for consistency with species transfer
     if "macrof1" in result_df.columns:
         result_df = result_df.rename(columns={"macrof1": "macro_f1"})
     if result_df.empty:
-        print(f"[ERROR] No ablation data loaded for PDB={pdb}")
+        print(f"[ERROR] No ablation data loaded for any PDB")
         sys.exit(1)
-    print(f"  Loaded {len(result_df)} rows from ablation/{pdb}")
+    # Also log per-condition counts
+    for pdb_cond in PDB_CONDITION_MAP:
+        n = len(result_df[result_df["condition"] == PDB_CONDITION_MAP[pdb_cond]])
+        print(f"  Loaded {n} rows from ablation/{pdb_cond} ({PDB_CONDITION_MAP[pdb_cond]})")
     return result_df
 
 
 def load_dataset_stats(dataset_path: Path = DEFAULT_DATASET_PATH):
     """Load curated dataset and compute counts for stats.tex macros."""
-    # First try the curated dataset directly
+    # Use the curated loader to handle the comma-delimited CSV and column name
+    # standardisation (the curated file is comma-separated, not semicolon-separated).
     if dataset_path.exists():
-        df = pd.read_csv(dataset_path, sep=";")
+        df = _load_curated_format(dataset_path)
     else:
         # Fallback to mutant_data_annotated.csv
         alt_path = PROJECT_ROOT / "data" / "mutant_data_annotated.csv"
@@ -294,10 +311,17 @@ def load_dataset_stats(dataset_path: Path = DEFAULT_DATASET_PATH):
             sub = df[df[species_col].str.lower() == species]
             mapping[f"n{species.capitalize()}"] = len(sub)
             if effect_col:
-                for label in ["GoF", "LoF", "NnE"]:
-                    col_key = f"n{species.capitalize()}{label}"
-                    # Match by partial string
-                    mask = sub[effect_col].str.contains(label, case=False, na=False)
+                # Use the same substring matching as the main class counting above
+                # because effect labels use full names ("gain-of-function") not
+                # abbreviations ("GoF").
+                for label_key, search_terms in [
+                    ("GoF", ["gof", "gain"]),
+                    ("LoF", ["lof", "loss"]),
+                    ("NnE", ["nne", "no", "neutral"]),
+                ]:
+                    col_key = f"n{species.capitalize()}{label_key}"
+                    pattern = "|".join(search_terms)
+                    mask = sub[effect_col].str.lower().str.contains(pattern, case=False, na=False)
                     mapping[col_key] = int(mask.sum())
 
     # Subunit counts
@@ -496,12 +520,22 @@ def compute_deltas(grouped: pd.DataFrame) -> pd.DataFrame:
 
 
 def generate_top_results_table(df: pd.DataFrame, output_path: Path):
-    """Generate top_results.tex — top 5 model-encoding combos by mixed F1."""
+    """Generate top_results.tex — top 5 model-encoding combos by mixed F1,
+    plus best human-only model and mean row across all configurations."""
     grouped = df.groupby(["model", "encoding", "condition"])["macro_f1"].mean().reset_index()
 
     # Top 5 by mixed F1
     mixed = grouped[grouped["condition"] == "mixed"].copy()
     top5 = mixed.nlargest(5, "macro_f1")
+
+    # Best human-only model (KNN+Ordinal)
+    human = grouped[grouped["condition"] == "human_only"].copy()
+    best_human = human.loc[human["macro_f1"].idxmax()]
+
+    # Mean across all 40 model-encoding combos for each condition
+    mean_human = grouped[grouped["condition"] == "human_only"]["macro_f1"].mean()
+    mean_mouse = grouped[grouped["condition"] == "mouse_only"]["macro_f1"].mean()
+    mean_mixed = grouped[grouped["condition"] == "mixed"]["macro_f1"].mean()
 
     # Helper to get F1 for a specific model/encoding/condition
     def get_f1(model, enc, cond):
@@ -513,9 +547,13 @@ def generate_top_results_table(df: pd.DataFrame, output_path: Path):
         "\\begin{table*}[htb]",
         "\\centering",
         "\\caption{\\aha{Top five model--encoding combinations by macro \\fone{}",
-        "  for each training condition, evaluated on human test folds.",
+        "  for mixed training, plus the best human-only model",
+        "  (\\textbf{KNN+Ordinal}).",
+        "  Evaluated on human test folds.",
         "  $\\Delta = \\text{mixed} - \\text{human-only}$.",
-        "  Baselines: random = 0.328, majority = 0.206.}}",
+        "  Baselines: random = 0.328, majority = 0.206.",
+        "  The \\emph{Mean} row averages across all 40 model--encoding",
+        "  configurations.}}",
         "\\label{tab:top_results}",
         "\\sisetup{round-mode=places, round-precision=3}",
         "\\begin{tabular}{llSSS[round-precision=3]S}",
@@ -526,6 +564,7 @@ def generate_top_results_table(df: pd.DataFrame, output_path: Path):
         "\\midrule",
     ]
 
+    # ── Top 5 by mixed F1 ─────────────────────────────────────────────────
     for _, row in top5.iterrows():
         model_short = MODEL_NAMES_SHORT.get(row["model"], row["model"])
         enc_name = ENCODING_NAMES.get(row["encoding"], row["encoding"])
@@ -536,7 +575,25 @@ def generate_top_results_table(df: pd.DataFrame, output_path: Path):
         delta_str = f"+{delta:.3f}" if delta >= 0 else f"{delta:.3f}"
         lines.append(f"    {model_short:<14s} & {enc_name:<14s} & {f_human:.3f} & {f_mouse:.3f} & {f_mixed:.3f} & {delta_str} \\\\")
 
-    # Compute Δ column sorted
+    # ── Best human-only model (KNN+Ordinal) ─────────────────────────────
+    model_short = MODEL_NAMES_SHORT.get(best_human["model"], best_human["model"])
+    enc_name = ENCODING_NAMES.get(best_human["encoding"], best_human["encoding"])
+    f_human_best = best_human["macro_f1"]
+    f_mouse_best = get_f1(best_human["model"], best_human["encoding"], "mouse_only")
+    f_mixed_best = get_f1(best_human["model"], best_human["encoding"], "mixed")
+    delta_best = f_mixed_best - f_human_best
+    delta_str_best = f"+{delta_best:.3f}" if delta_best >= 0 else f"{delta_best:.3f}"
+
+    lines.append("    \\midrule")
+    lines.append(
+        f"    {model_short:<14s} & {enc_name:<14s}"
+        f" & {f_human_best:.3f} & {f_mouse_best:.3f}"
+        f" & {f_mixed_best:.3f} & {delta_str_best}"
+        r" \\$\;^\dagger$ \\"
+    )
+    lines.append(r"    \multicolumn{6}{l}{$\dagger$\enspace Best human-only model} \\")
+
+    # ── Compute Δ column sorted (largest Δ) ─────────────────────────────
     delta_records = []
     for (model, enc), grp in grouped.groupby(["model", "encoding"]):
         human_val = grp[grp["condition"] == "human_only"]["macro_f1"].values
@@ -558,6 +615,16 @@ def generate_top_results_table(df: pd.DataFrame, output_path: Path):
         mouse_val = get_f1(rec["model"], rec["encoding"], "mouse_only")
         delta_str = f"+{rec['delta']:.3f}" if rec["delta"] >= 0 else f"{rec['delta']:.3f}"
         lines.append(f"    {model_short:<14s} & {enc_name:<14s} & {rec['human']:.3f} & {mouse_val:.3f} & {rec['mixed']:.3f} & {delta_str} \\\\")
+
+    # ── Mean row across all 40 configurations ──────────────────────────
+    delta_mean = mean_mixed - mean_human
+    delta_mean_str = f"+{delta_mean:.3f}" if delta_mean >= 0 else f"{delta_mean:.3f}"
+    lines.append("    \\midrule")
+    lines.append(
+        f"    \\textbf{{Mean}} & \\textbf{{(all 40)}}"
+        f" & {mean_human:.3f} & {mean_mouse:.3f}"
+        f" & {mean_mixed:.3f} & {delta_mean_str} \\\\"
+    )
 
     lines.extend([
         "\\bottomrule",
@@ -782,11 +849,49 @@ def generate_perclass_table(df: pd.DataFrame, records: list, output_path: Path):
     Generate perclass_f1.tex.
 
     Shows per-class F1 for the best model per encoding×condition.
+    For mixed-condition rows, Δ values (mixed − human-only) are shown
+    in parentheses next to each F1 score, with the best overall
+    improvement marked in \\textbf{}.
     """
     grouped = df.groupby(["model", "encoding", "condition"])[
         ["macro_f1", "f1_lof", "f1_nne", "f1_gof"]
     ].mean().reset_index()
 
+    # Build lookup: (model, encoding) → human-only dict of all 4 F1 metrics
+    human_only = grouped[grouped["condition"] == "human_only"]
+    hu_lookup = {}
+    for _, row in human_only.iterrows():
+        hu_lookup[(row["model"], row["encoding"])] = {
+            "macro_f1": row["macro_f1"],
+            "f1_lof": row["f1_lof"],
+            "f1_nne": row["f1_nne"],
+            "f1_gof": row["f1_gof"],
+        }
+
+    # First pass: find the best Δ (macro_f1) across all mixed rows
+    best_delta = -1.0  # deltas are in [-1, 1]
+    best_model_name = ""
+    best_enc_name = ""
+    for enc in ENCODINGS:
+        enc_group = grouped[grouped["encoding"] == enc]
+        for cond in CONDITIONS:
+            if cond != "mixed":
+                continue
+            cond_group = enc_group[enc_group["condition"] == cond]
+            if cond_group.empty:
+                continue
+            best_idx = cond_group["macro_f1"].idxmax()
+            best = cond_group.loc[best_idx]
+            hu_key = (best["model"], best["encoding"])
+            hu_f1 = hu_lookup.get(hu_key)
+            if hu_f1 is not None:
+                delta = best["macro_f1"] - hu_f1["macro_f1"]
+                if delta > best_delta:
+                    best_delta = delta
+                    best_model_name = MODEL_NAMES_SHORT.get(best["model"], best["model"])
+                    best_enc_name = ENCODING_NAMES.get(best["encoding"], best["encoding"])
+
+    # Build table lines
     lines = [
         "\\begin{table*}[htb]",
         "  \\centering",
@@ -794,9 +899,12 @@ def generate_perclass_table(df: pd.DataFrame, records: list, output_path: Path):
         "  \\caption{\\aha{Per-class \\fone{} scores for the best model under each encoding"
         " and training condition. Classes: LoF = loss-of-function, NnE = no-net-effect,"
         " GoF = gain-of-function. Macro \\fone{} is the unweighted average of the three"
-        " class scores. Random baseline: macro \\fone{} $= 0.328$.}}",
+        " class scores. Random baseline: macro \\fone{} $= 0.328$."
+        " The stacked values for mixed training show the F1 score (top) and the"
+        " change from human-only to mixed (bottom, mixed $-$ human-only) for the"
+        " same model and encoding. Bold values mark the best improvement.}}",
         "  \\label{tab:perclass_f1}",
-        "  \\begin{tabular}{llllrrrr}",
+        "  \\begin{tabular}{lllrrrr}",
         "    \\toprule",
         "    Encoding & Condition & Model & Macro $F_1$"
         " & $F_1$(LoF) & $F_1$(NnE) & $F_1$(GoF) \\\\",
@@ -814,10 +922,46 @@ def generate_perclass_table(df: pd.DataFrame, records: list, output_path: Path):
             model_short = MODEL_NAMES_SHORT.get(best["model"], best["model"])
             enc_name = ENCODING_NAMES.get(best["encoding"], best["encoding"])
             cond_name = CONDITION_NAMES.get(best["condition"], best["condition"])
+
+            if cond == "mixed":
+                hu_key = (best["model"], best["encoding"])
+                hu_f1 = hu_lookup.get(hu_key)
+                if hu_f1 is not None:
+                    # Compute Δ for all 4 metrics
+                    delta_macro = best["macro_f1"] - hu_f1["macro_f1"]
+                    delta_lof = best["f1_lof"] - hu_f1["f1_lof"]
+                    delta_nne = best["f1_nne"] - hu_f1["f1_nne"]
+                    delta_gof = best["f1_gof"] - hu_f1["f1_gof"]
+
+                    # Format each value with Δ on the next line via \shortstack
+                    # \shortstack[r] right-aligns the stack; \vspace{0pt} sets the
+                    # baseline to the top line so that encoding/condition/model align
+                    # with the F1 value, not the middle of the cell.
+                    def fmt_f1_with_delta(val, d):
+                        s = f"{d:+.3f}"
+                        if abs(d - best_delta) < 1e-6:
+                            s = f"\\textbf{{{s}}}"
+                        return f"\\begin{{array}}[t]{{@{{}}r@{{}}}} {val:.3f} \\\\ ({s}) \\end{{array}}"
+
+                    macro_str = fmt_f1_with_delta(best["macro_f1"], delta_macro)
+                    lof_str = fmt_f1_with_delta(best["f1_lof"], delta_lof)
+                    nne_str = fmt_f1_with_delta(best["f1_nne"], delta_nne)
+                    gof_str = fmt_f1_with_delta(best["f1_gof"], delta_gof)
+                else:
+                    macro_str = f"${best['macro_f1']:.3f}$"
+                    lof_str = f"${best['f1_lof']:.3f}$"
+                    nne_str = f"${best['f1_nne']:.3f}$"
+                    gof_str = f"${best['f1_gof']:.3f}$"
+            else:
+                # Human-only and mouse-only: plain F1 values, no Δ
+                macro_str = f"${best['macro_f1']:.3f}$"
+                lof_str = f"${best['f1_lof']:.3f}$"
+                nne_str = f"${best['f1_nne']:.3f}$"
+                gof_str = f"${best['f1_gof']:.3f}$"
+
             lines.append(
                 f"    {enc_name:<12s} & {cond_name:<12s} & {model_short:<12s}"
-                f" & ${best['macro_f1']:.3f}$ & ${best['f1_lof']:.3f}$"
-                f" & ${best['f1_nne']:.3f}$ & ${best['f1_gof']:.3f}$ \\\\"
+                f" & {macro_str} & {lof_str} & {nne_str} & {gof_str} \\\\"
             )
         lines.append("    \\midrule")
 
@@ -827,6 +971,9 @@ def generate_perclass_table(df: pd.DataFrame, records: list, output_path: Path):
         "\\end{table*}",
         "",
     ])
+
+    # Log best improvement info
+    print(f"  Best Δ improvement: {best_model_name} / {best_enc_name} (Δ = {best_delta:+.3f})")
 
     with open(output_path / "perclass_f1.tex", "w") as f:
         f.write("\n".join(lines))
@@ -866,7 +1013,7 @@ def generate_ablation_table(df: pd.DataFrame, output_path: Path):
         "    \\toprule",
         ("    & {Full} & {$-$Physchem} & {$\\Delta$\\%}"
          " & {$-$Struct} & {$\\Delta$\\%}"
-         " & {$-$Seq/Evol} & {$\\Delta$\\%} \\\\"),
+         " & {$-$Seq} & {$\\Delta$\\%} \\\\"),
         "    \\midrule",
     ]
 
@@ -934,63 +1081,80 @@ def generate_ablation_table(df: pd.DataFrame, output_path: Path):
         f.write("\n".join(lines))
     print(f"  Wrote {output_path / 'ablation.tex'}")
 
-    # Compute ablation macros for stats.tex
-    ablation_macros = compute_ablation_macros(grouped)
+    # Compute ablation macros for stats.tex (use raw df for per-condition grouping)
+    ablation_macros = compute_ablation_macros(df)
     return ablation_macros
 
 
-def compute_ablation_macros(grouped: pd.DataFrame) -> dict:
+def compute_ablation_macros(df: pd.DataFrame) -> dict:
     """Compute ablation summary macros for stats.tex.
 
-    v3 ablation has no training condition dimension, so we compute
-    single-value macros and set old multi-condition macros to the same value.
+    Data includes a 'condition' column (human_only, mouse_only, mixed)
+    so macros are computed per condition. The raw df is grouped
+    to per-model, per-condition, per-feature-group means first.
     """
     macros = {}
 
-    full_vals = grouped[grouped["feature_group"] == "full"]["macro_f1"].values
-    full_mean = np.mean(full_vals) if len(full_vals) > 0 else 0
+    # Group to per-model, per-condition, per-feature-group means
+    grouped = df.groupby(["model", "condition", "feature_group"])["macro_f1"].mean().reset_index()
+
+    COND_SUFFIX_MAP = {
+        "human_only": "Human",
+        "mouse_only": "Mouse",
+        "mixed": "Mixed",
+    }
+
+    # Per-condition mean macro F1 for full feature set
+    cond_full_means = {}
+    for cond in ["human_only", "mouse_only", "mixed"]:
+        vals = grouped[(grouped["feature_group"] == "full") & (grouped["condition"] == cond)]["macro_f1"].values
+        cond_full_means[cond] = np.mean(vals) if len(vals) > 0 else 0
 
     for fg, label in [
         ("drop_physicochemical", "Physchem"),
         ("drop_structural", "Struct"),
         ("drop_sequential_evolutionary", "Seq"),
     ]:
-        fg_vals = grouped[grouped["feature_group"] == fg]["macro_f1"].values
-        if len(fg_vals) > 0 and full_mean > 0:
-            fg_mean = np.mean(fg_vals)
-            delta_pct = (fg_mean - full_mean) / full_mean * 100
-            # Set all three condition variants to same value (v3 has single result set)
-            for cond_suffix in ["Human", "Mixed", "Mouse"]:
+        for cond, cond_suffix in COND_SUFFIX_MAP.items():
+            full_mean = cond_full_means[cond]
+            fg_vals = grouped[(grouped["feature_group"] == fg) & (grouped["condition"] == cond)]["macro_f1"].values
+            if len(fg_vals) > 0 and full_mean > 0:
+                fg_mean = np.mean(fg_vals)
+                delta_pct = (fg_mean - full_mean) / full_mean * 100
                 macros[f"abl{label}{cond_suffix}"] = delta_pct
 
-    # Best absolute F1 after removing physicochemical
-    no_phys = grouped[grouped["feature_group"] == "drop_physicochemical"]
-    if not no_phys.empty:
-        best_idx = no_phys["macro_f1"].idxmax()
-        best = no_phys.loc[best_idx]
-        macros["ablBestAbsModel"] = MODEL_NAMES_SHORT.get(best["model"], best["model"])
-        macros["ablBestAbsCond"] = "all data"
-        macros["ablBestAbsF"] = best["macro_f1"]
-        full_f1_arr = grouped[(grouped["feature_group"] == "full") & (grouped["model"] == best["model"])]["macro_f1"].values
-        if len(full_f1_arr) > 0 and full_f1_arr[0] > 0:
-            macros["ablBestAbsDeltaPct"] = (best["macro_f1"] - full_f1_arr[0]) / full_f1_arr[0] * 100
+    # Best absolute F1 after removing physicochemical (per-condition)
+    for cond in ["human_only", "mouse_only", "mixed"]:
+        no_phys = grouped[(grouped["feature_group"] == "drop_physicochemical") & (grouped["condition"] == cond)]
+        if not no_phys.empty:
+            best_idx = no_phys["macro_f1"].idxmax()
+            best = no_phys.loc[best_idx]
+            macros["ablBestAbsModel"] = MODEL_NAMES_SHORT.get(best["model"], best["model"])
+            macros["ablBestAbsCond"] = cond
+            macros["ablBestAbsF"] = best["macro_f1"]
+            full_f1_arr = grouped[(grouped["feature_group"] == "full") & (grouped["model"] == best["model"]) & (grouped["condition"] == cond)]["macro_f1"].values
+            if len(full_f1_arr) > 0 and full_f1_arr[0] > 0:
+                macros["ablBestAbsDeltaPct"] = (best["macro_f1"] - full_f1_arr[0]) / full_f1_arr[0] * 100
 
-    # Per-model exemplar macros
+    # Per-model exemplar macros (condition-specific)
     model_pairs = [
-        ("ablPhyschemKNNHuman", "knn", "drop_physicochemical"),
-        ("ablPhyschemCatBoostHuman", "catboost", "drop_physicochemical"),
-        ("ablStructCatBoostMouse", "catboost", "drop_structural"),
-        ("ablStructRFMouse", "random_forest", "drop_structural"),
-        ("ablSeqSVMLinMixed", "svm_linear", "drop_sequential_evolutionary"),
-        ("ablSeqGNBMixed", "gaussian_nb", "drop_sequential_evolutionary"),
+        ("ablPhyschemKNNHuman", "knn", "human_only", "drop_physicochemical"),
+        ("ablPhyschemCatBoostHuman", "catboost", "human_only", "drop_physicochemical"),
+        ("ablStructCatBoostMouse", "catboost", "mouse_only", "drop_structural"),
+        ("ablStructRFMouse", "random_forest", "mouse_only", "drop_structural"),
+        ("ablSeqSVMLinMixed", "svm_linear", "mixed", "drop_sequential_evolutionary"),
+        ("ablSeqGNBMixed", "gaussian_nb", "mixed", "drop_sequential_evolutionary"),
     ]
 
-    for macro_name, model, fg in model_pairs:
-        full_f1_arr = grouped[(grouped["model"] == model) & (grouped["feature_group"] == "full")]["macro_f1"].values
-        fg_f1_arr = grouped[(grouped["model"] == model) & (grouped["feature_group"] == fg)]["macro_f1"].values
-        if len(full_f1_arr) > 0 and len(fg_f1_arr) > 0 and full_f1_arr[0] > 0:
-            delta_pct = (fg_f1_arr[0] - full_f1_arr[0]) / full_f1_arr[0] * 100
-            macros[macro_name] = delta_pct
+    for macro_name, model, cond, fg in model_pairs:
+        full_rows = grouped[(grouped["model"] == model) & (grouped["feature_group"] == "full") & (grouped["condition"] == cond)]
+        fg_rows = grouped[(grouped["model"] == model) & (grouped["feature_group"] == fg) & (grouped["condition"] == cond)]
+        if len(full_rows) > 0 and len(fg_rows) > 0:
+            full_f1 = full_rows["macro_f1"].values[0]
+            fg_f1 = fg_rows["macro_f1"].values[0]
+            if full_f1 > 0:
+                delta_pct = (fg_f1 - full_f1) / full_f1 * 100
+                macros[macro_name] = delta_pct
 
     return macros
 

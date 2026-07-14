@@ -52,8 +52,8 @@ CLASS_LABELS = ["LoF", "NnE", "GoF"]
 MODEL_LABELS = {"knn": "KNN", "svm_rbf": "SVM-RBF", "xgboost": "XGBoost"}
 MODEL_ORDER = ["knn", "svm_rbf", "xgboost"]
 
-# Colours for each class
-CLASS_COLORS = {"LoF": "#e74c3c", "NnE": "#3498db", "GoF": "#2ecc71"}
+# Colours for each class — color-blind friendly (blue, orange, purple)
+CLASS_COLORS = {"LoF": "#0072B2", "NnE": "#D55E00", "GoF": "#CC79A7"}
 
 # Annotation:  ΔF1 colormap for bar edges
 BAR_EDGE_COLOR = "#333333"
@@ -192,7 +192,7 @@ def generate_figure(data: dict, output_dir: Path):
     ax.set_xticklabels([MODEL_LABELS[m] for m in MODEL_ORDER], fontsize=12)
     ax.set_ylabel("Δ Macro F1 (Mixed − Human-only)", fontsize=12)
     ax.set_title(
-        "Per-Class ΔF1 — Features/Combined Encoding (6WTH+6BQN)",
+        "Per-Class ΔF1 — Features Encoding (6WTH+6BQN)",
         fontsize=13, fontweight="bold",
     )
     ax.axhline(y=0, color="gray", linestyle="--", linewidth=0.8, zorder=0)

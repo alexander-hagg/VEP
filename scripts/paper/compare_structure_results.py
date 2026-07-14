@@ -796,12 +796,12 @@ def generate_comparison_tables(df: pd.DataFrame) -> None:
 ABLATION_GROUP_LABELS = {
     "physicochemical": "Physicochemical",
     "structural": "Structural",
-    "sequential_evolutionary": "Seq./Evol.",
+    "sequential_evolutionary": "Sequential",
 }
 ABLATION_GROUP_COLORS = {
     "Physicochemical": "#4c72b0",
     "Structural": "#dd8452",
-    "Seq./Evol.": "#55a868",
+    "Sequential": "#55a868",
 }
 
 
@@ -930,7 +930,7 @@ def compute_single_group_ablations(df: pd.DataFrame) -> pd.DataFrame:
 # ── FIGURE 7: Ablation comparison faceted heatmap ────────────────────
 def plot_ablation_comparison_heatmap(drop_df: pd.DataFrame) -> None:
     """2×3 faceted heatmap: absolute F₁ after removing each feature group."""
-    groups_order = ["Physicochemical", "Structural", "Seq./Evol."]
+    groups_order = ["Physicochemical", "Structural", "Sequential"]
     cond_keys = ["human_only", "mixed", "mouse_only"]
     cond_display = ["Human-only", "Mixed", "Mouse-only"]
 
@@ -986,7 +986,7 @@ def plot_ablation_comparison_heatmap(drop_df: pd.DataFrame) -> None:
 # ── FIGURE 8: Single-group ablation comparison ──────────────────────
 def plot_single_group_comparison(single_df: pd.DataFrame) -> None:
     """2×3 faceted heatmap: absolute F₁ when keeping only one group."""
-    groups_order = ["Physicochemical", "Structural", "Seq./Evol."]
+    groups_order = ["Physicochemical", "Structural", "Sequential"]
     cond_keys = ["human_only", "mixed", "mouse_only"]
     cond_display = ["Human-only", "Mixed", "Mouse-only"]
 
@@ -1044,7 +1044,7 @@ def generate_ablation_comparison_table(df: pd.DataFrame) -> None:
     TEX_DIR = PROJECT_ROOT / "paper" / "tables"
     TEX_DIR.mkdir(parents=True, exist_ok=True)
 
-    groups = ["Physicochemical", "Structural", "Seq./Evol."]
+    groups = ["Physicochemical", "Structural", "Sequential"]
     cond_keys = ["human_only", "mixed", "mouse_only"]
     cond_display = {"human_only": "Human-only", "mixed": "Mixed", "mouse_only": "Mouse-only"}
 
