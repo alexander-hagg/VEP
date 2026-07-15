@@ -443,6 +443,40 @@ def generate_summary_stats(df: pd.DataFrame, output_path: Path):
         f"\\newcommand{{\\worstMouseFeatF}}{{{worst_mouse_feat_f1:.3f}}}",
         f"\\newcommand{{\\worstMouseFeatModel}}{{{worst_mouse_feat_model_short}}}",
         "",
+        # Encoding name macros
+        "\\newcommand{\\encodingOrdinal}{Ordinal}",
+        "\\newcommand{\\encodingOnehot}{One-hot}",
+        "\\newcommand{\\encodingFullseq}{Full-seq}",
+        "\\newcommand{\\encodingFeatures}{Features}",
+        "",
+        # Model name macros for commonly used models
+        "\\newcommand{\\modelKNN}{KNN}",
+        "\\newcommand{\\modelSVMRBF}{SVM-RBF}",
+        "\\newcommand{\\modelSVMLin}{SVM-Lin}",
+        "\\newcommand{\\modelRF}{RF}",
+        "\\newcommand{\\modelLR}{LR}",
+        "\\newcommand{\\modelGNB}{GNB}",
+        "\\newcommand{\\modelXGBoost}{XGBoost}",
+        "\\newcommand{\\modelLightGBM}{LightGBM}",
+        "\\newcommand{\\modelCatBoost}{CatBoost}",
+        "\\newcommand{\\modelMLP}{MLP}",
+        "",
+        # Baseline macros
+        "\\newcommand{\\baselineRandom}{0.328}",
+        "\\newcommand{\\baselineMajority}{0.206}",
+        "",
+        # Top-3 models by Δ (mixed - human-only)
+        *[line for i, (_, row) in enumerate(delta_df.nlargest(3, "delta").iterrows()) for line in [
+            f"\\newcommand{{\\topDeltaModel{['I','II','III'][i]}}}{{{MODEL_NAMES_SHORT.get(row['model'], row['model'])}}}",
+            f"\\newcommand{{\\topDeltaEncoding{['I','II','III'][i]}}}{{{ENCODING_NAMES.get(row['encoding'], row['encoding'])}}}",
+            f"\\newcommand{{\\topDeltaVal{['I','II','III'][i]}}}{{{row['delta']:+.3f}}}",
+        ]],
+        "",
+        # Per-class delta bar figure models (KNN, SVM-RBF, MLP)
+        "\\newcommand{\\deltaBarModelI}{KNN}",
+        "\\newcommand{\\deltaBarModelII}{SVM-RBF}",
+        "\\newcommand{\\deltaBarModelIII}{MLP}",
+        "",
     ]
 
     with open(output_path / "stats.tex", "w") as f:
@@ -521,14 +555,14 @@ def compute_deltas(grouped: pd.DataFrame) -> pd.DataFrame:
 
 def generate_top_results_table(df: pd.DataFrame, output_path: Path):
     """Generate top_results.tex — top 5 model-encoding combos by mixed F1,
-    plus best human-only model and mean row across all configurations."""
+    with dagger marker on the best human-only model and mean/median rows."""
     grouped = df.groupby(["model", "encoding", "condition"])["macro_f1"].mean().reset_index()
 
     # Top 5 by mixed F1
     mixed = grouped[grouped["condition"] == "mixed"].copy()
     top5 = mixed.nlargest(5, "macro_f1")
 
-    # Best human-only model (KNN+Ordinal)
+    # Best human-only model
     human = grouped[grouped["condition"] == "human_only"].copy()
     best_human = human.loc[human["macro_f1"].idxmax()]
 
@@ -543,17 +577,20 @@ def generate_top_results_table(df: pd.DataFrame, output_path: Path):
         vals = grouped.loc[mask, "macro_f1"].values
         return vals[0] if len(vals) > 0 else 0.0
 
+    best_human_model_short = MODEL_NAMES_SHORT.get(best_human["model"], best_human["model"])
+    best_human_enc_name = ENCODING_NAMES.get(best_human["encoding"], best_human["encoding"])
     lines = [
         "\\begin{table*}[htb]",
         "\\centering",
         "\\caption{\\aha{Top five model--encoding combinations by macro \\fone{}",
         "  for mixed training, plus the best human-only model",
-        "  (\\textbf{KNN+Ordinal}).",
+        f"  (\\textbf{{\\bestHumanModel+\\bestHumanEncoding}}).",
         "  Evaluated on human test folds.",
         "  $\\Delta = \\text{mixed} - \\text{human-only}$.",
         "  Baselines: random = 0.328, majority = 0.206.",
         "  The \\emph{Mean} row averages across all 40 model--encoding",
-        "  configurations.}}",
+        "  configurations.",
+        "  $\\dagger$ marks the best human-only model.}}",
         "\\label{tab:top_results}",
         "\\sisetup{round-mode=places, round-precision=3}",
         "\\begin{tabular}{llSSS[round-precision=3]S}",
@@ -564,7 +601,7 @@ def generate_top_results_table(df: pd.DataFrame, output_path: Path):
         "\\midrule",
     ]
 
-    # ── Top 5 by mixed F1 ─────────────────────────────────────────────────
+    # ── Top 5 by mixed F1, with dagger on best human-only model ────────
     for _, row in top5.iterrows():
         model_short = MODEL_NAMES_SHORT.get(row["model"], row["model"])
         enc_name = ENCODING_NAMES.get(row["encoding"], row["encoding"])
@@ -573,25 +610,11 @@ def generate_top_results_table(df: pd.DataFrame, output_path: Path):
         f_mixed = row["macro_f1"]
         delta = f_mixed - f_human
         delta_str = f"+{delta:.3f}" if delta >= 0 else f"{delta:.3f}"
-        lines.append(f"    {model_short:<14s} & {enc_name:<14s} & {f_human:.3f} & {f_mouse:.3f} & {f_mixed:.3f} & {delta_str} \\\\")
-
-    # ── Best human-only model (KNN+Ordinal) ─────────────────────────────
-    model_short = MODEL_NAMES_SHORT.get(best_human["model"], best_human["model"])
-    enc_name = ENCODING_NAMES.get(best_human["encoding"], best_human["encoding"])
-    f_human_best = best_human["macro_f1"]
-    f_mouse_best = get_f1(best_human["model"], best_human["encoding"], "mouse_only")
-    f_mixed_best = get_f1(best_human["model"], best_human["encoding"], "mixed")
-    delta_best = f_mixed_best - f_human_best
-    delta_str_best = f"+{delta_best:.3f}" if delta_best >= 0 else f"{delta_best:.3f}"
-
-    lines.append("    \\midrule")
-    lines.append(
-        f"    {model_short:<14s} & {enc_name:<14s}"
-        f" & {f_human_best:.3f} & {f_mouse_best:.3f}"
-        f" & {f_mixed_best:.3f} & {delta_str_best}"
-        r" \\$\;^\dagger$ \\"
-    )
-    lines.append(r"    \multicolumn{6}{l}{$\dagger$\enspace Best human-only model} \\")
+        # Add dagger if this row is the best human-only model
+        dagger = ""
+        if row["model"] == best_human["model"] and row["encoding"] == best_human["encoding"]:
+            dagger = r" $\;^\dagger$"
+        lines.append(f"    {model_short:<14s} & {enc_name:<14s} & {f_human:.3f} & {f_mouse:.3f} & {f_mixed:.3f} & {delta_str}{dagger} \\\\")
 
     # ── Compute Δ column sorted (largest Δ) ─────────────────────────────
     delta_records = []
@@ -624,6 +647,18 @@ def generate_top_results_table(df: pd.DataFrame, output_path: Path):
         f"    \\textbf{{Mean}} & \\textbf{{(all 40)}}"
         f" & {mean_human:.3f} & {mean_mouse:.3f}"
         f" & {mean_mixed:.3f} & {delta_mean_str} \\\\"
+    )
+
+    # ── Median row across all 40 configurations ────────────────────────
+    median_human = grouped[grouped["condition"] == "human_only"]["macro_f1"].median()
+    median_mouse = grouped[grouped["condition"] == "mouse_only"]["macro_f1"].median()
+    median_mixed = grouped[grouped["condition"] == "mixed"]["macro_f1"].median()
+    delta_median = median_mixed - median_human
+    delta_median_str = f"+{delta_median:.3f}" if delta_median >= 0 else f"{delta_median:.3f}"
+    lines.append(
+        f"    \\textbf{{Median}} & \\textbf{{(all 40)}}"
+        f" & {median_human:.3f} & {median_mouse:.3f}"
+        f" & {median_mixed:.3f} & {delta_median_str} \\\\"
     )
 
     lines.extend([
@@ -870,26 +905,30 @@ def generate_perclass_table(df: pd.DataFrame, records: list, output_path: Path):
 
     # First pass: find the best Δ (macro_f1) across all mixed rows
     best_delta = -1.0  # deltas are in [-1, 1]
+    best_delta_lof = -1.0
+    best_delta_nne = -1.0
+    best_delta_gof = -1.0
     best_model_name = ""
     best_enc_name = ""
     for enc in ENCODINGS:
         enc_group = grouped[grouped["encoding"] == enc]
-        for cond in CONDITIONS:
-            if cond != "mixed":
-                continue
-            cond_group = enc_group[enc_group["condition"] == cond]
-            if cond_group.empty:
-                continue
-            best_idx = cond_group["macro_f1"].idxmax()
-            best = cond_group.loc[best_idx]
-            hu_key = (best["model"], best["encoding"])
+        for _, row in enc_group[enc_group["condition"] == "mixed"].iterrows():
+            hu_key = (row["model"], row["encoding"])
             hu_f1 = hu_lookup.get(hu_key)
             if hu_f1 is not None:
-                delta = best["macro_f1"] - hu_f1["macro_f1"]
+                # Macro delta
+                delta = row["macro_f1"] - hu_f1["macro_f1"]
                 if delta > best_delta:
                     best_delta = delta
-                    best_model_name = MODEL_NAMES_SHORT.get(best["model"], best["model"])
-                    best_enc_name = ENCODING_NAMES.get(best["encoding"], best["encoding"])
+                    best_model_name = MODEL_NAMES_SHORT.get(row["model"], row["model"])
+                    best_enc_name = ENCODING_NAMES.get(row["encoding"], row["encoding"])
+                # Per-class deltas
+                d_lof = row["f1_lof"] - hu_f1["f1_lof"]
+                d_nne = row["f1_nne"] - hu_f1["f1_nne"]
+                d_gof = row["f1_gof"] - hu_f1["f1_gof"]
+                if d_lof > best_delta_lof: best_delta_lof = d_lof
+                if d_nne > best_delta_nne: best_delta_nne = d_nne
+                if d_gof > best_delta_gof: best_delta_gof = d_gof
 
     # Build table lines
     lines = [
@@ -917,8 +956,23 @@ def generate_perclass_table(df: pd.DataFrame, records: list, output_path: Path):
             cond_group = enc_group[enc_group["condition"] == cond]
             if cond_group.empty:
                 continue
-            best_idx = cond_group["macro_f1"].idxmax()
-            best = cond_group.loc[best_idx]
+            if cond == "mixed":
+                # For mixed, pick the model with the largest Δ (improvement over human-only)
+                best_delta_enc = -1.0
+                best_idx = cond_group.index[0]
+                for idx in cond_group.index:
+                    row = cond_group.loc[idx]
+                    hu_key = (row["model"], row["encoding"])
+                    hu_f1 = hu_lookup.get(hu_key)
+                    if hu_f1 is not None:
+                        d = row["macro_f1"] - hu_f1["macro_f1"]
+                        if d > best_delta_enc:
+                            best_delta_enc = d
+                            best_idx = idx
+                best = cond_group.loc[best_idx]
+            else:
+                best_idx = cond_group["macro_f1"].idxmax()
+                best = cond_group.loc[best_idx]
             model_short = MODEL_NAMES_SHORT.get(best["model"], best["model"])
             enc_name = ENCODING_NAMES.get(best["encoding"], best["encoding"])
             cond_name = CONDITION_NAMES.get(best["condition"], best["condition"])
@@ -937,16 +991,25 @@ def generate_perclass_table(df: pd.DataFrame, records: list, output_path: Path):
                     # \shortstack[r] right-aligns the stack; \vspace{0pt} sets the
                     # baseline to the top line so that encoding/condition/model align
                     # with the F1 value, not the middle of the cell.
-                    def fmt_f1_with_delta(val, d):
+                    def fmt_f1_with_delta(val, d, metric="macro"):
                         s = f"{d:+.3f}"
-                        if abs(d - best_delta) < 1e-6:
+                        is_best = False
+                        if metric == "macro" and abs(d - best_delta) < 1e-6:
+                            is_best = True
+                        elif metric == "lof" and abs(d - best_delta_lof) < 1e-6:
+                            is_best = True
+                        elif metric == "nne" and abs(d - best_delta_nne) < 1e-6:
+                            is_best = True
+                        elif metric == "gof" and abs(d - best_delta_gof) < 1e-6:
+                            is_best = True
+                        if is_best:
                             s = f"\\textbf{{{s}}}"
                         return f"\\begin{{array}}[t]{{@{{}}r@{{}}}} {val:.3f} \\\\ ({s}) \\end{{array}}"
 
-                    macro_str = fmt_f1_with_delta(best["macro_f1"], delta_macro)
-                    lof_str = fmt_f1_with_delta(best["f1_lof"], delta_lof)
-                    nne_str = fmt_f1_with_delta(best["f1_nne"], delta_nne)
-                    gof_str = fmt_f1_with_delta(best["f1_gof"], delta_gof)
+                    macro_str = fmt_f1_with_delta(best["macro_f1"], delta_macro, "macro")
+                    lof_str = fmt_f1_with_delta(best["f1_lof"], delta_lof, "lof")
+                    nne_str = fmt_f1_with_delta(best["f1_nne"], delta_nne, "nne")
+                    gof_str = fmt_f1_with_delta(best["f1_gof"], delta_gof, "gof")
                 else:
                     macro_str = f"${best['macro_f1']:.3f}$"
                     lof_str = f"${best['f1_lof']:.3f}$"
@@ -1287,9 +1350,9 @@ def main():
         description="Generate v3 LaTeX table files for the VEP paper"
     )
     parser.add_argument(
-        "--pdb", default="6WTH_6BQN",
+        "--pdb", default="6BQN",
         choices=["6BQN", "6WTH", "6WTH_6BQN"],
-        help="PDB structure to use (default: 6WTH_6BQN)"
+        help="PDB structure to use (default: 6BQN)"
     )
     parser.add_argument(
         "--species-transfer-dir", type=Path, default=DEFAULT_SPECIES_DIR,

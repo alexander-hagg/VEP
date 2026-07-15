@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Generate a per-class ΔF1 bar chart for KNN, SVM-RBF, and XGBoost
-under the combined (Features) encoding with 6WTH_6BQN hybrid PDB.
+under the combined (Features) encoding.
 
 This is a central figure showing Δ per class (LoF, NnE, GoF) for the
 three models, with significance markers from paired Wilcoxon tests.
@@ -9,10 +9,13 @@ three models, with significance markers from paired Wilcoxon tests.
 Usage
 -----
     python scripts/paper/generate_per_class_delta_figure.py
+    python scripts/paper/generate_per_class_delta_figure.py --pdb 6BQN
+    python scripts/paper/generate_per_class_delta_figure.py --pdb 6WTH_6BQN
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from pathlib import Path
@@ -24,15 +27,10 @@ import numpy as np
 
 # ── Paths ─────────────────────────────────────────────────────────────
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
-RESULTS_DIR = (
-    PROJECT_ROOT
-    / "results"
-    / "zooimprovement_hpc_v3"
-    / "species_transfer"
-    / "6WTH_6BQN"
-    / "v3_hpc_species_ssp_combined"
-)
 OUTPUT_DIR = PROJECT_ROOT / "paper" / "figures" / "v3"
+
+# ── PDB selection (set via --pdb or default) ──────────────────────────
+PDB_ID = "6BQN"  # default, overridden by argparse
 
 # ── Style ─────────────────────────────────────────────────────────────
 plt.rcParams.update({
@@ -49,8 +47,8 @@ plt.rcParams.update({
 })
 
 CLASS_LABELS = ["LoF", "NnE", "GoF"]
-MODEL_LABELS = {"knn": "KNN", "svm_rbf": "SVM-RBF", "xgboost": "XGBoost"}
-MODEL_ORDER = ["knn", "svm_rbf", "xgboost"]
+MODEL_LABELS = {"knn": "KNN", "svm_rbf": "SVM-RBF", "mlp": "MLP"}
+MODEL_ORDER = ["knn", "svm_rbf", "mlp"]
 
 # Colours for each class — color-blind friendly (blue, orange, purple)
 CLASS_COLORS = {"LoF": "#0072B2", "NnE": "#D55E00", "GoF": "#CC79A7"}
@@ -78,7 +76,7 @@ def load_per_class_summary(path: Path) -> dict:
 
 def build_data(summary: dict) -> dict:
     """Extract delta and p-values for the three models of interest."""
-    models = ["knn", "svm_rbf", "xgboost"]
+    models = MODEL_ORDER
     data = {}
     for model in models:
         key = f"{model}/combined"
@@ -191,8 +189,9 @@ def generate_figure(data: dict, output_dir: Path):
     ax.set_xticks(x)
     ax.set_xticklabels([MODEL_LABELS[m] for m in MODEL_ORDER], fontsize=12)
     ax.set_ylabel("Δ Macro F1 (Mixed − Human-only)", fontsize=12)
+    pdb_display = PDB_ID.replace("_", "+")
     ax.set_title(
-        "Per-Class ΔF1 — Features Encoding (6WTH+6BQN)",
+        f"Per-Class ΔF1 — Features Encoding ({pdb_display})",
         fontsize=13, fontweight="bold",
     )
     ax.axhline(y=0, color="gray", linestyle="--", linewidth=0.8, zorder=0)
@@ -216,7 +215,7 @@ def generate_figure(data: dict, output_dir: Path):
 
     # Save
     output_dir.mkdir(parents=True, exist_ok=True)
-    fname = "per_class_delta_bar_6WTH_6BQN"
+    fname = f"per_class_delta_bar_{PDB_ID}"
     fig.savefig(output_dir / f"{fname}.pdf")
     fig.savefig(output_dir / f"{fname}.png", dpi=300)
     print(f"  → Saved {output_dir / fname}.{{pdf,png}}")
@@ -224,8 +223,31 @@ def generate_figure(data: dict, output_dir: Path):
 
 
 def main():
+    global PDB_ID
+    parser = argparse.ArgumentParser(
+        description="Generate per-class ΔF1 bar chart for a given PDB structure."
+    )
+    parser.add_argument(
+        "--pdb", type=str, default="6BQN",
+        choices=["6BQN", "6WTH", "6WTH_6BQN"],
+        help="PDB structure to use (default: 6BQN)",
+    )
+    args = parser.parse_args()
+    PDB_ID = args.pdb
+
+    results_dir = (
+        PROJECT_ROOT
+        / "results"
+        / "zooimprovement_hpc_v3"
+        / "species_transfer"
+        / PDB_ID
+        / "v3_hpc_species_ssp_combined"
+    )
+
+    print(f"PDB: {PDB_ID}")
+    print(f"Results dir: {results_dir}")
     print("Loading per-class summary...")
-    summary_path = RESULTS_DIR / "per_class_summary.json"
+    summary_path = results_dir / "per_class_summary.json"
     if not summary_path.exists():
         print(f"ERROR: {summary_path} not found")
         sys.exit(1)
@@ -234,7 +256,7 @@ def main():
     data = build_data(summary)
 
     if not data:
-        print("ERROR: No model data found for knn, svm_rbf, xgboost")
+        print(f"ERROR: No model data found for {', '.join(MODEL_ORDER)}")
         sys.exit(1)
 
     print(f"Found data for: {', '.join(data.keys())}")

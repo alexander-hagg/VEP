@@ -1427,8 +1427,8 @@ def _fig_structure_pdb_comparison_strip(all_data, output_dir):
                ncol=2, bbox_to_anchor=(0.5, -0.02))
 
     fig.suptitle(
-        "PDB Structure Comparison — Features Encoding\n"
-        "Species Transfer Effect (Mixed vs Human-only)",
+        "Species Transfer Effect Across PDB Structures — Features Encoding\n"
+        "$\\Delta$F1 (Mixed $-$ Human-only) for 6BQN, 6WTH, and 6WTH+6BQN",
         fontsize=13, fontweight="bold", y=1.02,
     )
     fig.tight_layout()

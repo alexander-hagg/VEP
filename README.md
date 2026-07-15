@@ -41,8 +41,8 @@ from vep.data.loader import load_mutation_data, load_wildtype_sequences
 from vep.data.encoders import get_encoder
 from vep.training.cross_validation import nested_cross_validation
 
-# Load data (322 unique mutations, duplicates removed)
-df = load_mutation_data(source='cleaned_nodup')
+# Load curated data (with use_flag filtering)
+df = load_mutation_data(source='curated', use_flag_filter=True)
 wt_seqs = load_wildtype_sequences()
 
 # Encode features
@@ -60,6 +60,28 @@ result = nested_cross_validation(
     n_trials=50,
 )
 print(f"F1: {result.overall_mean_f1:.4f} ± {result.overall_std_f1:.4f}")
+```
+
+## Datasets
+
+### Primary Dataset (Curated)
+
+The main dataset is now **`data/2026-07-14_VEP_Revised_Data_KL.csv`** — a manually curated ENaC mutation dataset with 307 rows. Each row has a `Use (based on revision 14.07.2026)` column with `Y`/`N` values. When `use_flag_filter=True` is passed to `load_mutation_data()`, only rows with `Y` are kept (296 rows). The 10 rows marked `N` are excluded from experiments.
+
+Older datasets remain in `data/` for reference:
+
+| `--data-sources` value | Samples | Description |
+|------------------------|---------|-------------|
+| `curated` | 296 (after Y-filter) | **Default for v3** — manually curated, with `use_flag` column |
+| `cleaned_nodup` | 322 | Exact and conflicting duplicates removed (keep-first) |
+| `cleaned_noconflict` | 286 | Conflict-free — additionally removes 36 mutations with contradictory labels |
+| `noah` | 337 | Noah's thesis dataset (for comparison) |
+| `original` | 502 | Raw mutation database |
+
+Before using `cleaned_noconflict`, generate the file once:
+
+```bash
+python scripts/data/analyze_duplicates.py
 ```
 
 ## Running Experiments
@@ -83,129 +105,119 @@ python scripts/experiments/run_comparison.py \
 python scripts/experiments/run_ablation.py --data-source cleaned_nodup
 ```
 
-### Datasets
+### HPC / SLURM (v3 Campaign)
 
-| `--data-sources` value | Samples | Description |
-|------------------------|---------|-------------|
-| `cleaned_nodup` | 322 | **Default** — exact and conflicting duplicates removed (keep-first) |
-| `cleaned_noconflict` | 286 | Conflict-free — additionally removes 36 mutations with contradictory labels |
-| `noah` | 337 | Noah's thesis dataset (for comparison) |
-| `original` | 502 | Raw mutation database |
+All v3 SLURM scripts live in `scripts/hpc/`. Submit from the **repository root**:
 
-Before using `cleaned_noconflict`, generate the file once:
+#### Quick Start (Recommended)
 
 ```bash
-python scripts/data/analyze_duplicates.py
+# Submit 6 coarse-grained jobs (all PDBs, all models, all encodings)
+bash scripts/hpc/submit_all_v3_jobs_with_models.sh
 ```
 
-### HPC / SLURM
+This submits 6 SLURM jobs in parallel:
+- 3 ablation jobs (one per PDB structure: 6BQN, 6WTH, 6WTH_6BQN)
+- 3 species-transfer jobs (one per PDB structure)
 
-All SLURM scripts live in `scripts/hpc/`. Submit from the **repository root**:
+Each uses 64 cores / 128 GB RAM. Total wall time: ~6-8 hours.
+
+#### Faster Turnaround
 
 ```bash
-# Main species-transfer experiment
-sbatch scripts/hpc/hpc_species_transfer.sh
-
-# Species-transfer on conflict-free dataset (sensitivity check)
-sbatch scripts/hpc/hpc_species_transfer_noconflict.sh
-
-# Feature-group ablation
-sbatch scripts/hpc/hpc_ablation.sh
-
-# Feature-group ablation on conflict-free dataset
-sbatch scripts/hpc/hpc_ablation_noconflict.sh
+# Submit 42 fine-grained jobs (runs in ~2 hours if enough cores available)
+bash scripts/hpc/submit_all_v3_max_parallel.sh
 ```
 
-### Paper assets
+#### Monitor Progress
 
 ```bash
-# Regenerate all figures, tables, and LaTeX macros
-bash scripts/hpc/regenerate_paper_assets.sh
+# Check job status
+squeue -u $USER
 
-# Individual scripts (run from repo root)
-python scripts/paper/generate_paper_figures.py
-python scripts/paper/generate_stats_tables.py
-python scripts/paper/generate_ablation_figures.py
-python scripts/paper/generate_report.py          # HTML report
-python scripts/paper/generate_hp_table.py        # Hyperparameter table
+# View live output
+tail -f logs/vep_ablation_curated_v3_JOB_ID.out
 ```
 
-## Improvement Experiments
-
-Four standalone experiments exploring ways to push beyond the current F1 ≈ 0.54 ceiling. Each lives in `scripts/experiments/improvement/` and runs **independently** — the baseline pipeline is never modified.
-
-All experiments default to `--data-source curated` and `--encoding combined` with a LightGBM model. Results are saved to `results/improvement/exp*/` as JSON (override with `--output-dir`).
-
-### exp00 — Matched Baseline
-
-Runs the standard nested CV pipeline (`StratifiedKFold`) from the main codebase, matching the exact parameters used in exp01–04. This replaces the old species-transfer baseline which used 10 seeds and a different data split.
+#### Check Results After Completion
 
 ```bash
-conda activate vep
-python scripts/experiments/improvement/exp00_baseline.py
-
-# Match species-transfer seed count
-python scripts/experiments/improvement/exp00_baseline.py --n-seeds 10
+ls results/zooimprovement_hpc_v3/ablation/*/*/summary.json
+ls results/zooimprovement_hpc_v3/species_transfer/*/*/summary.json
 ```
 
-### exp01 — StratifiedGroupKFold (no position leakage)
-
-Uses `StratifiedGroupKFold` grouped by `mutation_position` so the same position never appears across train and test folds. Full nested CV with Optuna HP search.
+#### Optional Overrides
 
 ```bash
-conda activate vep
-pip install optuna
-
-# Quick test (1 seed, 10 trials)
-python scripts/experiments/improvement/exp01_stratified_group_cv.py \
-    --n-seeds 1 --n-trials 10
-
-# Full run
-python scripts/experiments/improvement/exp01_stratified_group_cv.py \
-    --n-seeds 5 --n-trials 50
+# Use fewer seeds, different imbalance strategy, skip model saving
+V3_SEEDS="42 43 44 45 46" \
+V3_IMBALANCE=ros \
+V3_SAVE_MODELS=false \
+bash scripts/hpc/submit_all_v3_jobs_with_models.sh
 ```
 
-### exp02 — Cost-Sensitive HP Search (LightGBM)
-
-Custom Optuna objective for LightGBM that fixes class 0 (NNE) and class 2 (GOF) weights at 1.0 and searches for the optimal LoF weight in [1.0, 15.0] via `sample_weight`.
+#### Manual Individual Submission
 
 ```bash
-python scripts/experiments/improvement/exp02_cost_sensitive_hp.py \
-    --n-trials 50 --lof-weight-max 15.0
+# Single PDB ablation
+sbatch --export=PDB_ID=6BQN,PSEUDO_RESOLUTION=1 scripts/hpc/hpc_ablation_v3.sh
+
+# Single PDB species transfer
+sbatch --export=PDB_ID=6WTH_6BQN,PSEUDO_RESOLUTION=1 scripts/hpc/hpc_species_transfer_v3.sh
 ```
 
-### exp03 — Post-Hoc Probability Threshold Tuning
+#### Output Directory Structure
 
-Uses `scipy.optimize.minimize` (Nelder-Mead) to learn three probability multipliers [0.1, 5.0] from out-of-fold predictions. Multipliers are applied to test-fold probabilities before argmax. Also reports default-argmax F1 for comparison.
+```
+results/zooimprovement_hpc_v3/
+├── ablation/6BQN/v3_hpc_ablation_featuregroup/
+├── ablation/6WTH/v3_hpc_ablation_featuregroup/
+├── ablation/6WTH_6BQN/v3_hpc_ablation_featuregroup/
+├── species_transfer/6BQN/v3_hpc_species_ssp/
+├── species_transfer/6WTH/v3_hpc_species_ssp/
+└── species_transfer/6WTH_6BQN/v3_hpc_species_ssp/
+```
+
+Each contains `results.csv`, `summary.json`, and optionally `models/` (if model saving is enabled).
+
+### Paper Assets
+
+#### v3 (Current — uses curated dataset with zooimprovement_hpc_v3 results)
+
+All v3 scripts default to **PDB 6BQN** (the primary human ENaC structure). Pass `--pdb 6WTH` or `--pdb 6WTH_6BQN` to use other structures. Results are read from `results/zooimprovement_hpc_v3/` and written to `paper/figures/v3/` and `paper/tables/`.
 
 ```bash
-mamba install scipy
-python scripts/experiments/improvement/exp03_threshold_tuning.py \
-    --encoding combined --n-trials 50
+# Species-transfer figures (heatmaps, bar charts, Wilcoxon) — default PDB 6BQN
+python scripts/paper/generate_v3_paper_figures.py
+python scripts/paper/generate_v3_paper_figures.py --pdb 6WTH_6BQN  # other PDB
+python scripts/paper/generate_v3_paper_figures.py --encoding combined  # single encoding
+
+# Feature-group ablation figures — default PDB 6BQN
+python scripts/paper/generate_v3_ablation_figures.py
+python scripts/paper/generate_v3_ablation_figures.py --pdb 6WTH_6BQN
+
+# All LaTeX tables (full_results, top_results, perclass_f1, hp_table,
+# ablation, stats, wilcoxon, reduced_features) — default PDB 6BQN
+python scripts/paper/generate_v3_stats_tables.py
+python scripts/paper/generate_v3_stats_tables.py --pdb 6WTH_6BQN
+
+# Per-class ΔF1 bar chart (KNN, SVM-RBF, XGBoost, combined encoding) — default PDB 6BQN
+python scripts/paper/generate_per_class_delta_figure.py
+python scripts/paper/generate_per_class_delta_figure.py --pdb 6WTH_6BQN
+
+# Structural coverage figure — SI section, always uses all PDBs
+python scripts/paper/generate_structure_coverage_v3.py
 ```
 
-### exp04 — SMOTENC Data Augmentation
+**Output files produced:**
 
-Uses `SMOTENC` from `imbalanced-learn` to safely oversample the minority class without corrupting one-hot categorical features. SMOTENC is applied strictly inside CV folds only.
-
-```bash
-mamba install imbalanced-learn scipy
-python scripts/experiments/improvement/exp04_smotenc_augmentation.py \
-    --encoding combined --k-neighbors 3
-```
-
-**Categorical feature indices:** The script auto-detects them by encoding type. For `combined`/`engineered` it assumes the last 5 columns are one-hot; for `onehot` it marks all AA columns as categorical. Pass explicit indices if the auto-detection is wrong:
-
-```bash
-python scripts/experiments/improvement/exp04_smotenc_augmentation.py \
-    --categorical-indices 31 32 33 34 35
-```
-
-### EVALUATE all 4 experiments
-
-```bash
-python scripts/experiments/improvement/evaluate_improvements.py
-```
+| Script | Outputs |
+|--------|---------|
+| `generate_v3_paper_figures.py` | `paper/figures/v3/{delta_f1_heatmap,macro_delta_f1_bar,wilcoxon_heatmap,per_class_f1_*,encoding_comparison,top_models_bar}*.pdf` |
+| `generate_v3_ablation_figures.py` | `paper/figures/v3/{ablation_relative_drop,ablation_single_group,ablation_heatmap}*.pdf` |
+| `generate_v3_stats_tables.py` | `paper/tables/{full_results,top_results,perclass_f1,hp_table,ablation,stats,wilcoxon,reduced_features}.tex` |
+| `generate_per_class_delta_figure.py` | `paper/figures/v3/per_class_delta_bar_<PDB_ID>.pdf` |
+| `generate_structure_coverage_v3.py` | `paper/figures/v3/structure_coverage.{pdf,png}` |
 
 ## Project Structure
 
@@ -214,7 +226,7 @@ VEP/
 ├── vep/                      # Main Python package
 │   ├── config.py             # Configuration and constants
 │   ├── data/                 # Data loading and encoding
-│   │   ├── loader.py         # Mutation data loading
+│   │   ├── loader.py         # Mutation data loading (supports use_flag_filter)
 │   │   └── encoders.py       # Ordinal, OneHot, FullSequence encoders
 │   ├── features/             # Feature extraction
 │   │   ├── engineered.py     # AAIndex, BLOSUM62 features
@@ -224,33 +236,60 @@ VEP/
 │   └── training/             # Training pipelines
 │       ├── cross_validation.py  # Nested CV with Optuna HP tuning
 │       ├── evaluation.py     # Metrics and aggregation
-│       └── runner.py         # Experiment runner
+│       └── runner.py         # Experiment runner (v3 runners use use_flag_filter=True)
 ├── scripts/                  # Execution scripts
 │   ├── experiments/          # Runnable experiment scripts
 │   │   ├── run_comparison.py # Main comparison (models × encodings × datasets)
-│   │   └── run_ablation.py   # Feature-group leave-one-out ablation
+│   │   ├── run_comparison_v3.py  # v3 species-transfer comparison
+│   │   ├── run_ablation.py   # Feature-group leave-one-out ablation
+│   │   ├── run_ablation_v3.py    # v3 ablation
+│   │   └── improvement/      # Standalone improvement experiments
 │   ├── hpc/                  # SLURM job scripts
-│   │   ├── hpc_species_transfer.sh
-│   │   ├── hpc_species_transfer_noconflict.sh
-│   │   ├── hpc_ablation.sh
+│   │   ├── submit_all_v3_jobs_with_models.sh  # 6-job submission (recommended)
+│   │   ├── submit_all_v3_max_parallel.sh      # 42-job submission (faster)
+│   │   ├── hpc_ablation_v3.sh
+│   │   ├── hpc_ablation_v3_model.sh
+│   │   ├── hpc_species_transfer_v3.sh
+│   │   ├── hpc_species_transfer_v3_encoding.sh
 │   │   ├── hpc_ablation_noconflict.sh
+│   │   ├── hpc_species_transfer_noconflict.sh
+│   │   ├── V3_CHANGES.md
+│   │   ├── HPC_CHANGES.md
 │   │   └── regenerate_paper_assets.sh
 │   ├── paper/                # Figure and table generation
 │   │   ├── generate_paper_figures.py
+│   │   ├── generate_v3_paper_figures.py
 │   │   ├── generate_stats_tables.py
+│   │   ├── generate_v3_stats_tables.py
 │   │   ├── generate_ablation_figures.py
+│   │   ├── generate_v3_ablation_figures.py
 │   │   ├── generate_report.py
 │   │   ├── generate_hp_table.py
 │   │   ├── generate_species_comparison_report.py
 │   │   └── apply_glossaries.py
-│   └── data/                 # Data processing utilities
-│       ├── analyze_duplicates.py   # Audit + generate noconflict CSV
-│       └── export_combined_feature_inventory.py
+│   ├── data/                 # Data processing utilities
+│   │   ├── analyze_duplicates.py
+│   │   └── export_combined_feature_inventory.py
+│   └── zooimprovement/       # Zoo improvement experiments
+│       ├── common.py         # Shared utilities (includes filter_curated())
+│       ├── exp01_group_cv.py
+│       ├── exp02_curated_filter.py
+│       ├── exp03_class_imbalance.py
+│       ├── exp04_species_transfer.py
+│       ├── exp05_scaling.py
+│       ├── exp06_modification_type.py
+│       ├── exp07_optuna_objective.py
+│       ├── exp08_feature_importance.py
+│       ├── exp09_perclass_metrics.py
+│       ├── exp10_baselines.py
+│       └── run_all.sh
 ├── data/                     # Data files
+│   ├── 2026-07-14_VEP_Revised_Data_KL.csv  # Primary curated dataset (307 rows)
+│   ├── VEP Revised data 08062026 KL.csv     # Previous version (for reference)
 │   ├── mutant_data.csv       # Raw mutation database (502 entries)
 │   ├── wildtype_sequences.json
 │   ├── raw/                  # Raw data files
-│   │   ├── structure_files/  # PDB 6BQN structure and DSSP
+│   │   ├── structure_files/  # PDB 6BQN, 6WTH structures and DSSP
 │   │   └── wildtype_fastas/  # UniProt wildtype sequences
 │   └── processed/            # Cleaned datasets
 │       ├── cleaned_mutations.csv            # Filtered (362 entries)
@@ -261,21 +300,23 @@ VEP/
 │       ├── conflicting_annotations.csv      # 36 conflict groups
 │       └── wildtype_msa.fasta               # MSA for position alignment
 ├── results/                  # Experiment outputs
-│   ├── comparison/           # Result JSON files
-│   └── test_report_two_datasets.html
-└── notebooks/                # Analysis notebooks
+│   ├── zooimprovement_hpc_v3/  # v3 HPC campaign results
+│   │   ├── ablation/
+│   │   └── species_transfer/
+│   ├── comparison/
+│   └── improvement/
+├── paper/                    # LaTeX source for the paper
+│   ├── paper.tex
+│   ├── figures/v3/           # v3 figures
+│   └── tables/               # LaTeX table snippets
+├── plans/                    # Planning documents
+│   ├── v3_class_imbalance.md
+│   ├── v3_species_transfer_cv_splitter_review.md
+│   ├── v3_table_generation_plan.md
+│   └── zoocode_report_update_plan.md
+├── noah_thesis_code/         # Original thesis codebase (for reference)
+└── report_zoocode_13062026.md  # Latest results report
 ```
-
-## Datasets
-
-| Dataset | Samples | Description |
-|---------|---------|-------------|
-| `original` | 502 | Raw mutation database |
-| `cleaned_nodup` | 322 | **Default** — exact + conflicting dups removed (keep-first) |
-| `cleaned_noconflict` | 286 | Conflict-free — 36 irresolvable-label mutations also removed |
-| `noah` | 337 | Noah's thesis dataset (for comparison only) |
-
-`cleaned_noconflict` is generated by `scripts/data/analyze_duplicates.py` and is not tracked in git. Run it once after cloning.
 
 ## Models
 
@@ -287,6 +328,10 @@ VEP/
 | `random_forest` | n_estimators, max_depth, min_samples_split |
 | `lightgbm` | n_estimators, learning_rate, num_leaves |
 | `knn` | n_neighbors, weights, metric |
+| `mlp` | hidden_layer_sizes, alpha, learning_rate_init |
+| `gaussian_nb` | var_smoothing |
+| `xgboost` | n_estimators, learning_rate, max_depth |
+| `catboost` | iterations, learning_rate, depth |
 
 ## Encodings
 
@@ -295,12 +340,25 @@ VEP/
 | `ordinal` | 4 | Position + integer AA codes |
 | `onehot` | 45 | One-hot AA + species |
 | `fullseq` | 699 | Full mutant sequence |
+| `combined` | 41 | Ordinal + engineered features (v3 default) |
 | `engineered` | 37 | AAIndex + BLOSUM62 + structural |
 | `engineered_original` | 31 | Noah's PDB-enhanced features |
 
 ## Results Summary
 
-Best configurations on `cleaned_nodup` dataset:
+### v3 HPC Campaign (latest)
+
+Best configurations on the curated dataset (296 rows after `use_flag` filtering):
+
+| Model | Encoding | PDB | Mixed-Train F1 |
+|-------|----------|-----|-----------------|
+| KNN | combined | 6WTH_6BQN | **0.491** |
+| SVM-RBF | combined | 6WTH_6BQN | 0.485 |
+| Random Forest | combined | 6BQN | 0.478 |
+
+Key finding: KNN and SVM-RBF now outperform gradient-boosted trees. CatBoost showed a performance reversal (−0.032).
+
+### Previous Results (v2, cleaned_nodup)
 
 | Model | Encoding | F1 Score |
 |-------|----------|----------|
@@ -308,12 +366,20 @@ Best configurations on `cleaned_nodup` dataset:
 | LightGBM | engineered_original | 0.522 |
 | Random Forest | ordinal | 0.510 |
 
-See [results/test_report_two_datasets.html](results/test_report_two_datasets.html) for full analysis.
+See [report_zoocode_13062026.md](report_zoocode_13062026.md) for the full latest results report.
+
+## Key Changes
+
+- **Dataset updated** to `data/2026-07-14_VEP_Revised_Data_KL.csv` with `use_flag` filtering (10 rows excluded, 296 used)
+- **`use_flag_filter` parameter** added to `load_mutation_data()` in [`vep/data/loader.py`](vep/data/loader.py) — defaults to `False` for backward compatibility
+- **v3 HPC scripts** updated to reference the new CSV and pass `use_flag_filter=True`
+- **Column mapping** handles both old (`08.06.2026`) and new (`14.07.2026`) column names
 
 ## References
 
 - Noah Plingen, "Machine Learning for Variant Effect Prediction in ENaC", Master Thesis, University of Amsterdam, 2024
 - PDB 6BQN: Human ENaC cryo-EM structure
+- PDB 6WTH: Human ENaC beta subunit
 - AAIndex: Amino acid index database
 
 ## License
