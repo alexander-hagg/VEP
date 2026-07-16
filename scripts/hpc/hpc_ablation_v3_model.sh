@@ -52,8 +52,22 @@ esac
 # ---- Optional env vars with defaults ----------------------------------------
 V3_IMBALANCE=${V3_IMBALANCE:-cost_sensitive}
 V3_TAG=${V3_TAG:-v3_hpc_ablation_featuregroup_${MODEL}}
-V3_SEEDS=${V3_SEEDS:-"42 43 44 45 46 123 456 789 1011 2024"}
+V3_SEEDS=${V3_SEEDS:-""}
 V3_SAVE_MODELS=${V3_SAVE_MODELS:-false}
+
+# If no seeds provided, generate random seeds.
+if [[ -z "${V3_SEEDS}" ]]; then
+    RANDOM_SEEDS=""
+    for i in $(seq 1 10); do
+        RANDOM_SEED=$(( RANDOM % 100000 + 1 ))
+        if [[ -z "${RANDOM_SEEDS}" ]]; then
+            RANDOM_SEEDS="${RANDOM_SEED}"
+        else
+            RANDOM_SEEDS="${RANDOM_SEEDS} ${RANDOM_SEED}"
+        fi
+    done
+    V3_SEEDS="${RANDOM_SEEDS}"
+fi
 
 # ---- Setup ------------------------------------------------------------------
 source /home/ahagg2s/miniforge3/bin/activate vep
@@ -77,7 +91,7 @@ python scripts/experiments/run_ablation_v3.py \
     --encodings combined \
     --data-source curated \
     --outer-folds 5 --inner-folds 5 \
-    --n-trials 50 --n-jobs 7 \
+    --n-trials 1000 --n-jobs 7 \
     --verbose 1 \
     --cv-splitter position_ssp \
     --imbalance "$V3_IMBALANCE" \

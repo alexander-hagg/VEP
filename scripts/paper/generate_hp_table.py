@@ -1,28 +1,37 @@
 #!/usr/bin/env python3
 """Generate LaTeX Table S2: Hyperparameter search spaces and selected values.
 
-Reads all *_hyperparams.json files for the paper-relevant encodings
-(ordinal, onehot, fullseq, combined) from the cleaned_nodup dataset,
-aggregates the best hyperparameters across seeds and folds (reporting
-median for continuous, mode for categorical), and writes
+Reads v3 experiment hps.csv files from the zooimprovement_hpc_v3 results
+directory, aggregates the best hyperparameters across seeds, folds, and PDBs
+(reporting median for continuous, mode for categorical), and writes
 paper/tables/hp_table.tex.
+
+Usage:
+    python scripts/paper/generate_hp_table.py
+    python scripts/paper/generate_hp_table.py --dry-run
+    python scripts/paper/generate_hp_table.py \
+        --results-dir results/zooimprovement_hpc_v3 \
+        --tag v3_hpc \
+        --pdbs 6BQN 6WTH 6WTH_6BQN \
+        --output paper_/tables/hp_table.tex
 """
 
+import argparse
+import csv
 import json
-import os
-from collections import Counter
+import sys
+from collections import Counter, defaultdict
 from pathlib import Path
 from statistics import median
 
-import numpy as np
-
 # ---------------------------------------------------------------------------
-# Config
+# Defaults
 # ---------------------------------------------------------------------------
-RESULTS_DIR = Path(__file__).resolve().parent.parent.parent / "results" / "species_transfer"
-OUTPUT_FILE = Path(__file__).resolve().parent.parent.parent / "paper" / "tables" / "hp_table.tex"
+DEFAULT_RESULTS_DIR = Path(__file__).resolve().parent.parent.parent / "results" / "zooimprovement_hpc_v3"
+DEFAULT_OUTPUT = Path(__file__).resolve().parent.parent.parent / "paper" / "tables" / "hp_table.tex"
+DEFAULT_TAG = "v3_hpc"
+DEFAULT_PDBS = ["6BQN", "6WTH", "6WTH_6BQN"]
 
-DATASET = "cleaned_nodup"
 ENCODINGS = ["ordinal", "onehot", "fullseq", "combined"]
 MODELS = [
     "logistic_regression",
@@ -129,29 +138,76 @@ SKIP_PARAMS = {
     "validation_fraction", "probability", "gamma_type",
     # MLP intermediate Optuna params (hidden_layer_sizes is the final param)
     "n_layers", "n_units_l0", "n_units_l1", "n_units_l2",
+    # v3-specific params to skip
+    "random_state", "verbosity",
 }
 
 
-def collect_best_params(
-    model: str, encoding: str, condition: str
+def collect_best_params_v3(
+    results_dir: Path,
+    tag: str,
+    pdbs: list[str],
+    model: str,
+    encoding: str,
+    condition: str,
+    data_source: str = "species_transfer",
 ) -> list[dict]:
-    """Collect best_params dicts across all seeds × folds for one config."""
-    fname = f"species_transfer_{encoding}_{model}_{DATASET}_hyperparams.json"
-    fpath = RESULTS_DIR / fname
-    if not fpath.exists():
-        return []
+    """Collect best_params dicts across all PDBs × seeds × folds for one config.
 
-    with open(fpath) as f:
-        data = json.load(f)
+    Reads from v3 hps.csv files. For species_transfer, the path is:
+        {results_dir}/species_transfer/{pdb}/{tag}_species_ssp_{encoding}/hps.csv
 
+    For ablation, the path is:
+        {results_dir}/ablation/{pdb}/{tag}_ablation_featuregroup_{model}/hps.csv
+    """
     params_list: list[dict] = []
-    for seed_key, seed_data in data.get("seeds", {}).items():
-        folds = seed_data.get("folds", {})
-        for fold_key, fold_data in folds.items():
-            cond_data = fold_data.get(condition, {})
-            bp = cond_data.get("best_params", {})
-            if bp:
-                params_list.append(bp)
+
+    if data_source == "species_transfer":
+        for pdb in pdbs:
+            hps_path = (
+                results_dir / "species_transfer" / pdb /
+                f"{tag}_species_ssp_{encoding}" / "hps.csv"
+            )
+            if not hps_path.exists():
+                continue
+
+            with open(hps_path, newline="") as f:
+                reader = csv.DictReader(f)
+                for row in reader:
+                    # Filter to the requested model and condition
+                    if row["model"] != model:
+                        continue
+                    if row.get("condition") != condition:
+                        continue
+                    try:
+                        bp = json.loads(row["best_params"])
+                        if bp:
+                            params_list.append(bp)
+                    except (json.JSONDecodeError, KeyError):
+                        continue
+
+    elif data_source == "ablation":
+        # For ablation, each model has its own hps.csv file
+        for pdb in pdbs:
+            hps_path = (
+                results_dir / "ablation" / pdb /
+                f"{tag}_ablation_featuregroup_{model}" / "hps.csv"
+            )
+            if not hps_path.exists():
+                continue
+
+            with open(hps_path, newline="") as f:
+                reader = csv.DictReader(f)
+                for row in reader:
+                    if row.get("condition") != condition:
+                        continue
+                    try:
+                        bp = json.loads(row["best_params"])
+                        if bp:
+                            params_list.append(bp)
+                    except (json.JSONDecodeError, KeyError):
+                        continue
+
     return params_list
 
 
@@ -263,16 +319,23 @@ def format_param_name(name: str) -> str:
     return replacements.get(name, name.replace("_", " "))
 
 
-def generate_table() -> str:
-    """Generate the full LaTeX table."""
+def generate_table(
+    results_dir: Path,
+    tag: str,
+    pdbs: list[str],
+    output_path: Path,
+    dry_run: bool = False,
+) -> str:
+    """Generate the full LaTeX table from v3 hps.csv files."""
     lines: list[str] = []
     lines.append(r"% Auto-generated by scripts/generate_hp_table.py — do not edit")
-    lines.append(r"% Median (continuous) / mode (categorical) of best HPs across 50 CV runs")
-    lines.append(r"% Condition: mixed training")
+    lines.append(r"% v3: reads from hps.csv files in zooimprovement_hpc_v3 results")
+    lines.append(r"% Median (continuous) / mode (categorical) of best HPs across all CV runs")
+    lines.append(r"% Condition: mixed training, combined encoding, aggregated across PDBs")
     lines.append(r"\begin{longtable}{@{}llll@{}}")
-    lines.append(r"\caption{Hyperparameter search spaces and selected values "
-                 r"(median across 50 runs; mixed-training condition) for all ten "
-                 r"classifiers with the features encoding on the cleaned\_nodup dataset.}")
+    lines.append(r"\caption{\aha{Hyperparameter search spaces and selected values "
+                 r"(median across all runs; mixed-training condition) for all ten "
+                 r"classifiers with the combined encoding.}}")
     lines.append(r"\label{tab:hp_table} \\")
     lines.append(r"\toprule")
     lines.append(r"Model & Parameter & Search space & Selected \\")
@@ -286,13 +349,52 @@ def generate_table() -> str:
     lines.append(r"\bottomrule")
     lines.append(r"\endfoot")
 
+    found_any_data = False
+
+    # In dry-run mode, just check file existence and exit early
+    if dry_run:
+        print(f"[DRY RUN] Results directory: {results_dir}")
+        print(f"[DRY RUN] Tag: {tag}")
+        print(f"[DRY RUN] PDBs: {pdbs}")
+        print(f"[DRY RUN] Output: {output_path}")
+        print(f"[DRY RUN] Condition: {CONDITION}")
+        print(f"[DRY RUN] Encoding: combined")
+        print(f"[DRY RUN] Would read species_transfer hps.csv files from:")
+        n_existing = 0
+        n_missing = 0
+        for pdb in pdbs:
+            hps_path = (
+                results_dir / "species_transfer" / pdb /
+                f"{tag}_species_ssp_combined" / "hps.csv"
+            )
+            status = "EXISTS" if hps_path.exists() else "MISSING"
+            print(f"  [{status}] {hps_path}")
+            if hps_path.exists():
+                n_existing += 1
+            else:
+                n_missing += 1
+        if n_missing > 0:
+            print(f"\n[DRY RUN] {n_missing} file(s) missing (expected if experiments not yet run)")
+        if n_existing > 0:
+            print("[DRY RUN] At least one hps.csv found — tables can be generated.")
+        else:
+            print("[DRY RUN] No hps.csv files found — tables would be empty.")
+        return ""
+
     for model in MODELS:
         display = MODEL_DISPLAY[model]
         space = SEARCH_SPACES.get(model, {})
 
         # Aggregate best params from the combined encoding (the richest)
-        params_list = collect_best_params(model, "combined", CONDITION)
+        # from species_transfer data with condition="mixed"
+        params_list = collect_best_params_v3(
+            results_dir, tag, pdbs, model, "combined", CONDITION,
+            data_source="species_transfer",
+        )
         agg = aggregate_params(params_list)
+
+        if params_list:
+            found_any_data = True
 
         # Determine rows
         param_keys = list(space.keys())
@@ -318,6 +420,12 @@ def generate_table() -> str:
 
         lines.append(r"\addlinespace")
 
+    if not found_any_data:
+        print(f"ERROR: No hps.csv files found in {results_dir}.")
+        print(f"Checked species_transfer path: {results_dir}/species_transfer/{{pdb}}/{tag}_species_ssp_combined/hps.csv")
+        print("The v3 experiments may not have run yet, or the results directory is wrong.")
+        sys.exit(1)
+
     # Close table
     lines.append(r"\end{longtable}")
     return "\n".join(lines) + "\n"
@@ -325,13 +433,63 @@ def generate_table() -> str:
 
 def main() -> None:
     """Main entry point."""
-    table_tex = generate_table()
+    parser = argparse.ArgumentParser(
+        description="Generate LaTeX hyperparameter table from v3 hps.csv files"
+    )
+    parser.add_argument(
+        "--results-dir",
+        type=str,
+        default=str(DEFAULT_RESULTS_DIR),
+        help=f"Path to v3 results directory (default: {DEFAULT_RESULTS_DIR})",
+    )
+    parser.add_argument(
+        "--tag",
+        type=str,
+        default=DEFAULT_TAG,
+        help=f"Experiment tag (default: {DEFAULT_TAG})",
+    )
+    parser.add_argument(
+        "--pdbs",
+        type=str,
+        nargs="+",
+        default=DEFAULT_PDBS,
+        help=f"PDB IDs (default: {' '.join(DEFAULT_PDBS)})",
+    )
+    parser.add_argument(
+        "--output",
+        type=str,
+        default=str(DEFAULT_OUTPUT),
+        help=f"Output path for hp_table.tex (default: {DEFAULT_OUTPUT})",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="List files that would be read without processing them",
+    )
 
-    OUTPUT_FILE.parent.mkdir(parents=True, exist_ok=True)
-    with open(OUTPUT_FILE, "w") as f:
+    args = parser.parse_args()
+
+    results_dir = Path(args.results_dir)
+    output_path = Path(args.output)
+    tag = args.tag
+    pdbs = args.pdbs
+
+    table_tex = generate_table(
+        results_dir=results_dir,
+        tag=tag,
+        pdbs=pdbs,
+        output_path=output_path,
+        dry_run=args.dry_run,
+    )
+
+    if args.dry_run:
+        return
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(output_path, "w") as f:
         f.write(table_tex)
 
-    print(f"Wrote {OUTPUT_FILE}")
+    print(f"Wrote {output_path}")
     print(f"Table length: {len(table_tex)} chars, {table_tex.count(chr(10))} lines")
 
 

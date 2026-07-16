@@ -32,7 +32,22 @@ esac
 
 V3_IMBALANCE=${V3_IMBALANCE:-cost_sensitive}
 V3_TAG=${V3_TAG:-v3_hpc_species_ssp}
-V3_SEEDS=${V3_SEEDS:-"42 43 44 45 46 47 48 49 50 51"}
+V3_SEEDS=${V3_SEEDS:-""}
+
+# If no seeds provided, generate random seeds.
+if [[ -z "${V3_SEEDS}" ]]; then
+    RANDOM_SEEDS=""
+    for i in $(seq 1 10); do
+        RANDOM_SEED=$(( RANDOM % 100000 + 1 ))
+        if [[ -z "${RANDOM_SEEDS}" ]]; then
+            RANDOM_SEEDS="${RANDOM_SEED}"
+        else
+            RANDOM_SEEDS="${RANDOM_SEEDS} ${RANDOM_SEED}"
+        fi
+    done
+    V3_SEEDS="${RANDOM_SEEDS}"
+fi
+
 # v3 now uses only ssp (StratifiedGroupKFold) for species-transfer.
 # The 'plain' splitter was removed since the v3 pipeline now supports
 # all 4 encodings and uses ssp exclusively.
@@ -65,7 +80,7 @@ python scripts/experiments/run_comparison_v3.py \
     --models logistic_regression svm_rbf svm_linear random_forest lightgbm knn mlp gaussian_nb xgboost catboost \
     --encodings ordinal onehot fullseq combined \
     --data-sources curated \
-    --outer-folds 5 --inner-folds 5 --n-trials 50 \
+    --outer-folds 5 --inner-folds 5 --n-trials 1000 \
     --n-jobs 60 --verbose 1 \
     --cv-splitter "$V3_CV_SPLITTER" \
     --imbalance "$V3_IMBALANCE" \

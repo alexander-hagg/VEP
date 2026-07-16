@@ -35,13 +35,27 @@
 set -euo pipefail
 
 # Defaults (override via env vars).
-V3_SEEDS=${V3_SEEDS:-"42 43 44 45 46 47 48 49 50 51 101 102 103 104 105 106 107 108 109 110 1001 1002 1003 1004 1005 1006 1007 1008 1009 1010"}
+V3_SEEDS=${V3_SEEDS:-""}
 V3_IMBALANCE=${V3_IMBALANCE:-cost_sensitive}
 V3_TAG_PREFIX=${V3_TAG_PREFIX:-v3_hpc}
 V3_SAVE_MODELS=${V3_SAVE_MODELS:-true}
 
 # PDB IDs to run (the v3 bash scripts accept: 6BQN, 6WTH, 6WTH_6BQN, 6WTH_6BQN_fixed).
-PDBS=("6BQN") #  "6WTH" "6WTH_6BQN")
+PDBS=("6BQN" "6WTH" "6WTH_6BQN")
+
+# If no seeds provided, generate random seeds.
+if [[ -z "${V3_SEEDS}" ]]; then
+    RANDOM_SEEDS=""
+    for i in $(seq 1 30); do
+        RANDOM_SEED=$(( RANDOM % 100000 + 1 ))
+        if [[ -z "${RANDOM_SEEDS}" ]]; then
+            RANDOM_SEEDS="${RANDOM_SEED}"
+        else
+            RANDOM_SEEDS="${RANDOM_SEEDS} ${RANDOM_SEED}"
+        fi
+    done
+    V3_SEEDS="${RANDOM_SEEDS}"
+fi
 
 # Validate V3_SAVE_MODELS.
 if [[ "${V3_SAVE_MODELS}" != "true" && "${V3_SAVE_MODELS}" != "false" ]]; then
@@ -60,6 +74,17 @@ echo "Save models:    ${V3_SAVE_MODELS}"
 echo "Start:          $(date)"
 echo "=========================================="
 echo ""
+
+# Save seed report.
+SEED_REPORT_DIR="results/zooimprovement_hpc_v3/seed_reports"
+mkdir -p "${SEED_REPORT_DIR}"
+SEED_REPORT_FILE="${SEED_REPORT_DIR}/seeds_${V3_TAG_PREFIX}_$(date +%Y%m%d_%H%M%S).csv"
+echo "experiment,pdb,seeds,timestamp" > "${SEED_REPORT_FILE}"
+for pdb in "${PDBS[@]}"; do
+    echo "ablation_featuregroup,${pdb},\"${V3_SEEDS}\",$(date -Iseconds)" >> "${SEED_REPORT_FILE}"
+    echo "species_ssp,${pdb},\"${V3_SEEDS}\",$(date -Iseconds)" >> "${SEED_REPORT_FILE}"
+done
+echo "Seed report saved to: ${SEED_REPORT_FILE}"
 
 # Track submitted job IDs for monitoring.
 JOB_IDS=()

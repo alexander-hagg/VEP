@@ -127,6 +127,8 @@ if CATBOOST_AVAILABLE:
             random_state: int = 42,
             verbose: bool = False,
             thread_count: int = -1,
+            od_type: Optional[str] = None,
+            od_wait: Optional[int] = None,
         ):
             self.iterations = iterations
             self.learning_rate = learning_rate
@@ -139,6 +141,8 @@ if CATBOOST_AVAILABLE:
             self.random_state = random_state
             self.verbose = verbose
             self.thread_count = thread_count
+            self.od_type = od_type
+            self.od_wait = od_wait
             self._model = None
 
         def _get_catboost_params(self) -> dict:
@@ -160,6 +164,10 @@ if CATBOOST_AVAILABLE:
                 params["border_count"] = self.border_count
             if self.auto_class_weights is not None:
                 params["auto_class_weights"] = self.auto_class_weights
+            if self.od_type is not None:
+                params["od_type"] = self.od_type
+            if self.od_wait is not None:
+                params["od_wait"] = self.od_wait
             return params
 
         def fit(self, X, y, **kwargs):
@@ -192,6 +200,8 @@ if CATBOOST_AVAILABLE:
                 "random_state": self.random_state,
                 "verbose": self.verbose,
                 "thread_count": self.thread_count,
+                "od_type": self.od_type,
+                "od_wait": self.od_wait,
             }
 
         def set_params(self, **params):
@@ -734,11 +744,11 @@ def _hp_logistic_regression_v3(trial, dim: str) -> dict:
 def _hp_svm_rbf_v3(trial, dim: str) -> dict:
     """v3 SVM-RBF HP space — identical to v2's."""
     gamma_type = trial.suggest_categorical("gamma_type", ["scale", "auto", "float"])
-    c_max = 1.0 if dim == "high" else 1e3
+    c_max = 10.0 if dim == "high" else 5e3
     params = {
         "C": trial.suggest_float("C", 1e-4, c_max, log=True),
         "kernel": "rbf",
-        "max_iter": 5000,
+        "max_iter": trial.suggest_int("max_iter", 5000, 20000),
     }
     if gamma_type == "float":
         params["gamma"] = trial.suggest_float("gamma", 1e-5, 1, log=True)
@@ -753,7 +763,7 @@ def _hp_svm_linear_v3(trial, dim: str) -> dict:
     return {
         "C": trial.suggest_float("C", 1e-4, c_max, log=True),
         "kernel": "linear",
-        "max_iter": 5000,
+        "max_iter": trial.suggest_int("max_iter", 5000, 20000),
     }
 
 
@@ -791,6 +801,7 @@ def _hp_lightgbm_v3(trial, dim: str) -> dict:
         "colsample_bytree": trial.suggest_float("colsample_bytree", 0.5, 0.9),
         "reg_alpha": trial.suggest_float("reg_alpha", 1e-5, 1, log=True),
         "reg_lambda": trial.suggest_float("reg_lambda", 1e-5, 1, log=True),
+        "early_stopping": trial.suggest_categorical("early_stopping", [True, False]),
     }
 
 
@@ -806,11 +817,11 @@ def _hp_knn_v3(trial, dim: str) -> dict:
 
 def _hp_xgboost_v3(trial, dim: str) -> dict:
     """v3 XGBoost HP space — identical to v2's (without class_weight)."""
-    depth_max = 3 if dim == "high" else 4
+    depth_max = 5 if dim == "high" else 5
     return {
         "n_estimators": trial.suggest_int("n_estimators", 50, 300),
         "max_depth": trial.suggest_int("max_depth", 1, depth_max),
-        "learning_rate": trial.suggest_float("learning_rate", 0.01, 0.3, log=True),
+        "learning_rate": trial.suggest_float("learning_rate", 0.01, 0.5, log=True),
         "subsample": trial.suggest_float("subsample", 0.5, 1.0),
         "colsample_bytree": trial.suggest_float("colsample_bytree", 0.5, 1.0),
         "reg_alpha": trial.suggest_float("reg_alpha", 1e-5, 1, log=True),
@@ -819,22 +830,31 @@ def _hp_xgboost_v3(trial, dim: str) -> dict:
         "gamma": trial.suggest_float("gamma", 1e-5, 1, log=True),
         "eval_metric": "mlogloss",
         "verbosity": 0,
+        "early_stopping": trial.suggest_categorical("early_stopping", [True, False]),
     }
 
 
 def _hp_catboost_v3(trial, dim: str) -> dict:
     """v3 CatBoost HP space — identical to v2's (without auto_class_weights)."""
-    max_depth = 2 if dim == "high" else 4
+    max_depth = 4 if dim == "high" else 6
     max_border = 64 if dim == "high" else 128
-    return {
+    early_stopping = trial.suggest_categorical("early_stopping", [True, False])
+    params = {
         "iterations": trial.suggest_int("iterations", 50, 300),
         "depth": trial.suggest_int("depth", 1, max_depth),
-        "learning_rate": trial.suggest_float("learning_rate", 0.01, 0.3, log=True),
+        "learning_rate": trial.suggest_float("learning_rate", 0.01, 0.5, log=True),
         "l2_leaf_reg": trial.suggest_float("l2_leaf_reg", 1e-5, 10, log=True),
         "bagging_temperature": trial.suggest_float("bagging_temperature", 0, 1),
         "random_strength": trial.suggest_float("random_strength", 1e-5, 10, log=True),
         "border_count": trial.suggest_int("border_count", 32, max_border),
+        "early_stopping": early_stopping,
     }
+    if early_stopping:
+        # CatBoost uses od_type="Iter" and od_wait in the constructor,
+        # not early_stopping_rounds in .fit().
+        params["od_type"] = "Iter"
+        params["od_wait"] = 50
+    return params
 
 
 def _hp_mlp_v3(trial, dim: str) -> dict:
@@ -849,15 +869,15 @@ def _hp_mlp_v3(trial, dim: str) -> dict:
         "learning_rate_init": trial.suggest_float("learning_rate_init", 1e-4, 1e-2, log=True),
         "batch_size": trial.suggest_categorical("batch_size", [8, 16, 32]),
         "max_iter": trial.suggest_int("max_iter", 200, 500),
-        "early_stopping": True,
-        "validation_fraction": 0.1,
+        "early_stopping": trial.suggest_categorical("early_stopping", [True, False]),
+        "validation_fraction": 0.1,  # keep fixed, only relevant when early_stopping=True
     }
 
 
 def _hp_gaussian_nb_v3(trial, dim: str) -> dict:
     """v3 GNB HP space — identical to v2's."""
     return {
-        "var_smoothing": trial.suggest_float("var_smoothing", 1e-12, 1e-6, log=True),
+        "var_smoothing": trial.suggest_float("var_smoothing", 1e-12, 1e-4, log=True),
     }
 
 

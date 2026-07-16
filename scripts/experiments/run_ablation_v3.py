@@ -30,6 +30,10 @@ Version: v3.0.0  (created 2026-06-16).
 from __future__ import annotations
 
 import argparse
+import csv
+import datetime
+import os
+import random
 import sys
 import time
 from pathlib import Path
@@ -71,13 +75,13 @@ def parse_args() -> argparse.Namespace:
     )
     p.add_argument("--outer-folds", type=int, default=5)
     p.add_argument("--inner-folds", type=int, default=3)
-    p.add_argument("--n-trials", type=int, default=30)
+    p.add_argument("--n-trials", type=int, default=1000)
     p.add_argument(
         "--seeds",
         nargs="+",
         type=int,
-        default=[42, 43, 44],
-        help="Outer-CV seeds (default: 42 43 44).",
+        default=[],
+        help="Outer-CV seeds (default: random 10 seeds).",
     )
     p.add_argument("--n-jobs", type=int, default=1)
     p.add_argument("--output-dir", type=Path, default=None)
@@ -87,7 +91,7 @@ def parse_args() -> argparse.Namespace:
         "--imbalance",
         default="cost_sensitive",
         choices=["none", "cost_sensitive", "ros", "brfc", "xgb_inverse"],
-        help="v3 imbalance strategy (default: cost_sensitive, the AI's recommendation).",
+        help="v3 imbalance strategy (default: cost_sensitive).",
     )
     p.add_argument(
         "--optuna-objective",
@@ -107,11 +111,36 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     """Run the v3 ablation."""
     args = parse_args()
+
+    # If no seeds provided, generate random seeds.
+    if not args.seeds:
+        random.seed()  # seed from OS entropy
+        args.seeds = [random.randint(1, 100000) for _ in range(10)]
+
     if args.quick:
         args.seeds = [42]
         args.n_trials = 3
         args.outer_folds = 3
         args.inner_folds = 2
+
+    # Save seed report.
+    seed_report_dir = os.path.join("results", "zooimprovement_hpc_v3", "seed_reports")
+    os.makedirs(seed_report_dir, exist_ok=True)
+    seed_report_file = os.path.join(
+        seed_report_dir,
+        f"seeds_{args.tag}_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}.csv",
+    )
+    with open(seed_report_file, "w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["experiment", "pdb", "seed", "timestamp"])
+        for seed in args.seeds:
+            writer.writerow([
+                args.tag.split("_")[-1] if "_" in args.tag else args.tag,
+                args.pdb_id if hasattr(args, "pdb_id") and args.pdb_id else "",
+                seed,
+                datetime.datetime.now().isoformat(),
+            ])
+    print(f"Seed report saved to: {seed_report_file}")
 
     # Import the v3 runner lazily so the CLI's --help works without
     # pulling in the v3 subpackage (which requires imblearn + optuna).

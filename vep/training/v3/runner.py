@@ -413,7 +413,7 @@ def run_ablation_v3(
 
     # Resolve output directory.
     if output_dir is None:
-        pdb_id = os.environ.get("PDB_ID", "6WTH_6BQN")
+        pdb_id = os.environ.get("PDB_ID", "6BQN")
         output_dir = RESULTS_DIR / "zooimprovement_hpc_v3" / "ablation" / pdb_id / tag
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)

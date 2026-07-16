@@ -23,7 +23,7 @@
 set -euo pipefail
 
 # ---- Defaults ---------------------------------------------------------------
-V3_SEEDS=${V3_SEEDS:-"42 43 44 45 46 123 456 789 1011 2024"}
+V3_SEEDS=${V3_SEEDS:-""}
 V3_IMBALANCE=${V3_IMBALANCE:-cost_sensitive}
 V3_SAVE_MODELS=${V3_SAVE_MODELS:-true}
 
@@ -53,6 +53,21 @@ ALL_ENCODINGS=(
     combined
 )
 
+# ---- Random seed generation --------------------------------------------------
+# If no seeds provided, generate random seeds.
+if [[ -z "${V3_SEEDS}" ]]; then
+    RANDOM_SEEDS=""
+    for i in $(seq 1 30); do
+        RANDOM_SEED=$(( RANDOM % 100000 + 1 ))
+        if [[ -z "${RANDOM_SEEDS}" ]]; then
+            RANDOM_SEEDS="${RANDOM_SEED}"
+        else
+            RANDOM_SEEDS="${RANDOM_SEEDS} ${RANDOM_SEED}"
+        fi
+    done
+    V3_SEEDS="${RANDOM_SEEDS}"
+fi
+
 # ---- Validate V3_SAVE_MODELS -------------------------------------------------
 if [[ "${V3_SAVE_MODELS}" != "true" && "${V3_SAVE_MODELS}" != "false" ]]; then
     echo "ERROR: V3_SAVE_MODELS must be 'true' or 'false'; got '${V3_SAVE_MODELS}'" >&2
@@ -81,6 +96,21 @@ echo "Save models:    ${V3_SAVE_MODELS}"
 echo "Start:          $(date)"
 echo "=========================================="
 echo ""
+
+# ---- Save seed report -------------------------------------------------------
+SEED_REPORT_DIR="results/zooimprovement_hpc_v3/seed_reports"
+mkdir -p "${SEED_REPORT_DIR}"
+SEED_REPORT_FILE="${SEED_REPORT_DIR}/seeds_max_parallel_$(date +%Y%m%d_%H%M%S).csv"
+echo "experiment,pdb,model_or_encoding,seeds,timestamp" > "${SEED_REPORT_FILE}"
+for pdb in "${PDBS[@]}"; do
+    for model in "${ALL_MODELS[@]}"; do
+        echo "ablation,${pdb},${model},\"${V3_SEEDS}\",$(date -Iseconds)" >> "${SEED_REPORT_FILE}"
+    done
+    for encoding in "${ALL_ENCODINGS[@]}"; do
+        echo "species_transfer,${pdb},${encoding},\"${V3_SEEDS}\",$(date -Iseconds)" >> "${SEED_REPORT_FILE}"
+    done
+done
+echo "Seed report saved to: ${SEED_REPORT_FILE}"
 
 # ---- Track job IDs ----------------------------------------------------------
 # Each entry: "JOB_NUMBER | PDB | TYPE | MODEL_OR_ENCODING | JOB_ID"
