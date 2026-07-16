@@ -41,7 +41,7 @@ V3_TAG_PREFIX=${V3_TAG_PREFIX:-v3_hpc}
 V3_SAVE_MODELS=${V3_SAVE_MODELS:-true}
 
 # PDB IDs to run (the v3 bash scripts accept: 6BQN, 6WTH, 6WTH_6BQN, 6WTH_6BQN_fixed).
-PDBS=("6BQN" "6WTH" "6WTH_6BQN")
+PDBS=("6BQN") #  "6WTH" "6WTH_6BQN")
 
 # Validate V3_SAVE_MODELS.
 if [[ "${V3_SAVE_MODELS}" != "true" && "${V3_SAVE_MODELS}" != "false" ]]; then

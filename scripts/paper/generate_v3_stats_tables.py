@@ -443,28 +443,6 @@ def generate_summary_stats(df: pd.DataFrame, output_path: Path):
         f"\\newcommand{{\\worstMouseFeatF}}{{{worst_mouse_feat_f1:.3f}}}",
         f"\\newcommand{{\\worstMouseFeatModel}}{{{worst_mouse_feat_model_short}}}",
         "",
-        # Encoding name macros
-        "\\newcommand{\\encodingOrdinal}{Ordinal}",
-        "\\newcommand{\\encodingOnehot}{One-hot}",
-        "\\newcommand{\\encodingFullseq}{Full-seq}",
-        "\\newcommand{\\encodingFeatures}{Features}",
-        "",
-        # Model name macros for commonly used models
-        "\\newcommand{\\modelKNN}{KNN}",
-        "\\newcommand{\\modelSVMRBF}{SVM-RBF}",
-        "\\newcommand{\\modelSVMLin}{SVM-Lin}",
-        "\\newcommand{\\modelRF}{RF}",
-        "\\newcommand{\\modelLR}{LR}",
-        "\\newcommand{\\modelGNB}{GNB}",
-        "\\newcommand{\\modelXGBoost}{XGBoost}",
-        "\\newcommand{\\modelLightGBM}{LightGBM}",
-        "\\newcommand{\\modelCatBoost}{CatBoost}",
-        "\\newcommand{\\modelMLP}{MLP}",
-        "",
-        # Baseline macros
-        "\\newcommand{\\baselineRandom}{0.328}",
-        "\\newcommand{\\baselineMajority}{0.206}",
-        "",
         # Top-3 models by Δ (mixed - human-only)
         *[line for i, (_, row) in enumerate(delta_df.nlargest(3, "delta").iterrows()) for line in [
             f"\\newcommand{{\\topDeltaModel{['I','II','III'][i]}}}{{{MODEL_NAMES_SHORT.get(row['model'], row['model'])}}}",
@@ -775,7 +753,7 @@ def generate_wilcoxon_table(records: list, output_path: Path):
         " ($\\Delta \\bar{F}_1$) and two-sided Wilcoxon signed-rank $p$-value"
         " for each model--encoding combination ($n=10$ seed-averaged pairs per condition; $\\alpha=0.05$)."
         " Significant improvements ($p<0.05$, $\\Delta \\bar{F}_1>0$) are shown in bold;"
-        " significant degradations are italicised. The random baseline macro \\fone{} is 0.328.}}",
+        " significant degradations are italicised.}}",
         "  \\label{tab:wilcoxon}",
         "  \\begin{tabular}{lrrrrrrrr}",
         "    \\toprule",
@@ -930,6 +908,17 @@ def generate_perclass_table(df: pd.DataFrame, records: list, output_path: Path):
                 if d_nne > best_delta_nne: best_delta_nne = d_nne
                 if d_gof > best_delta_gof: best_delta_gof = d_gof
 
+    # First pass: find best absolute F1 across all rows (for bolding in human/mouse/mixed)
+    best_f1_macro = -1.0
+    best_f1_lof = -1.0
+    best_f1_nne = -1.0
+    best_f1_gof = -1.0
+    for _, row in grouped.iterrows():
+        if row["macro_f1"] > best_f1_macro: best_f1_macro = row["macro_f1"]
+        if row["f1_lof"] > best_f1_lof: best_f1_lof = row["f1_lof"]
+        if row["f1_nne"] > best_f1_nne: best_f1_nne = row["f1_nne"]
+        if row["f1_gof"] > best_f1_gof: best_f1_gof = row["f1_gof"]
+
     # Build table lines
     lines = [
         "\\begin{table*}[htb]",
@@ -941,7 +930,7 @@ def generate_perclass_table(df: pd.DataFrame, records: list, output_path: Path):
         " class scores. Random baseline: macro \\fone{} $= 0.328$."
         " The stacked values for mixed training show the F1 score (top) and the"
         " change from human-only to mixed (bottom, mixed $-$ human-only) for the"
-        " same model and encoding. Bold values mark the best improvement.}}",
+        " same model and encoding. Bold values mark the best score in each column.}}",
         "  \\label{tab:perclass_f1}",
         "  \\begin{tabular}{lllrrrr}",
         "    \\toprule",
@@ -991,20 +980,26 @@ def generate_perclass_table(df: pd.DataFrame, records: list, output_path: Path):
                     # \shortstack[r] right-aligns the stack; \vspace{0pt} sets the
                     # baseline to the top line so that encoding/condition/model align
                     # with the F1 value, not the middle of the cell.
+                    def _bold_if_best(val, best_val):
+                        return f"\\textbf{{{val:.3f}}}" if abs(val - best_val) < 1e-6 else f"{val:.3f}"
+
                     def fmt_f1_with_delta(val, d, metric="macro"):
                         s = f"{d:+.3f}"
-                        is_best = False
+                        is_best_delta = False
                         if metric == "macro" and abs(d - best_delta) < 1e-6:
-                            is_best = True
+                            is_best_delta = True
                         elif metric == "lof" and abs(d - best_delta_lof) < 1e-6:
-                            is_best = True
+                            is_best_delta = True
                         elif metric == "nne" and abs(d - best_delta_nne) < 1e-6:
-                            is_best = True
+                            is_best_delta = True
                         elif metric == "gof" and abs(d - best_delta_gof) < 1e-6:
-                            is_best = True
-                        if is_best:
+                            is_best_delta = True
+                        if is_best_delta:
                             s = f"\\textbf{{{s}}}"
-                        return f"\\begin{{array}}[t]{{@{{}}r@{{}}}} {val:.3f} \\\\ ({s}) \\end{{array}}"
+                        # Bold the F1 value if it's the best absolute score
+                        best_map = {"macro": best_f1_macro, "lof": best_f1_lof, "nne": best_f1_nne, "gof": best_f1_gof}
+                        val_str = _bold_if_best(val, best_map.get(metric, best_f1_macro))
+                        return f"\\begin{{array}}[t]{{@{{}}r@{{}}}} {val_str} \\\\ ({s}) \\end{{array}}"
 
                     macro_str = fmt_f1_with_delta(best["macro_f1"], delta_macro, "macro")
                     lof_str = fmt_f1_with_delta(best["f1_lof"], delta_lof, "lof")
@@ -1017,10 +1012,12 @@ def generate_perclass_table(df: pd.DataFrame, records: list, output_path: Path):
                     gof_str = f"${best['f1_gof']:.3f}$"
             else:
                 # Human-only and mouse-only: plain F1 values, no Δ
-                macro_str = f"${best['macro_f1']:.3f}$"
-                lof_str = f"${best['f1_lof']:.3f}$"
-                nne_str = f"${best['f1_nne']:.3f}$"
-                gof_str = f"${best['f1_gof']:.3f}$"
+                def _fmt_f1(val, best_val):
+                    return f"$\\textbf{{{val:.3f}}}$" if abs(val - best_val) < 1e-6 else f"${val:.3f}$"
+                macro_str = _fmt_f1(best["macro_f1"], best_f1_macro)
+                lof_str = _fmt_f1(best["f1_lof"], best_f1_lof)
+                nne_str = _fmt_f1(best["f1_nne"], best_f1_nne)
+                gof_str = _fmt_f1(best["f1_gof"], best_f1_gof)
 
             lines.append(
                 f"    {enc_name:<12s} & {cond_name:<12s} & {model_short:<12s}"
@@ -1028,6 +1025,7 @@ def generate_perclass_table(df: pd.DataFrame, records: list, output_path: Path):
             )
         lines.append("    \\midrule")
 
+    # (Best Δ per class is now in a separate table: best_delta.tex)
     lines.extend([
         "    \\bottomrule",
         "  \\end{tabular}",
@@ -1041,6 +1039,96 @@ def generate_perclass_table(df: pd.DataFrame, records: list, output_path: Path):
     with open(output_path / "perclass_f1.tex", "w") as f:
         f.write("\n".join(lines))
     print(f"  Wrote {output_path / 'perclass_f1.tex'}")
+
+
+# ─── Best Δ Per Class Table ─────────────────────────────────────────────────
+
+
+def generate_best_delta_table(df: pd.DataFrame, output_path: Path):
+    """
+    Generate best_delta.tex — separate table showing the model+encoding
+    that achieves the largest Δ (mixed − human-only) for each class metric.
+
+    Rows: Macro F1, F1(LoF), F1(NnE), F1(GoF)
+    Columns: Class, Model, Encoding, F1, Δ
+    """
+    grouped = df.groupby(["model", "encoding", "condition"])[
+        ["macro_f1", "f1_lof", "f1_nne", "f1_gof"]
+    ].mean().reset_index()
+
+    # Build human-only lookup
+    human_only = grouped[grouped["condition"] == "human_only"]
+    hu_lookup = {}
+    for _, row in human_only.iterrows():
+        hu_lookup[(row["model"], row["encoding"])] = {
+            "macro_f1": row["macro_f1"],
+            "f1_lof": row["f1_lof"],
+            "f1_nne": row["f1_nne"],
+            "f1_gof": row["f1_gof"],
+        }
+
+    # Find best Δ per class across all mixed rows
+    metrics = [
+        ("macro", "Macro $F_1$"),
+        ("lof", "$F_1$(LoF)"),
+        ("nne", "$F_1$(NnE)"),
+        ("gof", "$F_1$(GoF)"),
+    ]
+    best_rows = []  # list of (class_label, model_short, enc_name, f1, delta)
+    for metric_key, class_label in metrics:
+        best_delta = -1.0
+        best_rec = None
+        for enc in ENCODINGS:
+            enc_group = grouped[grouped["encoding"] == enc]
+            for _, row in enc_group[enc_group["condition"] == "mixed"].iterrows():
+                hu_key = (row["model"], row["encoding"])
+                hu_f1 = hu_lookup.get(hu_key)
+                if hu_f1 is not None:
+                    f1_col = "macro_f1" if metric_key == "macro" else f"f1_{metric_key}"
+                    d = row[f1_col] - hu_f1[f1_col]
+                    if d > best_delta:
+                        best_delta = d
+                        best_rec = {
+                            "model": MODEL_NAMES_SHORT.get(row["model"], row["model"]),
+                            "enc": ENCODING_NAMES.get(row["encoding"], row["encoding"]),
+                            "f1": row[f1_col],
+                            "delta": d,
+                        }
+        if best_rec is not None:
+            best_rows.append((class_label, best_rec))
+
+    lines = [
+        "\\begin{table*}[htb]",
+        "  \\centering",
+        "  \\small",
+        "  \\caption{\\aha{Best per-class improvement when adding mouse training data."
+        " For each class metric, the table shows the model--encoding combination"
+        " with the largest $\\Delta$ (mixed $-$ human-only)."
+        " Classes: LoF = loss-of-function, NnE = no-net-effect,"
+        " GoF = gain-of-function.}}",
+        "  \\label{tab:best_delta}",
+        "  \\begin{tabular}{lllrr}",
+        "    \\toprule",
+        "    Class & Model & Encoding & $F_1$ & $\\Delta$ \\\\",
+        "    \\midrule",
+    ]
+
+    for class_label, rec in best_rows:
+        lines.append(
+            f"    {class_label:<16s} & {rec['model']:<12s} & {rec['enc']:<12s}"
+            f" & {rec['f1']:.3f} & {rec['delta']:+.3f} \\\\"
+        )
+
+    lines.extend([
+        "    \\bottomrule",
+        "  \\end{tabular}",
+        "\\end{table*}",
+        "",
+    ])
+
+    with open(output_path / "best_delta.tex", "w") as f:
+        f.write("\n".join(lines))
+    print(f"  Wrote {output_path / 'best_delta.tex'}")
 
 
 # ─── Ablation Table ──────────────────────────────────────────────────────────
@@ -1422,6 +1510,9 @@ def main():
     print("Generating perclass_f1.tex...")
     generate_perclass_table(st_df, records, args.output_dir)
 
+    print("Generating best_delta.tex...")
+    generate_best_delta_table(st_df, args.output_dir)
+
     # Step 5: Generate ablation tables
     print("Generating ablation.tex...")
     ablation_macros = generate_ablation_table(abl_df, args.output_dir)
@@ -1439,6 +1530,7 @@ def main():
     print(f"  Output: {args.output_dir / 'full_results.tex'}")
     print(f"  Output: {args.output_dir / 'wilcoxon.tex'}")
     print(f"  Output: {args.output_dir / 'perclass_f1.tex'}")
+    print(f"  Output: {args.output_dir / 'best_delta.tex'}")
     print(f"  Output: {args.output_dir / 'ablation.tex'}")
     print(f"  Output: {args.output_dir / 'reduced_features.tex'}")
 

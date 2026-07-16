@@ -983,8 +983,8 @@ def _fig_encoding_comparison(all_data, output_dir):
             vmax = max(abs(np.nanmin(delta_mean)), abs(np.nanmax(delta_mean)))
             vmax = max(vmax, 0.05)
 
-            # Colormap: blue (neg) → white → red (pos) — color-blind safe
-            cmap_delta = sns.diverging_palette(250, 15, s=80, l=55, center="light", as_cmap=True)
+            # Colormap: red (neg) → white → blue (pos) — color-blind safe
+            cmap_delta = sns.diverging_palette(15, 250, s=80, l=55, center="light", as_cmap=True)
 
             im = ax.imshow(delta_mean, cmap=cmap_delta, vmin=-vmax, vmax=vmax,
                            aspect="auto", interpolation="nearest")
