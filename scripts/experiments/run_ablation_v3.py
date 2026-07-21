@@ -75,7 +75,7 @@ def parse_args() -> argparse.Namespace:
     )
     p.add_argument("--outer-folds", type=int, default=5)
     p.add_argument("--inner-folds", type=int, default=3)
-    p.add_argument("--n-trials", type=int, default=1000)
+    p.add_argument("--n-trials", type=int, default=250)
     p.add_argument(
         "--seeds",
         nargs="+",

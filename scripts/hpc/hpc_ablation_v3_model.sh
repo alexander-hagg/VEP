@@ -91,7 +91,7 @@ python scripts/experiments/run_ablation_v3.py \
     --encodings combined \
     --data-source curated \
     --outer-folds 5 --inner-folds 5 \
-    --n-trials 1000 --n-jobs 7 \
+    --n-trials 250 --n-jobs 7 \
     --verbose 1 \
     --cv-splitter position_ssp \
     --imbalance "$V3_IMBALANCE" \

@@ -90,7 +90,7 @@ python scripts/experiments/run_comparison_v3.py \
     --models logistic_regression svm_rbf svm_linear random_forest lightgbm knn mlp gaussian_nb xgboost catboost \
     --encodings "$ENCODING" \
     --data-sources curated \
-    --outer-folds 5 --inner-folds 5 --n-trials 1000 \
+    --outer-folds 5 --inner-folds 5 --n-trials 250 \
     --n-jobs 14 --verbose 1 \
     --cv-splitter position_ssp \
     --imbalance "$V3_IMBALANCE" \
