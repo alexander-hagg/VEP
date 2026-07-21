@@ -58,7 +58,7 @@ V3_SAVE_MODELS=${V3_SAVE_MODELS:-false}
 # If no seeds provided, generate random seeds.
 if [[ -z "${V3_SEEDS}" ]]; then
     RANDOM_SEEDS=""
-    for i in $(seq 1 10); do
+    for i in $(seq 1 50); do
         RANDOM_SEED=$(( RANDOM % 100000 + 1 ))
         if [[ -z "${RANDOM_SEEDS}" ]]; then
             RANDOM_SEEDS="${RANDOM_SEED}"
@@ -90,7 +90,7 @@ python scripts/experiments/run_ablation_v3.py \
     --models "$MODEL" \
     --encodings combined \
     --data-source curated \
-    --outer-folds 5 --inner-folds 5 \
+    --outer-folds 5 --inner-folds 3 \
     --n-trials 250 --n-jobs 7 \
     --verbose 1 \
     --cv-splitter position_ssp \

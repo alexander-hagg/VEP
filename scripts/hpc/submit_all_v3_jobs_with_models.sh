@@ -46,7 +46,7 @@ PDBS=("6BQN" "6WTH" "6WTH_6BQN")
 # If no seeds provided, generate random seeds.
 if [[ -z "${V3_SEEDS}" ]]; then
     RANDOM_SEEDS=""
-    for i in $(seq 1 30); do
+    for i in $(seq 1 50); do
         RANDOM_SEED=$(( RANDOM % 100000 + 1 ))
         if [[ -z "${RANDOM_SEEDS}" ]]; then
             RANDOM_SEEDS="${RANDOM_SEED}"

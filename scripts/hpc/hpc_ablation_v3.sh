@@ -37,7 +37,7 @@ V3_SEEDS=${V3_SEEDS:-""}
 # If no seeds provided, generate random seeds.
 if [[ -z "${V3_SEEDS}" ]]; then
     RANDOM_SEEDS=""
-    for i in $(seq 1 10); do
+    for i in $(seq 1 50); do
         RANDOM_SEED=$(( RANDOM % 100000 + 1 ))
         if [[ -z "${RANDOM_SEEDS}" ]]; then
             RANDOM_SEEDS="${RANDOM_SEED}"
@@ -70,7 +70,7 @@ python scripts/experiments/run_ablation_v3.py \
     --models logistic_regression svm_rbf svm_linear random_forest lightgbm knn mlp gaussian_nb xgboost catboost \
     --encodings combined \
     --data-source curated \
-    --outer-folds 5 --inner-folds 5 \
+    --outer-folds 5 --inner-folds 3 \
     --n-trials 250 --n-jobs 64 \
     --verbose 1 \
     --cv-splitter position_ssp \
