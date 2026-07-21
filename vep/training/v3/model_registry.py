@@ -801,7 +801,6 @@ def _hp_lightgbm_v3(trial, dim: str) -> dict:
         "colsample_bytree": trial.suggest_float("colsample_bytree", 0.5, 0.9),
         "reg_alpha": trial.suggest_float("reg_alpha", 1e-5, 1, log=True),
         "reg_lambda": trial.suggest_float("reg_lambda", 1e-5, 1, log=True),
-        "early_stopping": trial.suggest_categorical("early_stopping", [True, False]),
     }
 
 
@@ -830,7 +829,6 @@ def _hp_xgboost_v3(trial, dim: str) -> dict:
         "gamma": trial.suggest_float("gamma", 1e-5, 1, log=True),
         "eval_metric": "mlogloss",
         "verbosity": 0,
-        "early_stopping": trial.suggest_categorical("early_stopping", [True, False]),
     }
 
 
@@ -838,8 +836,7 @@ def _hp_catboost_v3(trial, dim: str) -> dict:
     """v3 CatBoost HP space — identical to v2's (without auto_class_weights)."""
     max_depth = 4 if dim == "high" else 6
     max_border = 64 if dim == "high" else 128
-    early_stopping = trial.suggest_categorical("early_stopping", [True, False])
-    params = {
+    return {
         "iterations": trial.suggest_int("iterations", 50, 300),
         "depth": trial.suggest_int("depth", 1, max_depth),
         "learning_rate": trial.suggest_float("learning_rate", 0.01, 0.5, log=True),
@@ -847,14 +844,7 @@ def _hp_catboost_v3(trial, dim: str) -> dict:
         "bagging_temperature": trial.suggest_float("bagging_temperature", 0, 1),
         "random_strength": trial.suggest_float("random_strength", 1e-5, 10, log=True),
         "border_count": trial.suggest_int("border_count", 32, max_border),
-        "early_stopping": early_stopping,
     }
-    if early_stopping:
-        # CatBoost uses od_type="Iter" and od_wait in the constructor,
-        # not early_stopping_rounds in .fit().
-        params["od_type"] = "Iter"
-        params["od_wait"] = 50
-    return params
 
 
 def _hp_mlp_v3(trial, dim: str) -> dict:

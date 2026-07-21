@@ -211,18 +211,7 @@ def _build_v3_model(
     """Build a v3 model with the per-model imbalance strategy applied.
 
     Wraps :func:`get_model_v3` for clarity at the call site.
-
-    Note
-    ----
-    For LightGBM and XGBoost, ``early_stopping`` is popped from *params*
-    (it is a fit-time kwarg, not a constructor arg).  The caller's dict
-    is not mutated (a shallow copy is made internally).
     """
-    params = dict(params)  # shallow copy — do not mutate the caller's dict
-    # early_stopping is a fit-time kwarg for LightGBM/XGBoost, not a
-    # constructor arg; pop it so it is not passed to the model class.
-    if model_name in ("lightgbm", "xgboost"):
-        params.pop("early_stopping", None)
     return get_model_v3(
         name=model_name,
         params=params,
@@ -238,7 +227,6 @@ def _fit_v3_model(
     y_canonical: np.ndarray,
     model_name: str,
     imbalance_strategy: str,
-    eval_set: Optional[List[Tuple[np.ndarray, np.ndarray]]] = None,
 ) -> Any:
     """Fit a v3 model with the per-model label remap and fit-kwargs dispatch.
 
@@ -248,10 +236,7 @@ def _fit_v3_model(
     2. Get the fit-kwargs from the v3 dispatch (only XGBoost under
        ``xgb_inverse`` has a non-None result; it returns
        ``{"sample_weight": 1 / class_freq(training_fold)}``).
-    3. If *eval_set* is provided and *model_name* is ``lightgbm`` or
-       ``xgboost``, add ``early_stopping_rounds=50`` and ``eval_set``
-       to the fit kwargs (early stopping requires a validation fold).
-    4. Call ``model.fit(X, y_remapped, **fit_kwargs)`` and return the
+    3. Call ``model.fit(X, y_remapped, **fit_kwargs)`` and return the
        fitted model.
     """
     y_remapped = _remap_labels_for_model_v3(y_canonical, model_name)
@@ -259,12 +244,6 @@ def _fit_v3_model(
     fit_kwargs: Dict[str, Any] = {}
     if fit_fn is not None:
         fit_kwargs = fit_fn(X, y_canonical)  # NB: frequencies on canonical y
-    # Early stopping for LightGBM and XGBoost (requires a validation fold).
-    if eval_set is not None and model_name in ("lightgbm", "xgboost"):
-        fit_kwargs["early_stopping_rounds"] = 50
-        fit_kwargs["eval_set"] = eval_set
-        if model_name == "xgboost":
-            fit_kwargs["verbose"] = False
     model.fit(X, y_remapped, **fit_kwargs)
     return model
 
@@ -376,22 +355,10 @@ def nested_cv_v3(
 
         def _objective(trial):
             params = get_hyperparameter_space_v3(model_name, trial, encoding, n_features=n_feats)
-            # Pop early_stopping for LightGBM/XGBoost (fit-time kwarg,
-            # not constructor arg — _build_v3_model also pops it).
-            if model_name in ("lightgbm", "xgboost"):
-                early_stopping = params.pop("early_stopping", None)
-            else:
-                early_stopping = None
             inner_cv = StratifiedKFold(n_splits=n_inner, shuffle=True, random_state=fold_seed)
             scores: List[float] = []
             for inner_tr_idx, inner_val_idx in inner_cv.split(X_tr, y_tr_canonical):
                 m = _build_v3_model(model_name, params, fold_seed, imbalance_strategy)
-                # Build eval_set for early stopping (only when a validation
-                # fold is available inside the inner CV loop).
-                eval_set = (
-                    [(X_tr[inner_val_idx], y_tr_canonical[inner_val_idx])]
-                    if early_stopping else None
-                )
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore")
                     _fit_v3_model(
@@ -400,7 +367,6 @@ def nested_cv_v3(
                         y_tr_canonical[inner_tr_idx],
                         model_name,
                         imbalance_strategy,
-                        eval_set=eval_set,
                     )
                     y_pred_canonical, y_proba = _predict_v3_model(m, X_tr[inner_val_idx], model_name)
                 score = _compute_inner_score_v3(
@@ -585,28 +551,15 @@ def _train_and_evaluate_condition_v3(
 
     def _objective(trial):
         params = get_hyperparameter_space_v3(model_name, trial, encoding, n_features=n_feats)
-        # Pop early_stopping for LightGBM/XGBoost (fit-time kwarg,
-        # not constructor arg — _build_v3_model also pops it).
-        if model_name in ("lightgbm", "xgboost"):
-            early_stopping = params.pop("early_stopping", None)
-        else:
-            early_stopping = None
         inner_cv = StratifiedKFold(n_splits=n_inner, shuffle=True, random_state=fold_seed)
         scores: List[float] = []
         for inner_tr_idx, inner_val_idx in inner_cv.split(X_train, y_train_canonical):
             m = _build_v3_model(model_name, params, fold_seed, imbalance_strategy)
-            # Build eval_set for early stopping (only when a validation
-            # fold is available inside the inner CV loop).
-            eval_set = (
-                [(X_train[inner_val_idx], y_train_canonical[inner_val_idx])]
-                if early_stopping else None
-            )
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
                 _fit_v3_model(
                     m, X_train[inner_tr_idx], y_train_canonical[inner_tr_idx],
                     model_name, imbalance_strategy,
-                    eval_set=eval_set,
                 )
                 y_pred_canonical, y_proba = _predict_v3_model(m, X_train[inner_val_idx], model_name)
             score = _compute_inner_score_v3(
