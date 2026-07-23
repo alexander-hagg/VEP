@@ -107,27 +107,59 @@ python scripts/experiments/run_ablation.py --data-source cleaned_nodup
 
 ### HPC / SLURM (v3 Campaign)
 
-All v3 SLURM scripts live in `scripts/hpc/`. Submit from the **repository root**:
+All v3 SLURM scripts live in [`scripts/hpc/`](scripts/hpc/). Submit from the **repository root**.
 
-#### Quick Start (Recommended)
+Three tiers of parallelism are available, trading job count against wall-clock time:
+
+| Tier | Jobs | Script | Wall time | Cores/job | Best for |
+|------|------|--------|-----------|-----------|----------|
+| **Coarse** | 6 | [`submit_all_v3_jobs_with_models.sh`](scripts/hpc/submit_all_v3_jobs_with_models.sh) | ~6-8 h | 64 | Quick pilot, low cluster contention |
+| **Fine** | 42 | [`submit_all_v3_max_parallel.sh`](scripts/hpc/submit_all_v3_max_parallel.sh) | ~2 h | 8-16 | Fast turnaround, enough cores |
+| **Ultra-fine** | 180 | [`submit_all_v3_medium_parallel.sh`](scripts/hpc/submit_all_v3_medium_parallel.sh) | ~24 h | 8-16 | Maximum parallelism, 50 seeds |
+
+---
+
+#### Tier 1 — Coarse-grained (6 jobs, recommended for quick pilots)
 
 ```bash
-# Submit 6 coarse-grained jobs (all PDBs, all models, all encodings)
 bash scripts/hpc/submit_all_v3_jobs_with_models.sh
 ```
 
-This submits 6 SLURM jobs in parallel:
-- 3 ablation jobs (one per PDB structure: 6BQN, 6WTH, 6WTH_6BQN)
-- 3 species-transfer jobs (one per PDB structure)
+Submits 6 SLURM jobs in parallel:
+- 3 ablation jobs (one per PDB: 6BQN, 6WTH, 6WTH_6BQN), each running all 10 models
+- 3 species-transfer jobs (one per PDB), each running all 10 models × 4 encodings
 
-Each uses 64 cores / 128 GB RAM. Total wall time: ~6-8 hours.
+Each job uses 64 cores / 128 GB RAM. Default: 10 seeds.
 
-#### Faster Turnaround
+#### Tier 2 — Fine-grained (42 jobs, fastest turnaround)
 
 ```bash
-# Submit 42 fine-grained jobs (runs in ~2 hours if enough cores available)
 bash scripts/hpc/submit_all_v3_max_parallel.sh
 ```
+
+Submits 42 jobs:
+- 30 ablation jobs (3 PDBs × 10 models), each running 1 model
+- 12 species-transfer jobs (3 PDBs × 4 encodings), each running 1 encoding × all 10 models
+
+Each job uses 8-16 cores. Default: 10 seeds. Runs in ~2 h if the cluster has enough cores.
+
+#### Tier 3 — Ultra-fine-grained (180 jobs, maximum parallelism)
+
+```bash
+bash scripts/hpc/submit_all_v3_medium_parallel.sh
+```
+
+Submits 180 jobs — all independent, no dependencies:
+- **60 ablation jobs** (3 PDBs × 10 models × 2 seed-groups)
+  - Seed group 1: seeds 1-25, tag suffix `_seeds1_25`
+  - Seed group 2: seeds 26-50, tag suffix `_seeds26_50`
+  - Each job runs 1 model with 25 seeds
+- **120 species-transfer jobs** (3 PDBs × 4 encodings × 10 models)
+  - Each job runs 1 model × 1 encoding with all 50 seeds
+
+Each job uses 8-16 cores, 24 h wall time. Generates 50 random seeds automatically and saves a seed report CSV to `results/zooimprovement_hpc_v3/seed_reports/`.
+
+---
 
 #### Monitor Progress
 
@@ -136,17 +168,32 @@ bash scripts/hpc/submit_all_v3_max_parallel.sh
 squeue -u $USER
 
 # View live output
-tail -f logs/vep_ablation_curated_v3_JOB_ID.out
+tail -f logs/vep_ablation_model_v3_JOB_ID.out
+tail -f logs/vep_species_model_enc_v3_JOB_ID.out
 ```
 
 #### Check Results After Completion
 
 ```bash
-ls results/zooimprovement_hpc_v3/ablation/*/*/summary.json
-ls results/zooimprovement_hpc_v3/species_transfer/*/*/summary.json
+# Ablation (coarse/fine-grained)
+ls results/zooimprovement_hpc_v3/ablation/*/v3_hpc_ablation_featuregroup*/summary.json
+
+# Ablation (ultra-fine-grained — per seed-group)
+ls results/zooimprovement_hpc_v3/ablation/*/v3_hpc_ablation_featuregroup_*_seeds*/summary.json
+
+# Species transfer (coarse-grained)
+ls results/zooimprovement_hpc_v3/species_transfer/*/v3_hpc_species_ssp*/summary.json
+
+# Species transfer (fine/ultra-fine-grained — per encoding or per model)
+ls results/zooimprovement_hpc_v3/species_transfer/*/v3_hpc_species_ssp_*_*/summary.json
+
+# Seed report (ultra-fine-grained only)
+ls results/zooimprovement_hpc_v3/seed_reports/
 ```
 
 #### Optional Overrides
+
+All three submit scripts accept the same env var overrides:
 
 ```bash
 # Use fewer seeds, different imbalance strategy, skip model saving
@@ -156,29 +203,65 @@ V3_SAVE_MODELS=false \
 bash scripts/hpc/submit_all_v3_jobs_with_models.sh
 ```
 
+For the ultra-fine-grained tier, the ablation seed groups are derived automatically from the first 25 and last 25 seeds in `V3_SEEDS`.
+
 #### Manual Individual Submission
 
-```bash
-# Single PDB ablation
-sbatch --export=PDB_ID=6BQN,PSEUDO_RESOLUTION=1 scripts/hpc/hpc_ablation_v3.sh
+Each per-job script can also be submitted directly with `sbatch`:
 
-# Single PDB species transfer
-sbatch --export=PDB_ID=6WTH_6BQN,PSEUDO_RESOLUTION=1 scripts/hpc/hpc_species_transfer_v3.sh
+```bash
+# ---- Ablation ----
+
+# Coarse: all models for one PDB
+sbatch --export=PDB_ID=6BQN scripts/hpc/hpc_ablation_v3.sh
+
+# Fine: single model for one PDB
+sbatch --export=PDB_ID=6BQN,MODEL=xgboost scripts/hpc/hpc_ablation_v3_model.sh
+
+# Ultra-fine: single model + seed group for one PDB
+sbatch --export=PDB_ID=6BQN,MODEL=xgboost,V3_SEED_START=1,V3_SEED_END=25 \
+    scripts/hpc/hpc_ablation_v3_model_seeds.sh
+
+# ---- Species Transfer ----
+
+# Coarse: all models × all encodings for one PDB
+sbatch --export=PDB_ID=6WTH scripts/hpc/hpc_species_transfer_v3.sh
+
+# Fine: single encoding × all models for one PDB
+sbatch --export=PDB_ID=6WTH,ENCODING=combined scripts/hpc/hpc_species_transfer_v3_encoding.sh
+
+# Ultra-fine: single model × single encoding for one PDB
+sbatch --export=PDB_ID=6WTH,ENCODING=combined,MODEL=random_forest \
+    scripts/hpc/hpc_species_transfer_v3_model_encoding.sh
 ```
 
 #### Output Directory Structure
 
 ```
 results/zooimprovement_hpc_v3/
-├── ablation/6BQN/v3_hpc_ablation_featuregroup/
-├── ablation/6WTH/v3_hpc_ablation_featuregroup/
-├── ablation/6WTH_6BQN/v3_hpc_ablation_featuregroup/
-├── species_transfer/6BQN/v3_hpc_species_ssp/
-├── species_transfer/6WTH/v3_hpc_species_ssp/
-└── species_transfer/6WTH_6BQN/v3_hpc_species_ssp/
+├── ablation/
+│   ├── 6BQN/
+│   │   ├── v3_hpc_ablation_featuregroup/              # coarse (all models)
+│   │   ├── v3_hpc_ablation_featuregroup_xgboost/      # fine (single model)
+│   │   └── v3_hpc_ablation_featuregroup_xgboost_seeds1_25/  # ultra-fine (model + seed group)
+│   ├── 6WTH/
+│   │   └── ...
+│   └── 6WTH_6BQN/
+│       └── ...
+├── species_transfer/
+│   ├── 6BQN/
+│   │   ├── v3_hpc_species_ssp/                        # coarse (all encodings)
+│   │   ├── v3_hpc_species_ssp_combined/               # fine (single encoding)
+│   │   └── v3_hpc_species_ssp_combined_xgboost/       # ultra-fine (encoding + model)
+│   ├── 6WTH/
+│   │   └── ...
+│   └── 6WTH_6BQN/
+│       └── ...
+└── seed_reports/                                       # ultra-fine only
+    └── seeds_medium_parallel_20260723_*.csv
 ```
 
-Each contains `results.csv`, `summary.json`, and optionally `models/` (if model saving is enabled).
+Each result directory contains `results.csv`, `summary.json`, and optionally `models/` (if model saving is enabled).
 
 ### Paper Assets
 
@@ -245,14 +328,17 @@ VEP/
 │   │   ├── run_ablation_v3.py    # v3 ablation
 │   │   └── improvement/      # Standalone improvement experiments
 │   ├── hpc/                  # SLURM job scripts
-│   │   ├── submit_all_v3_jobs_with_models.sh  # 6-job submission (recommended)
-│   │   ├── submit_all_v3_max_parallel.sh      # 42-job submission (faster)
-│   │   ├── hpc_ablation_v3.sh
-│   │   ├── hpc_ablation_v3_model.sh
-│   │   ├── hpc_species_transfer_v3.sh
-│   │   ├── hpc_species_transfer_v3_encoding.sh
-│   │   ├── hpc_ablation_noconflict.sh
-│   │   ├── hpc_species_transfer_noconflict.sh
+│   │   ├── submit_all_v3_jobs_with_models.sh      # 6-job coarse-grained (recommended)
+│   │   ├── submit_all_v3_max_parallel.sh          # 42-job fine-grained (fastest)
+│   │   ├── submit_all_v3_medium_parallel.sh       # 180-job ultra-fine-grained (max parallelism)
+│   │   ├── hpc_ablation_v3.sh                     # Coarse: all models, 1 PDB
+│   │   ├── hpc_ablation_v3_model.sh               # Fine: 1 model, 1 PDB
+│   │   ├── hpc_ablation_v3_model_seeds.sh         # Ultra-fine: 1 model + seed group, 1 PDB
+│   │   ├── hpc_species_transfer_v3.sh             # Coarse: all encodings, 1 PDB
+│   │   ├── hpc_species_transfer_v3_encoding.sh    # Fine: 1 encoding, 1 PDB
+│   │   ├── hpc_species_transfer_v3_model_encoding.sh  # Ultra-fine: 1 model + 1 encoding, 1 PDB
+│   │   ├── hpc_ablation_noconflict.sh             # v2 ablation (legacy)
+│   │   ├── hpc_species_transfer_noconflict.sh     # v2 species transfer (legacy)
 │   │   ├── V3_CHANGES.md
 │   │   ├── HPC_CHANGES.md
 │   │   └── regenerate_paper_assets.sh
