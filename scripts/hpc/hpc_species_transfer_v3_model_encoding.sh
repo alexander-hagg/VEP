@@ -27,6 +27,7 @@
 #   V3_TAG         = v3_hpc_species_ssp_${ENCODING}_${MODEL}
 #   V3_SEEDS       = (50 random seeds generated if empty)
 #   V3_SAVE_MODELS = false
+#   V3_N_TRIALS    = 250
 
 set -euo pipefail
 
@@ -65,6 +66,7 @@ V3_IMBALANCE=${V3_IMBALANCE:-cost_sensitive}
 V3_TAG=${V3_TAG:-v3_hpc_species_ssp_${ENCODING}}
 V3_SEEDS=${V3_SEEDS:-""}
 V3_SAVE_MODELS=${V3_SAVE_MODELS:-false}
+V3_N_TRIALS=${V3_N_TRIALS:-250}
 
 # Append model name to tag so each (model, encoding) combo has a unique tag.
 # The submit script sets V3_TAG as the base; this appends the model name.
@@ -96,7 +98,7 @@ echo "=========================================="
 echo "v3 Species Transfer per-(model, encoding) — $PDB_ID / $ENCODING / $MODEL"
 echo "Output: results/zooimprovement_hpc_v3/species_transfer/$PDB_ID/$V3_TAG/"
 echo "Imbalance: $V3_IMBALANCE  Seeds: $V3_SEEDS  Tag: $V3_TAG"
-echo "Encoding: $ENCODING  Model: $MODEL"
+echo "Encoding: $ENCODING  Model: $MODEL  n_trials: $V3_N_TRIALS"
 echo "Start:  $(date)"
 echo "=========================================="
 
@@ -105,7 +107,7 @@ python scripts/experiments/run_comparison_v3.py \
     --models "$MODEL" \
     --encodings "$ENCODING" \
     --data-sources curated \
-    --outer-folds 5 --inner-folds 3 --n-trials 250 \
+    --outer-folds 5 --inner-folds 3 --n-trials "${V3_N_TRIALS}" \
     --n-jobs 14 --verbose 1 \
     --cv-splitter position_ssp \
     --imbalance "$V3_IMBALANCE" \

@@ -223,21 +223,39 @@ def generate_figure(data: dict, output_dir: Path):
 
 
 def _load_model_summaries(pdb_dir, tag, encodings=None):
-    """Load cell_summaries from per-model summary.json files.
+    """Load cell_summaries from per-(model, encoding, seed-group) summary.json files.
 
-    Scans ``{pdb_dir}/{tag}_{encoding}_{model}/summary.json`` for each
-    encoding and model, and extracts the ``cell_summaries`` entries.
+    Scans ``{pdb_dir}/{tag}_{encoding}_{model}_seeds*/summary.json`` for each
+    encoding and model, and merges ``cell_summaries`` entries across seed groups.
+
+    For each (model, encoding) pair, statistics from all seed groups are merged:
+    - ``delta_per_class_f1_mean``: weighted average across seed groups (by n_pairs)
+    - ``delta_per_class_f1_std``: pooled std across seed groups
+    - ``wilcoxon_per_class_p``: combined via Fisher's method
 
     Returns a dict keyed by ``"{model}/{encoding}"`` with the same structure
     as the old ``per_class_summary.json``.
     """
+    import re
+    from scipy import stats as scipy_stats
+
     if encodings is None:
         encodings = ["ordinal", "onehot", "fullseq", "combined"]
 
-    summary = {}
+    seeds_pattern = re.compile(r"^(.*?)_seeds\d+_\d+$")
+
+    # Group summary entries by (model, encoding) across seed-group dirs.
+    # Key: (model_name, enc) -> list of cell_summary dicts
+    grouped = {}
+
     for enc in encodings:
         model_dirs = sorted(pdb_dir.glob(f"{tag}_{enc}_*"))
         for md in model_dirs:
+            # Infer model name: strip "{tag}_{enc}_" prefix, then strip _seeds* suffix
+            dir_suffix = md.name[len(tag) + len(enc) + 2:]
+            m = seeds_pattern.match(dir_suffix)
+            model_name = m.group(1) if m else dir_suffix
+
             summary_path = md / "summary.json"
             if not summary_path.exists():
                 continue
@@ -246,11 +264,75 @@ def _load_model_summaries(pdb_dir, tag, encodings=None):
                     data = json.load(f)
                 for cs in data.get("cell_summaries", []):
                     if cs.get("encoding") == enc:
-                        key = f"{cs['model']}/{cs['encoding']}"
-                        summary[key] = cs
+                        key = (model_name, enc)
+                        if key not in grouped:
+                            grouped[key] = []
+                        grouped[key].append(cs)
             except (json.JSONDecodeError, OSError, KeyError) as e:
                 print(f"  WARNING: Could not load {summary_path}: {e}")
                 continue
+
+    # Merge statistics across seed groups for each (model, encoding).
+    summary = {}
+    for (model_name, enc), cs_list in grouped.items():
+        key = f"{model_name}/{enc}"
+        if len(cs_list) == 1:
+            summary[key] = cs_list[0]
+        else:
+            # Weighted average of delta_per_class_f1_mean by n_pairs
+            total_pairs = sum(cs.get("n_pairs", 0) for cs in cs_list)
+            if total_pairs == 0:
+                summary[key] = cs_list[0]
+                continue
+
+            n_classes = 3
+            merged_delta_mean = []
+            merged_delta_std = []
+            merged_p = []
+
+            for ci in range(n_classes):
+                # Weighted mean
+                weighted_sum = sum(
+                    cs["delta_per_class_f1_mean"][ci] * cs.get("n_pairs", 0)
+                    for cs in cs_list
+                )
+                merged_mean = weighted_sum / total_pairs
+                merged_delta_mean.append(merged_mean)
+
+                # Pooled std (assumes independent groups)
+                var_sum = sum(
+                    (cs["delta_per_class_f1_std"][ci] ** 2) * (cs.get("n_pairs", 0) - 1)
+                    for cs in cs_list if cs.get("n_pairs", 0) > 1
+                )
+                n_total = sum(
+                    cs.get("n_pairs", 0) for cs in cs_list if cs.get("n_pairs", 0) > 1
+                )
+                pooled_std = (var_sum / (n_total - len(cs_list))) ** 0.5 if n_total > len(cs_list) else 0.0
+                merged_delta_std.append(pooled_std)
+
+                # Combine p-values via Fisher's method
+                valid_p = [
+                    cs["wilcoxon_per_class_p"][ci]
+                    for cs in cs_list
+                    if not np.isnan(cs["wilcoxon_per_class_p"][ci])
+                ]
+                if len(valid_p) >= 2:
+                    fisher_stat = -2.0 * np.sum(np.log(valid_p))
+                    combined_p = 1.0 - scipy_stats.chi2.cdf(fisher_stat, 2 * len(valid_p))
+                    merged_p.append(float(combined_p))
+                elif len(valid_p) == 1:
+                    merged_p.append(valid_p[0])
+                else:
+                    merged_p.append(float("nan"))
+
+            summary[key] = {
+                "model": model_name,
+                "encoding": enc,
+                "n_pairs": total_pairs,
+                "delta_per_class_f1_mean": merged_delta_mean,
+                "delta_per_class_f1_std": merged_delta_std,
+                "wilcoxon_per_class_p": merged_p,
+            }
 
     return summary
 

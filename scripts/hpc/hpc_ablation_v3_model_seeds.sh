@@ -30,6 +30,7 @@
 #   V3_TAG         = v3_hpc_ablation_featuregroup_${MODEL}
 #   V3_SEEDS       = (25 random seeds generated if empty)
 #   V3_SAVE_MODELS = false
+#   V3_N_TRIALS    = 250
 
 set -euo pipefail
 
@@ -68,6 +69,7 @@ V3_IMBALANCE=${V3_IMBALANCE:-cost_sensitive}
 V3_TAG=${V3_TAG:-v3_hpc_ablation_featuregroup}
 V3_SEEDS=${V3_SEEDS:-""}
 V3_SAVE_MODELS=${V3_SAVE_MODELS:-false}
+V3_N_TRIALS=${V3_N_TRIALS:-250}
 
 # Compute number of seeds for this group.
 NUM_SEEDS=$(( V3_SEED_END - V3_SEED_START + 1 ))
@@ -102,7 +104,7 @@ echo "v3 Ablation per-(model, seed-group) — $PDB_ID / $MODEL"
 echo "Seed range: ${V3_SEED_START}–${V3_SEED_END}  (${NUM_SEEDS} seeds)"
 echo "Output: results/zooimprovement_hpc_v3/ablation/$PDB_ID/$V3_TAG/"
 echo "Imbalance: $V3_IMBALANCE  Seeds: $V3_SEEDS  Tag: $V3_TAG"
-echo "Model: $MODEL"
+echo "Model: $MODEL  n_trials: $V3_N_TRIALS"
 echo "Start:  $(date)"
 echo "=========================================="
 
@@ -112,7 +114,7 @@ python scripts/experiments/run_ablation_v3.py \
     --encodings combined \
     --data-source curated \
     --outer-folds 5 --inner-folds 3 \
-    --n-trials 250 --n-jobs 7 \
+    --n-trials "${V3_N_TRIALS}" --n-jobs 7 \
     --verbose 1 \
     --cv-splitter position_ssp \
     --imbalance "$V3_IMBALANCE" \

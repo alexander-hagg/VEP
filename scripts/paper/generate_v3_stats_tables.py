@@ -157,7 +157,12 @@ def load_species_transfer_data(pdb: str, base_dir: Path, tag: str) -> pd.DataFra
                     print(f"[WARN] Failed to parse per_class_f1 for {row['model']}/{enc}: {e}")
                     continue
     else:
-        # ---- Layout 2: per-(model, encoding) directories ----
+        # ---- Layout 2: per-(model, encoding) or per-(model, encoding, seed-group) ----
+        # Group directories by (encoding, model_name) to aggregate seed groups.
+        # Directory names: {tag}_{enc}_{model} or {tag}_{enc}_{model}_seeds{start}_{end}
+        seeds_pattern = re.compile(r"^(.*?)_seeds\d+_\d+$")
+        grouped_dfs = {}  # (enc, model_name) -> list of DataFrames
+
         for enc in ENCODINGS:
             model_dirs = sorted(pdb_dir.glob(f"{tag}_{enc}_*"))
             for md in model_dirs:
@@ -165,24 +170,37 @@ def load_species_transfer_data(pdb: str, base_dir: Path, tag: str) -> pd.DataFra
                 if not csv_path.exists():
                     print(f"[WARN] Missing: {csv_path}")
                     continue
+                # Infer model name: strip "{tag}_{enc}_" prefix, then strip _seeds* suffix
+                dir_suffix = md.name[len(tag) + len(enc) + 2:]
+                m = seeds_pattern.match(dir_suffix)
+                model_name = m.group(1) if m else dir_suffix
+
                 df = pd.read_csv(csv_path)
-                for _, row in df.iterrows():
-                    try:
-                        pcf = json.loads(row["per_class_f1"].replace("'", '"'))
-                        rows.append(
-                            {
-                                "model": row["model"],
-                                "encoding": enc,
-                                "condition": row["condition"],
-                                "macro_f1": row["macro_f1"],
-                                "f1_lof": pcf[0],
-                                "f1_nne": pcf[1],
-                                "f1_gof": pcf[2],
-                            }
-                        )
-                    except (json.JSONDecodeError, KeyError, IndexError, TypeError) as e:
-                        print(f"[WARN] Failed to parse per_class_f1 for {row['model']}/{enc}: {e}")
-                        continue
+                key = (enc, model_name)
+                if key not in grouped_dfs:
+                    grouped_dfs[key] = []
+                grouped_dfs[key].append(df)
+
+        # Concatenate within each (encoding, model) group, then emit rows
+        for (enc, model_name), frames in sorted(grouped_dfs.items()):
+            combined_df = pd.concat(frames, ignore_index=True)
+            for _, row in combined_df.iterrows():
+                try:
+                    pcf = json.loads(row["per_class_f1"].replace("'", '"'))
+                    rows.append(
+                        {
+                            "model": row["model"],
+                            "encoding": enc,
+                            "condition": row["condition"],
+                            "macro_f1": row["macro_f1"],
+                            "f1_lof": pcf[0],
+                            "f1_nne": pcf[1],
+                            "f1_gof": pcf[2],
+                        }
+                    )
+                except (json.JSONDecodeError, KeyError, IndexError, TypeError) as e:
+                    print(f"[WARN] Failed to parse per_class_f1 for {row['model']}/{enc}: {e}")
+                    continue
 
     result_df = pd.DataFrame(rows)
     if result_df.empty:

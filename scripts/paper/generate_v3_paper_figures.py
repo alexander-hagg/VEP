@@ -274,37 +274,62 @@ def _load_combined_v3_species_results(pdb_dir, tag="v3_hpc_species_ssp"):
 
 
 def _load_combined_v3_species_model_results(pdb_dir, tag="v3_hpc_species_ssp"):
-    """Load and concatenate results.csv from per-(model, encoding) subdirectories.
+    """Load and concatenate results.csv from per-(model, encoding, seed-group) subdirectories.
 
-    Scans ``{pdb_dir}/{tag}_{encoding}_{model}/results.csv`` for each
-    encoding and model, and concatenates them into a single DataFrame.
-    The encoding is inferred from the directory name by stripping the
-    ``{tag}_`` prefix and extracting the encoding portion.
+    Supports two layouts:
+    1. Per-(model, encoding) (``submit_all_v3_max_parallel.sh``)::
+           {pdb_dir}/{tag}_{encoding}_{model}/results.csv
+    2. Per-(model, encoding, seed-group) (``submit_all_v3_medium_parallel.sh``)::
+           {pdb_dir}/{tag}_{encoding}_{model}_seeds{start}_{end}/results.csv
 
-    This handles the output layout from ``submit_all_v3_medium_parallel.sh``
-    where each job writes to ``{tag}_{encoding}_{model}/``.
+    For layout 2, directories are grouped by model name (stripping ``_seeds*``
+    suffix) and results from all seed groups are concatenated.
     """
+    import re
+
     encodings = ["ordinal", "onehot", "fullseq", "combined"]
-    dfs = []
+    seeds_pattern = re.compile(r"^(.*?)_seeds\d+_\d+$")
+
+    # Group directories by (encoding, model_name) to aggregate seed groups.
+    # Key: (enc, model_name) -> list of DataFrames
+    grouped_dfs = {}
 
     for enc in encodings:
         model_dirs = sorted(pdb_dir.glob(f"{tag}_{enc}_*"))
         for md in model_dirs:
             csv_path = md / "results.csv"
-            if csv_path.exists():
-                df_enc = pd.read_csv(csv_path)
-                if not df_enc.empty:
-                    # Ensure encoding column is set (may already be present)
-                    df_enc["encoding"] = enc
-                    dfs.append(df_enc)
-                print(f"  Loaded {len(df_enc)} rows from {md.name}")
-            else:
+            if not csv_path.exists():
                 print(f"  WARNING: {csv_path} not found, skipping {md.name}")
+                continue
 
-    if not dfs:
+            # Infer model name from directory: strip "{tag}_{enc}_" prefix,
+            # then strip any "_seeds{start}_{end}" suffix.
+            dir_suffix = md.name[len(tag) + len(enc) + 2:]  # strip "{tag}_{enc}_"
+            m = seeds_pattern.match(dir_suffix)
+            model_name = m.group(1) if m else dir_suffix
+
+            df_enc = pd.read_csv(csv_path)
+            if df_enc.empty:
+                print(f"  WARNING: Empty results.csv in {md.name}, skipping")
+                continue
+
+            key = (enc, model_name)
+            if key not in grouped_dfs:
+                grouped_dfs[key] = []
+            grouped_dfs[key].append(df_enc)
+            print(f"  Loaded {len(df_enc)} rows from {md.name} (model={model_name})")
+
+    if not grouped_dfs:
         return pd.DataFrame()
 
-    combined = pd.concat(dfs, ignore_index=True)
+    # Concatenate within each (encoding, model) group, then across all groups.
+    all_frames = []
+    for (enc, model_name), frames in sorted(grouped_dfs.items()):
+        combined_model = pd.concat(frames, ignore_index=True)
+        combined_model["encoding"] = enc
+        all_frames.append(combined_model)
+
+    combined = pd.concat(all_frames, ignore_index=True)
 
     # Parse per_class_f1 JSON strings into float arrays for convenience.
     if "per_class_f1" in combined.columns:
