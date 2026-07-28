@@ -222,6 +222,39 @@ def generate_figure(data: dict, output_dir: Path):
     plt.close(fig)
 
 
+def _load_model_summaries(pdb_dir, tag, encodings=None):
+    """Load cell_summaries from per-model summary.json files.
+
+    Scans ``{pdb_dir}/{tag}_{encoding}_{model}/summary.json`` for each
+    encoding and model, and extracts the ``cell_summaries`` entries.
+
+    Returns a dict keyed by ``"{model}/{encoding}"`` with the same structure
+    as the old ``per_class_summary.json``.
+    """
+    if encodings is None:
+        encodings = ["ordinal", "onehot", "fullseq", "combined"]
+
+    summary = {}
+    for enc in encodings:
+        model_dirs = sorted(pdb_dir.glob(f"{tag}_{enc}_*"))
+        for md in model_dirs:
+            summary_path = md / "summary.json"
+            if not summary_path.exists():
+                continue
+            try:
+                with open(summary_path) as f:
+                    data = json.load(f)
+                for cs in data.get("cell_summaries", []):
+                    if cs.get("encoding") == enc:
+                        key = f"{cs['model']}/{cs['encoding']}"
+                        summary[key] = cs
+            except (json.JSONDecodeError, OSError, KeyError) as e:
+                print(f"  WARNING: Could not load {summary_path}: {e}")
+                continue
+
+    return summary
+
+
 def main():
     global PDB_ID
     parser = argparse.ArgumentParser(
@@ -235,28 +268,33 @@ def main():
     args = parser.parse_args()
     PDB_ID = args.pdb
 
-    results_dir = (
+    species_base = (
         PROJECT_ROOT
         / "results"
         / "zooimprovement_hpc_v3"
         / "species_transfer"
         / PDB_ID
-        / "v3_hpc_species_ssp_combined"
     )
 
     print(f"PDB: {PDB_ID}")
-    print(f"Results dir: {results_dir}")
-    print("Loading per-class summary...")
-    summary_path = results_dir / "per_class_summary.json"
-    if not summary_path.exists():
-        print(f"ERROR: {summary_path} not found")
-        sys.exit(1)
+    print(f"Results dir: {species_base}")
 
-    summary = load_per_class_summary(summary_path)
-    data = build_data(summary)
+    # ---- Try per-encoding layout first (old layout) ----
+    results_dir = species_base / "v3_hpc_species_ssp_combined"
+    summary_path = results_dir / "per_class_summary.json"
+    if summary_path.exists():
+        print("Loading per-class summary (per-encoding layout)...")
+        summary = load_per_class_summary(summary_path)
+        data = build_data(summary)
+    else:
+        # ---- Fall back to per-model layout (new layout) ----
+        print("Loading per-class summary from per-model directories...")
+        summary = _load_model_summaries(species_base, "v3_hpc_species_ssp")
+        data = build_data(summary)
 
     if not data:
         print(f"ERROR: No model data found for {', '.join(MODEL_ORDER)}")
+        print(f"  (looked in {species_base} for v3_hpc_species_ssp_combined*")
         sys.exit(1)
 
     print(f"Found data for: {', '.join(data.keys())}")

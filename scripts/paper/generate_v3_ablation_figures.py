@@ -171,59 +171,80 @@ def load_v3_ablation_results(dir_path):
 def _load_combined_v3_ablation_results(pdb_dir, tag, verbose=False):
     """Load and combine per-model ablation results from ``{pdb_dir}/{tag}_*``.
 
-    The HPC ablation jobs write results into per-model subdirectories
-    (``{tag}_{model_name}/``).  This function:
+    The HPC ablation jobs write results into per-model subdirectories.
+    Two layouts are supported:
+
+    1. Per-model (from ``submit_all_v3_max_parallel.sh``)::
+           {tag}_{model_name}/
+
+    2. Per-(model, seed-group) (from ``submit_all_v3_medium_parallel.sh``)::
+           {tag}_{model_name}_seeds{start}_{end}/
+
+    This function:
 
     * Scans all ``{tag}_*`` subdirectories under *pdb_dir*.
-    * Reads ``results.csv`` from each (they already contain a ``model`` column).
-    * Skips directories without ``results.csv`` with a warning.
+    * Groups directories by model name (stripping any ``_seeds*`` suffix).
+    * Reads ``results.csv`` from each, deduplicates by model name,
+      concatenating results from both seed groups where applicable.
     * Reads ``summary.json`` from each model where available.
     * Concatenates all individual DataFrames into a single combined DataFrame.
     * Returns ``(combined_df, combined_summary_dict)``.
 
     The model name is read from the ``model`` column in each CSV.  As a fallback,
     if the column is missing, it is inferred from the directory name by stripping
-    the ``{tag}_`` prefix.
+    the ``{tag}_`` prefix and any ``_seeds{start}_{end}`` suffix.
     """
+    import re
+
     pdb_dir = Path(pdb_dir)
     model_subdirs = sorted(pdb_dir.glob(f"{tag}_*"))
     if not model_subdirs:
         return pd.DataFrame(), {}
 
+    # Group subdirectories by base model name, stripping _seeds* suffix.
+    # Pattern matches: {tag}_{model}_seeds{start}_{end} or {tag}_{model}
+    seeds_pattern = re.compile(r"^(.*?)_seeds\d+_\d+$")
+
+    grouped = {}  # model_name -> list of subdir Paths
+    for subdir in model_subdirs:
+        dir_suffix = subdir.name[len(tag) + 1:]  # strip "{tag}_" prefix
+        # Check if this dir has a _seeds suffix
+        m = seeds_pattern.match(dir_suffix)
+        model_name = m.group(1) if m else dir_suffix
+        if model_name not in grouped:
+            grouped[model_name] = []
+        grouped[model_name].append(subdir)
+
     all_frames = []
     all_summaries = {}
 
-    for subdir in model_subdirs:
-        csv_path = subdir / "results.csv"
-        if not csv_path.exists():
-            print(f"  WARNING: No results.csv in {subdir}, skipping")
-            continue
+    for model_name, subdirs in sorted(grouped.items()):
+        for subdir in subdirs:
+            csv_path = subdir / "results.csv"
+            if not csv_path.exists():
+                print(f"  WARNING: No results.csv in {subdir}, skipping")
+                continue
 
-        # Infer model name from directory name as fallback
-        dir_model_name = subdir.name[len(tag) + 1:]  # strip "{tag}_" prefix
+            df = pd.read_csv(csv_path)
+            if df.empty:
+                print(f"  WARNING: Empty results.csv in {subdir}, skipping")
+                continue
 
-        df = pd.read_csv(csv_path)
-        if df.empty:
-            print(f"  WARNING: Empty results.csv in {subdir}, skipping")
-            continue
+            # Ensure model column is set consistently
+            df["model"] = model_name
+            all_frames.append(df)
 
-        # Ensure model column exists
-        if "model" not in df.columns:
-            df["model"] = dir_model_name
+            if verbose:
+                print(f"    Loaded {len(df)} rows from {subdir.name} (model={model_name})")
 
-        all_frames.append(df)
-
-        # Load summary.json if available
-        summary_path = subdir / "summary.json"
-        if summary_path.exists():
-            try:
-                with open(summary_path) as f:
-                    all_summaries[dir_model_name] = json.load(f)
-            except (json.JSONDecodeError, OSError) as e:
-                print(f"  WARNING: Could not load {summary_path}: {e}")
-
-        if verbose:
-            print(f"    Loaded {len(df)} rows from {subdir.name}")
+            # Load summary.json if available (per-subdir)
+            summary_path = subdir / "summary.json"
+            if summary_path.exists():
+                try:
+                    with open(summary_path) as f:
+                        all_summaries[model_name] = json.load(f)
+                except (json.JSONDecodeError, OSError) as e:
+                    print(f"  WARNING: Could not load {summary_path}: {e}")
 
     if not all_frames:
         return pd.DataFrame(), all_summaries

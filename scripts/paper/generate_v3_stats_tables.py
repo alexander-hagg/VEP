@@ -103,43 +103,92 @@ def load_species_transfer_data(pdb: str, base_dir: Path, tag: str) -> pd.DataFra
     """
     Load results.csv for all 4 encodings under a given PDB.
 
+    Supports two directory layouts:
+    1. Per-encoding (``submit_all_v3_max_parallel.sh``)::
+           {base_dir}/{pdb}/{tag}_{encoding}/results.csv
+    2. Per-(model, encoding) (``submit_all_v3_medium_parallel.sh``)::
+           {base_dir}/{pdb}/{tag}_{encoding}_{model}/results.csv
+
+    Tries layout 1 first; if no per-encoding directories exist, falls back
+    to layout 2 and aggregates by encoding.
+
     Returns a DataFrame with columns:
         model, encoding, condition, macro_f1, f1_lof, f1_nne, f1_gof
     """
+    import re
+
+    pdb_dir = base_dir / pdb
     rows = []
+
+    # ---- Try per-encoding layout first (layout 1) ----
+    found_encoding_dirs = False
     for enc in ENCODINGS:
-        enc_dir = base_dir / pdb / f"{tag}_{enc}"
+        enc_dir = pdb_dir / f"{tag}_{enc}"
         csv_path = enc_dir / "results.csv"
-        if not csv_path.exists():
-            print(f"[WARN] Missing: {csv_path}")
-            continue
-        df = pd.read_csv(csv_path)
-        df["encoding"] = enc
-        # Parse per_class_f1 JSON string into separate columns
-        for _, row in df.iterrows():
-            try:
-                pcf = json.loads(row["per_class_f1"].replace("'", '"'))
-                # pcf is [f1_lof, f1_nne, f1_gof]
-                rows.append(
-                    {
-                        "model": row["model"],
-                        "encoding": enc,
-                        "condition": row["condition"],
-                        "macro_f1": row["macro_f1"],
-                        "f1_lof": pcf[0],
-                        "f1_nne": pcf[1],
-                        "f1_gof": pcf[2],
-                    }
-                )
-            except (json.JSONDecodeError, KeyError, IndexError, TypeError) as e:
-                print(f"[WARN] Failed to parse per_class_f1 for {row['model']}/{enc}: {e}")
+        if csv_path.exists():
+            found_encoding_dirs = True
+            break
+
+    if found_encoding_dirs:
+        # Layout 1: per-encoding directories
+        for enc in ENCODINGS:
+            enc_dir = pdb_dir / f"{tag}_{enc}"
+            csv_path = enc_dir / "results.csv"
+            if not csv_path.exists():
+                print(f"[WARN] Missing: {csv_path}")
                 continue
+            df = pd.read_csv(csv_path)
+            df["encoding"] = enc
+            for _, row in df.iterrows():
+                try:
+                    pcf = json.loads(row["per_class_f1"].replace("'", '"'))
+                    rows.append(
+                        {
+                            "model": row["model"],
+                            "encoding": enc,
+                            "condition": row["condition"],
+                            "macro_f1": row["macro_f1"],
+                            "f1_lof": pcf[0],
+                            "f1_nne": pcf[1],
+                            "f1_gof": pcf[2],
+                        }
+                    )
+                except (json.JSONDecodeError, KeyError, IndexError, TypeError) as e:
+                    print(f"[WARN] Failed to parse per_class_f1 for {row['model']}/{enc}: {e}")
+                    continue
+    else:
+        # ---- Layout 2: per-(model, encoding) directories ----
+        for enc in ENCODINGS:
+            model_dirs = sorted(pdb_dir.glob(f"{tag}_{enc}_*"))
+            for md in model_dirs:
+                csv_path = md / "results.csv"
+                if not csv_path.exists():
+                    print(f"[WARN] Missing: {csv_path}")
+                    continue
+                df = pd.read_csv(csv_path)
+                for _, row in df.iterrows():
+                    try:
+                        pcf = json.loads(row["per_class_f1"].replace("'", '"'))
+                        rows.append(
+                            {
+                                "model": row["model"],
+                                "encoding": enc,
+                                "condition": row["condition"],
+                                "macro_f1": row["macro_f1"],
+                                "f1_lof": pcf[0],
+                                "f1_nne": pcf[1],
+                                "f1_gof": pcf[2],
+                            }
+                        )
+                    except (json.JSONDecodeError, KeyError, IndexError, TypeError) as e:
+                        print(f"[WARN] Failed to parse per_class_f1 for {row['model']}/{enc}: {e}")
+                        continue
 
     result_df = pd.DataFrame(rows)
     if result_df.empty:
         print(f"[ERROR] No data loaded for PDB={pdb}")
         sys.exit(1)
-    print(f"  Loaded {len(result_df)} rows from species_transfer/{pdb}")
+    print(f"  Loaded {len(result_df)} rows from species_transfer/{pdb} ({'per-encoding' if found_encoding_dirs else 'per-model'} layout)")
     return result_df
 
 
@@ -167,12 +216,29 @@ def load_ablation_data(pdb: str, base_dir: Path, tag: str) -> pd.DataFrame:
     rows = []
     for pdb_cond, train_cond in PDB_CONDITION_MAP.items():
         for model in MODELS_ORDERED:
+            # ---- Try per-model directory first (layout 1) ----
             model_dir = base_dir / pdb_cond / f"{tag}_{model}"
             csv_path = model_dir / "results.csv"
-            if not csv_path.exists():
-                print(f"[WARN] Missing ablation: {csv_path}")
-                continue
-            df = pd.read_csv(csv_path)
+            df = None
+            if csv_path.exists():
+                df = pd.read_csv(csv_path)
+            else:
+                # ---- Layout 2: per-(model, seed-group) directories ----
+                pdb_path = base_dir / pdb_cond
+                seed_dirs = sorted(pdb_path.glob(f"{tag}_{model}_seeds*"))
+                seed_frames = []
+                for sd in seed_dirs:
+                    scsv = sd / "results.csv"
+                    if scsv.exists():
+                        sdf = pd.read_csv(scsv)
+                        if not sdf.empty:
+                            seed_frames.append(sdf)
+                if seed_frames:
+                    df = pd.concat(seed_frames, ignore_index=True)
+                else:
+                    print(f"[WARN] Missing ablation: {csv_path} (no per-model or per-seed-group dirs found)")
+                    continue
+
             for _, row in df.iterrows():
                 rows.append(
                     {

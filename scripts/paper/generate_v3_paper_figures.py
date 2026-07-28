@@ -159,6 +159,53 @@ def discover_v3_species_dirs(base_dir, pdbs=None, tag="v3_hpc_species_ssp"):
     return dirs
 
 
+def discover_v3_species_model_dirs(base_dir, pdbs=None, tag="v3_hpc_species_ssp"):
+    """Return list of (pdb, dir_path) tuples for per-(model, encoding) directories.
+
+    The v3 species-transfer output layout when using the per-(model, encoding)
+    submit script (``submit_all_v3_medium_parallel.sh``) produces::
+
+        {base_dir}/{PDB}/{tag}_{encoding}_{model}/
+
+    Where encoding ∈ {ordinal, onehot, fullseq, combined} and model is one
+    of the 10 model names.
+
+    This function discovers which PDBs have at least one valid per-model
+    directory (one containing ``results.csv``) and returns the parent PDB
+    directory.  The downstream loading logic scans for per-model subdirs
+    and combines them into a single DataFrame grouped by encoding.
+    """
+    if pdbs is None:
+        pdbs = ["6BQN", "6WTH", "6WTH_6BQN"]
+    encodings = ["ordinal", "onehot", "fullseq", "combined"]
+
+    dirs = []
+    for pdb in pdbs:
+        pdb_dir = Path(base_dir) / pdb
+        if not pdb_dir.is_dir():
+            print(f"  WARNING: PDB directory {pdb_dir} not found, skipping")
+            continue
+
+        # Check at least one per-model subdirectory has valid results.
+        has_results = False
+        for enc in encodings:
+            model_dirs = sorted(pdb_dir.glob(f"{tag}_{enc}_*"))
+            for md in model_dirs:
+                csv_path = md / "results.csv"
+                if csv_path.exists():
+                    has_results = True
+                    break
+            if has_results:
+                break
+
+        if has_results:
+            dirs.append((pdb, pdb_dir))
+        else:
+            print(f"  WARNING: No {tag}_* model subdirectories with results found under {pdb_dir}, skipping")
+
+    return dirs
+
+
 def load_v3_species_results(dir_path):
     """Load results.csv from a v3 output dir and parse per-class F1 JSON."""
     results_csv = Path(dir_path) / "results.csv"
@@ -207,6 +254,52 @@ def _load_combined_v3_species_results(pdb_dir, tag="v3_hpc_species_ssp"):
             print(f"  Loaded {len(df_enc)} rows from {enc_dir.name}")
         else:
             print(f"  WARNING: {csv_path} not found, skipping encoding '{enc}'")
+
+    if not dfs:
+        return pd.DataFrame()
+
+    combined = pd.concat(dfs, ignore_index=True)
+
+    # Parse per_class_f1 JSON strings into float arrays for convenience.
+    if "per_class_f1" in combined.columns:
+        parsed = []
+        for val in combined["per_class_f1"]:
+            try:
+                parsed.append(json.loads(val) if isinstance(val, str) else val)
+            except (json.JSONDecodeError, TypeError):
+                parsed.append([np.nan, np.nan, np.nan])
+        combined["per_class_f1_array"] = [np.array(p, dtype=float) for p in parsed]
+
+    return combined
+
+
+def _load_combined_v3_species_model_results(pdb_dir, tag="v3_hpc_species_ssp"):
+    """Load and concatenate results.csv from per-(model, encoding) subdirectories.
+
+    Scans ``{pdb_dir}/{tag}_{encoding}_{model}/results.csv`` for each
+    encoding and model, and concatenates them into a single DataFrame.
+    The encoding is inferred from the directory name by stripping the
+    ``{tag}_`` prefix and extracting the encoding portion.
+
+    This handles the output layout from ``submit_all_v3_medium_parallel.sh``
+    where each job writes to ``{tag}_{encoding}_{model}/``.
+    """
+    encodings = ["ordinal", "onehot", "fullseq", "combined"]
+    dfs = []
+
+    for enc in encodings:
+        model_dirs = sorted(pdb_dir.glob(f"{tag}_{enc}_*"))
+        for md in model_dirs:
+            csv_path = md / "results.csv"
+            if csv_path.exists():
+                df_enc = pd.read_csv(csv_path)
+                if not df_enc.empty:
+                    # Ensure encoding column is set (may already be present)
+                    df_enc["encoding"] = enc
+                    dfs.append(df_enc)
+                print(f"  Loaded {len(df_enc)} rows from {md.name}")
+            else:
+                print(f"  WARNING: {csv_path} not found, skipping {md.name}")
 
     if not dfs:
         return pd.DataFrame()
@@ -1477,22 +1570,31 @@ def main():
 
     pdbs = args.pdb
 
-    # Discover data directories
+    # Discover data directories — try per-encoding layout first, then per-model layout
     dirs = discover_v3_species_dirs(results_dir, pdbs=pdbs, tag=args.tag)
+    use_model_layout = False
+    if not dirs:
+        dirs = discover_v3_species_model_dirs(results_dir, pdbs=pdbs, tag=args.tag)
+        use_model_layout = True
+
     if not dirs:
         print(f"ERROR: No v3 species-transfer results found under {results_dir}")
-        print(f"Expected layout: {{results_dir}}/{{PDB}}/{args.tag}/")
+        print(f"Expected layout: {{results_dir}}/{{PDB}}/{args.tag}_* or {args.tag}_*_*")
         sys.exit(1)
 
     if args.verbose:
-        print(f"Found {len(dirs)} v3 species-transfer result directories:")
+        layout_name = "per-(model, encoding)" if use_model_layout else "per-encoding"
+        print(f"Found {len(dirs)} v3 species-transfer result directories ({layout_name} layout):")
         for pdb, d in dirs:
             print(f"  PDB={pdb}: {d}")
 
     # Load all data
     all_data = {}
     for pdb, d in dirs:
-        df = _load_combined_v3_species_results(d, tag=args.tag)
+        if use_model_layout:
+            df = _load_combined_v3_species_model_results(d, tag=args.tag)
+        else:
+            df = _load_combined_v3_species_results(d, tag=args.tag)
         if df.empty:
             print(f"  WARNING: No valid results for {pdb}, skipping")
             continue
