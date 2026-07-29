@@ -58,12 +58,13 @@ MODEL_NAMES_SHORT = {
     "mlp": "MLP",
 }
 
-ENCODINGS = ["ordinal", "onehot", "fullseq", "combined"]
+ENCODINGS = ["ordinal", "onehot", "fullseq", "combined", "combined_no_physchem"]
 ENCODING_NAMES = {
     "ordinal": "Ordinal",
     "onehot": "One-hot",
     "fullseq": "Full-seq",
     "combined": "Features",
+    "combined_no_physchem": "No-Physchem",
 }
 
 CONDITIONS = ["human_only", "mouse_only", "mixed"]
@@ -207,6 +208,87 @@ def load_species_transfer_data(pdb: str, base_dir: Path, tag: str) -> pd.DataFra
         print(f"[ERROR] No data loaded for PDB={pdb}")
         sys.exit(1)
     print(f"  Loaded {len(result_df)} rows from species_transfer/{pdb} ({'per-encoding' if found_encoding_dirs else 'per-model'} layout)")
+    return result_df
+
+
+def load_species_transfer_data_no_physchem(pdb: str, base_dir: Path, tag: str = "v3_hpc_no_physchem") -> pd.DataFrame:
+    """
+    Load no-physicochemical results for KNN and RF from seed-group directories.
+
+    The no-physicochem experiment (run_species_transfer_no_physchem.py) writes results with:
+    - encoding = "combined_no_physchem"
+    - tag = "v3_hpc_no_physchem"
+    - Only knn and random_forest models
+    - All models in a single CSV per seed-group directory::
+
+        {base_dir}/{pdb}/{tag}_seeds{start}_{end}/results.csv
+
+    The CSV contains rows for both knn and random_forest, distinguished by the
+    ``model`` column.
+
+    Returns a DataFrame with the same schema as load_species_transfer_data():
+        model, encoding, condition, macro_f1, f1_lof, f1_nne, f1_gof
+    """
+    import re
+
+    pdb_dir = base_dir / pdb
+    rows = []
+
+    # The no-physicochem experiment saves ALL models into a single CSV per
+    # seed-group directory: {tag}_seeds{start}_{end}/results.csv
+    seed_dirs = sorted(pdb_dir.glob(f"{tag}_seeds*"))
+    for sd in seed_dirs:
+        csv_path = sd / "results.csv"
+        if not csv_path.exists():
+            print(f"[WARN] Missing no-physchem: {csv_path}")
+            continue
+        df = pd.read_csv(csv_path)
+        if df.empty:
+            continue
+        for _, row in df.iterrows():
+            try:
+                pcf = json.loads(row["per_class_f1"].replace("'", '"'))
+                rows.append(
+                    {
+                        "model": row["model"],
+                        "encoding": "combined_no_physchem",
+                        "condition": row["condition"],
+                        "macro_f1": row["macro_f1"],
+                        "f1_lof": pcf[0],
+                        "f1_nne": pcf[1],
+                        "f1_gof": pcf[2],
+                    }
+                )
+            except (json.JSONDecodeError, KeyError, IndexError, TypeError) as e:
+                print(f"[WARN] Failed to parse per_class_f1 for {row['model']}/no_physchem: {e}")
+                continue
+
+            df = pd.read_csv(csv_path)
+            key = ("combined_no_physchem", inferred_model)
+            if key not in grouped_dfs:
+                grouped_dfs[key] = []
+            grouped_dfs[key].append(df)
+
+    for (enc, model_name), frames in sorted(grouped_dfs.items()):
+        combined_df = pd.concat(frames, ignore_index=True)
+        for _, row in combined_df.iterrows():
+            try:
+                pcf = json.loads(row["per_class_f1"].replace("'", '"'))
+                rows.append({
+                    "model": row["model"],
+                    "encoding": "combined_no_physchem",
+                    "condition": row["condition"],
+                    "macro_f1": row["macro_f1"],
+                    "f1_lof": pcf[0],
+                    "f1_nne": pcf[1],
+                    "f1_gof": pcf[2],
+                })
+            except (json.JSONDecodeError, KeyError, IndexError, TypeError) as e:
+                print(f"[WARN] Failed to parse per_class_f1 for {model_name}/no_physchem: {e}")
+                continue
+
+    result_df = pd.DataFrame(rows)
+    print(f"  Loaded {len(result_df)} rows from species_transfer/{pdb} (no-physicochem, tag={tag})")
     return result_df
 
 
@@ -1562,6 +1644,14 @@ def main():
     print("Loading species transfer data...")
     st_df = load_species_transfer_data(args.pdb, args.species_transfer_dir, args.tag)
     print(f"  {len(st_df)} rows loaded")
+
+    print("Loading no-physicochem species transfer data...")
+    st_no_physchem_df = load_species_transfer_data_no_physchem(args.pdb, args.species_transfer_dir)
+    if not st_no_physchem_df.empty:
+        st_df = pd.concat([st_df, st_no_physchem_df], ignore_index=True)
+        print(f"  Combined: {len(st_df)} rows total (including {len(st_no_physchem_df)} no-physicochem)")
+    else:
+        print("  No no-physicochem data found, continuing with standard encodings only")
 
     print("Loading ablation data...")
     abl_df = load_ablation_data(args.pdb, args.ablation_dir, args.ablation_tag)

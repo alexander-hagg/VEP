@@ -90,9 +90,10 @@ ENCODING_LABELS = {
     "onehot": "OneHot",
     "fullseq": "FullSeq",
     "combined": "Features",
+    "combined_no_physchem": "No-Physchem",
 }
 
-ENCODING_ORDER = ["ordinal", "onehot", "fullseq", "combined"]
+ENCODING_ORDER = ["ordinal", "onehot", "fullseq", "combined", "combined_no_physchem"]
 
 CLASS_LABELS = ["LoF", "NnE", "GoF"]
 
@@ -107,6 +108,7 @@ ENCODING_COLORS = {
     "onehot": "#D55E00",
     "fullseq": "#009E73",
     "combined": "#CC79A7",
+    "combined_no_physchem": "#F0E442",
 }
 
 
@@ -131,7 +133,7 @@ def discover_v3_species_dirs(base_dir, pdbs=None, tag="v3_hpc_species_ssp"):
     """
     if pdbs is None:
         pdbs = ["6BQN", "6WTH", "6WTH_6BQN"]
-    encodings = ["ordinal", "onehot", "fullseq", "combined"]
+    encodings = ["ordinal", "onehot", "fullseq", "combined", "combined_no_physchem"]
 
     dirs = []
     for pdb in pdbs:
@@ -177,7 +179,7 @@ def discover_v3_species_model_dirs(base_dir, pdbs=None, tag="v3_hpc_species_ssp"
     """
     if pdbs is None:
         pdbs = ["6BQN", "6WTH", "6WTH_6BQN"]
-    encodings = ["ordinal", "onehot", "fullseq", "combined"]
+    encodings = ["ordinal", "onehot", "fullseq", "combined", "combined_no_physchem"]
 
     dirs = []
     for pdb in pdbs:
@@ -242,7 +244,7 @@ def _load_combined_v3_species_results(pdb_dir, tag="v3_hpc_species_ssp"):
     The combined DataFrame has the same columns as individual results.csv
     files, including an ``encoding`` column that distinguishes rows.
     """
-    encodings = ["ordinal", "onehot", "fullseq", "combined"]
+    encodings = ["ordinal", "onehot", "fullseq", "combined", "combined_no_physchem"]
     dfs = []
     for enc in encodings:
         enc_dir = pdb_dir / f"{tag}_{enc}"
@@ -287,7 +289,7 @@ def _load_combined_v3_species_model_results(pdb_dir, tag="v3_hpc_species_ssp"):
     """
     import re
 
-    encodings = ["ordinal", "onehot", "fullseq", "combined"]
+    encodings = ["ordinal", "onehot", "fullseq", "combined", "combined_no_physchem"]
     seeds_pattern = re.compile(r"^(.*?)_seeds\d+_\d+$")
 
     # Group directories by (encoding, model_name) to aggregate seed groups.
@@ -295,29 +297,49 @@ def _load_combined_v3_species_model_results(pdb_dir, tag="v3_hpc_species_ssp"):
     grouped_dfs = {}
 
     for enc in encodings:
-        model_dirs = sorted(pdb_dir.glob(f"{tag}_{enc}_*"))
+        # The no-physicochem results use a different tag (v3_hpc_no_physchem)
+        # and directory pattern: {no_physchem_tag}_{model}_seeds*  (no encoding in path)
+        if enc == "combined_no_physchem":
+            search_tag = "v3_hpc_no_physchem"
+            model_dirs = sorted(pdb_dir.glob(f"{search_tag}_*"))
+        else:
+            search_tag = tag
+            model_dirs = sorted(pdb_dir.glob(f"{tag}_{enc}_*"))
+
         for md in model_dirs:
             csv_path = md / "results.csv"
             if not csv_path.exists():
                 print(f"  WARNING: {csv_path} not found, skipping {md.name}")
                 continue
 
-            # Infer model name from directory: strip "{tag}_{enc}_" prefix,
-            # then strip any "_seeds{start}_{end}" suffix.
-            dir_suffix = md.name[len(tag) + len(enc) + 2:]  # strip "{tag}_{enc}_"
-            m = seeds_pattern.match(dir_suffix)
-            model_name = m.group(1) if m else dir_suffix
-
             df_enc = pd.read_csv(csv_path)
             if df_enc.empty:
                 print(f"  WARNING: Empty results.csv in {md.name}, skipping")
                 continue
 
-            key = (enc, model_name)
-            if key not in grouped_dfs:
-                grouped_dfs[key] = []
-            grouped_dfs[key].append(df_enc)
-            print(f"  Loaded {len(df_enc)} rows from {md.name} (model={model_name})")
+            # For the no-physicochem experiment, the CSV contains results for
+            # ALL models (knn + random_forest) in a single file.  Split by
+            # the actual model column in the data.
+            if enc == "combined_no_physchem":
+                for model_name in df_enc["model"].unique():
+                    df_model = df_enc[df_enc["model"] == model_name].copy()
+                    key = (enc, model_name)
+                    if key not in grouped_dfs:
+                        grouped_dfs[key] = []
+                    grouped_dfs[key].append(df_model)
+                    print(f"  Loaded {len(df_model)} rows from {md.name} (model={model_name})")
+            else:
+                # Infer model name from directory: strip "{tag}_{enc}_" prefix,
+                # then strip any "_seeds{start}_{end}" suffix.
+                dir_suffix = md.name[len(tag) + len(enc) + 2:]  # strip "{tag}_{enc}_"
+                m = seeds_pattern.match(dir_suffix)
+                model_name = m.group(1) if m else dir_suffix
+
+                key = (enc, model_name)
+                if key not in grouped_dfs:
+                    grouped_dfs[key] = []
+                grouped_dfs[key].append(df_enc)
+                print(f"  Loaded {len(df_enc)} rows from {md.name} (model={model_name})")
 
     if not grouped_dfs:
         return pd.DataFrame()
