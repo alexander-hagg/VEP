@@ -27,7 +27,7 @@ V3_IMBALANCE=${V3_IMBALANCE:-cost_sensitive}
 V3_SAVE_MODELS=${V3_SAVE_MODELS:-true}
 
 # ---- Configuration ----------------------------------------------------------
-PDBS=("6BQN")
+PDBS=("6BQN" "6WTH" "6WTH_6BQN")
 SCRIPT="scripts/hpc/hpc_species_transfer_no_physchem.sh"
 TAG="v3_hpc_no_physchem"
 
