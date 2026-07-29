@@ -47,8 +47,20 @@ plt.rcParams.update({
 })
 
 CLASS_LABELS = ["LoF", "NnE", "GoF"]
-MODEL_LABELS = {"knn": "KNN", "svm_rbf": "SVM-RBF", "mlp": "MLP"}
-MODEL_ORDER = ["knn", "svm_rbf", "mlp"]
+
+# Full model label map (used for display after dynamic selection).
+MODEL_LABELS = {
+    "logistic_regression": "LR",
+    "svm_rbf": "SVM-RBF",
+    "svm_linear": "SVM-Lin",
+    "random_forest": "RF",
+    "lightgbm": "LightGBM",
+    "knn": "KNN",
+    "mlp": "MLP",
+    "gaussian_nb": "GNB",
+    "xgboost": "XGBoost",
+    "catboost": "CatBoost",
+}
 
 # Colours for each class — color-blind friendly (blue, orange, purple)
 CLASS_COLORS = {"LoF": "#0072B2", "NnE": "#D55E00", "GoF": "#CC79A7"}
@@ -74,22 +86,49 @@ def load_per_class_summary(path: Path) -> dict:
         return json.load(f)
 
 
-def build_data(summary: dict) -> dict:
-    """Extract delta and p-values for the three models of interest."""
-    models = MODEL_ORDER
-    data = {}
-    for model in models:
-        key = f"{model}/combined"
-        if key not in summary:
-            print(f"  WARNING: {key} not found in summary")
+def build_data(summary: dict) -> tuple:
+    """Dynamically select top-3 models by average ΔF1 across all 3 classes.
+
+    Reads all models from the summary (for the combined encoding), ranks them
+    by mean ΔF1 across LoF, NnE, and GoF, and returns:
+        ``(data_dict, model_order_list)``
+    """
+    # Collect all models with combined encoding data
+    candidates = []
+    for key, entry in summary.items():
+        if not key.endswith("/combined"):
             continue
-        entry = summary[key]
+        model = key.split("/")[0]
+        deltas = np.array(entry["delta_per_class_f1_mean"])
+        if len(deltas) < 3 or np.all(np.isnan(deltas)):
+            continue
+        # Rank by average ΔF1 across all 3 classes
+        avg_delta = float(np.nanmean(deltas))
+        candidates.append((avg_delta, model, entry))
+
+    if len(candidates) < 3:
+        print(f"  WARNING: Only {len(candidates)} models with combined encoding data "
+              f"(need 3), using all available")
+        # Pad with whatever is available
+        top_n = candidates
+    else:
+        # Sort descending by avg ΔF1, take top 3
+        candidates.sort(key=lambda x: x[0], reverse=True)
+        top_n = candidates[:3]
+
+    data = {}
+    model_order = []
+    for avg_delta, model, entry in top_n:
+        model_order.append(model)
         data[model] = {
             "deltas": np.array(entry["delta_per_class_f1_mean"]),
             "stds": np.array(entry["delta_per_class_f1_std"]),
             "p_values": np.array(entry["wilcoxon_per_class_p"]),
+            "n_pairs": entry.get("n_pairs", 50),
         }
-    return data
+        print(f"  Selected: {model}  (avg ΔF1={avg_delta:+.4f})")
+
+    return data, model_order
 
 
 def _draw_significance_bracket(ax, x1, x2, y_top, stars, bracket_height=0.008, fontsize=8, color="black"):
@@ -101,9 +140,9 @@ def _draw_significance_bracket(ax, x1, x2, y_top, stars, bracket_height=0.008, f
             ha="center", va="bottom", fontsize=fontsize, color=color)
 
 
-def generate_figure(data: dict, output_dir: Path):
+def generate_figure(data: dict, model_order: list, output_dir: Path):
     """Generate the per-class ΔF1 grouped bar chart."""
-    n_models = len(MODEL_ORDER)
+    n_models = len(model_order)
     n_classes = len(CLASS_LABELS)
 
     fig, ax = plt.subplots(figsize=(8, 5))
@@ -123,7 +162,7 @@ def generate_figure(data: dict, output_dir: Path):
     for ci, cls in enumerate(CLASS_LABELS):
         means = []
         errors = []
-        for mi, model in enumerate(MODEL_ORDER):
+        for mi, model in enumerate(model_order):
             if model not in data:
                 means.append(0)
                 errors.append(0)
@@ -161,7 +200,7 @@ def generate_figure(data: dict, output_dir: Path):
 
     # ── Significance markers ──
     bracket_pad = 0.02
-    for mi, model in enumerate(MODEL_ORDER):
+    for mi, model in enumerate(model_order):
         if model not in data:
             continue
         p_vals = data[model]["p_values"]
@@ -187,7 +226,7 @@ def generate_figure(data: dict, output_dir: Path):
 
     # ── Axes ──
     ax.set_xticks(x)
-    ax.set_xticklabels([MODEL_LABELS[m] for m in MODEL_ORDER], fontsize=12)
+    ax.set_xticklabels([MODEL_LABELS.get(m, m) for m in model_order], fontsize=12)
     ax.set_ylabel("Δ Macro F1 (Mixed − Human-only)", fontsize=12)
     pdb_display = PDB_ID.replace("_", "+")
     ax.set_title(
@@ -367,26 +406,26 @@ def main():
     if summary_path.exists():
         print("Loading per-class summary (per-encoding layout)...")
         summary = load_per_class_summary(summary_path)
-        data = build_data(summary)
+        data, model_order = build_data(summary)
     else:
         # ---- Fall back to per-model layout (new layout) ----
         print("Loading per-class summary from per-model directories...")
         summary = _load_model_summaries(species_base, "v3_hpc_species_ssp")
-        data = build_data(summary)
+        data, model_order = build_data(summary)
 
     if not data:
-        print(f"ERROR: No model data found for {', '.join(MODEL_ORDER)}")
+        print(f"ERROR: No model data found for combined encoding")
         print(f"  (looked in {species_base} for v3_hpc_species_ssp_combined*")
         sys.exit(1)
 
-    print(f"Found data for: {', '.join(data.keys())}")
+    print(f"\nTop-3 models by avg ΔF1 across all classes:")
     for model, d in data.items():
         print(f"  {model}:")
         for ci, cls in enumerate(CLASS_LABELS):
             print(f"    {cls}: Δ={d['deltas'][ci]:+.3f}, p={d['p_values'][ci]:.4f} {wilcoxon_stars(d['p_values'][ci])}")
 
     print("\nGenerating figure...")
-    generate_figure(data, OUTPUT_DIR)
+    generate_figure(data, model_order, OUTPUT_DIR)
     print("Done.")
 
 

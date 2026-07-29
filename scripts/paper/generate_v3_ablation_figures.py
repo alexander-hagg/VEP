@@ -418,9 +418,9 @@ def _fig_ablation_relative_drop(all_data, output_dir):
 # ── Figure 2: Single-group performance (only_*) ───────────────────────
 
 def _fig_ablation_single_group(all_data, output_dir):
-    """Bar chart: F1 score for each only_* condition per model.
+    """Bar chart: F1 score for each only_* condition per model, with full model as reference.
 
-    Shows how well each feature group performs in isolation.
+    Shows how well each feature group performs in isolation compared to the full model.
     Adds significance stars indicating whether the single-group F1 differs
     significantly from the full model (paired Wilcoxon on seed/fold).
     """
@@ -434,11 +434,12 @@ def _fig_ablation_single_group(all_data, output_dir):
 
         fig, ax = plt.subplots(figsize=(12, 5.5))
         x = np.arange(len(MODEL_ORDER))
-        width = 0.22
+        width = 0.18
 
-        only_conditions = [c for c in CONDITION_ORDER if c.startswith("only_")]
+        # Include "full" as the first condition, then only_* conditions
+        conditions_to_plot = ["full"] + [c for c in CONDITION_ORDER if c.startswith("only_")]
 
-        for oi, cond in enumerate(only_conditions):
+        for ci, cond in enumerate(conditions_to_plot):
             means = []
             stds = []
             p_vals = []
@@ -447,19 +448,22 @@ def _fig_ablation_single_group(all_data, output_dir):
                 if not sub.empty:
                     means.append(sub.iloc[0]["mean"])
                     stds.append(sub.iloc[0]["std"])
-                    # Paired Wilcoxon: full vs only_ condition
-                    # (tests whether the single-group differs from the full model)
-                    _, p = _ablation_paired_wilcoxon(df, model, "full", cond)
-                    p_vals.append(p)
+                    if cond != "full":
+                        # Paired Wilcoxon: full vs only_ condition
+                        # (tests whether the single-group differs from the full model)
+                        _, p = _ablation_paired_wilcoxon(df, model, "full", cond)
+                        p_vals.append(p)
+                    else:
+                        p_vals.append(float("nan"))
                 else:
                     means.append(0)
                     stds.append(0)
                     p_vals.append(float("nan"))
 
-            offset = (oi - 1) * width
+            offset = (ci - 1.5) * width
             bars = ax.bar(x + offset, means, width, yerr=stds,
                           label=CONDITION_LABELS.get(cond, cond),
-                          color=ONLY_COLORS.get(cond, "#999999"),
+                          color=ALL_CONDITION_COLORS.get(cond, "#999999"),
                           capsize=3, error_kw={"linewidth": 1})
 
             # Add significance stars above bars where p < 0.05
@@ -473,12 +477,6 @@ def _fig_ablation_single_group(all_data, output_dir):
                 bar_height = mv + stds[mi]
                 ax.text(bar_x, bar_height + 0.005, stars,
                         ha="center", va="bottom", fontsize=7, fontweight="bold")
-
-        # Add full model baseline as a horizontal line (mean across models).
-        full_means = agg[agg["condition"] == "full"].set_index("model")["mean"]
-        full_macro_mean = full_means.mean()
-        ax.axhline(y=full_macro_mean, color="gray", linestyle="--", linewidth=0.8,
-                   label=f"Full model (avg = {full_macro_mean:.3f})")
 
         ax.set_xticks(x)
         ax.set_xticklabels([MODEL_LABELS.get(m, m) for m in MODEL_ORDER],
