@@ -76,9 +76,8 @@ echo "Start:   $(date)"
 echo "=========================================="
 
 # ---- Run --------------------------------------------------------------------
-#    --models knn random_forest \
 python scripts/experiments/run_species_transfer_no_physchem.py \
-    --models logistic_regression svm_rbf svm_linear lightgbm mlp gaussian_nb xgboost catboost \
+    --models logistic_regression svm_rbf svm_linear random_forest lightgbm knn mlp gaussian_nb xgboost catboost \
     --seeds $V3_SEEDS \
     --outer-folds 5 --inner-folds 3 --n-trials 250 \
     --n-jobs 14 --verbose 1 \

@@ -57,13 +57,24 @@ fi
 # Convert space-separated seeds into a bash array for splitting.
 IFS=' ' read -ra SEEDS_ARRAY <<< "${V3_SEEDS}"
 
+# Models expected in the results CSV.
+EXPECTED_MODELS=("logistic_regression" "svm_rbf" "svm_linear" "random_forest" "lightgbm" "knn" "mlp" "gaussian_nb" "xgboost" "catboost")
+
 # ---- Helper: check if a job is already complete -----------------------------
 _is_complete() {
     local results_csv="$1"
-    if [[ -f "${results_csv}" ]]; then
-        return 0  # exists → complete
+    if [[ ! -f "${results_csv}" ]]; then
+        return 1  # not found → incomplete
     fi
-    return 1  # not found → incomplete
+    # File exists — verify it contains data for all expected models.
+    # Count unique models in the CSV; if fewer than expected, re-run.
+    local n_models
+    n_models=$(cut -d',' -f1 "${results_csv}" | grep -v "^model$" | sort -u | wc -l)
+    if [[ "${n_models}" -lt "${#EXPECTED_MODELS[@]}" ]]; then
+        echo "  [RE-RUN] ${results_csv} has only ${n_models}/${#EXPECTED_MODELS[@]} models — re-running"
+        return 1  # incomplete → re-run
+    fi
+    return 0  # exists with all models → complete
 }
 
 # ---- Validate script exists -------------------------------------------------
@@ -88,7 +99,7 @@ echo "v3 No-Physicochem Species-Transfer Campaign"
 echo "=========================================="
 echo "PDBs:           ${PDBS[*]}"
 echo "Jobs:           ${N_TOTAL_JOBS} (${#PDBS[@]} PDBs × ${N_SEED_GROUPS} seed-groups)"
-echo "Models:         knn random_forest"
+echo "Models:         ${EXPECTED_MODELS[*]}"
 echo "Encoding:       combined (physicochemical features dropped)"
 echo "Seeds:          ${V3_SEEDS}"
 echo "Seed groups:    ${SEED_GROUPS[*]}"
