@@ -9,7 +9,7 @@
 #SBATCH --partition=hpc
 
 # v3 HPC species-transfer without physicochemical features.
-# Runs KNN + Random Forest on the combined encoding with the
+# Runs all 10 v3 models on the combined encoding with the
 # physicochemical feature group dropped.
 #
 # Usage:
@@ -70,14 +70,15 @@ echo "=========================================="
 echo "v3 Species Transfer — No Physicochemical Features"
 echo "PDB:     $PDB_ID"
 echo "Output:  results/zooimprovement_hpc_v3/species_transfer/$PDB_ID/$V3_TAG/"
-echo "Models:  knn random_forest"
+echo "Models:  logistic_regression svm_rbf svm_linear random_forest lightgbm knn mlp gaussian_nb xgboost catboost"
 echo "Imbalance: $V3_IMBALANCE  Seeds: $V3_SEEDS  Tag: $V3_TAG"
 echo "Start:   $(date)"
 echo "=========================================="
 
 # ---- Run --------------------------------------------------------------------
+#    --models knn random_forest \
 python scripts/experiments/run_species_transfer_no_physchem.py \
-    --models knn random_forest \
+    --models logistic_regression svm_rbf svm_linear lightgbm mlp gaussian_nb xgboost catboost \
     --seeds $V3_SEEDS \
     --outer-folds 5 --inner-folds 3 --n-trials 250 \
     --n-jobs 14 --verbose 1 \
