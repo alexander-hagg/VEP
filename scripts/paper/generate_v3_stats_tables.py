@@ -268,30 +268,6 @@ def load_species_transfer_data_no_physchem(pdb: str, base_dir: Path, tag: str = 
                 print(f"[WARN] Failed to parse per_class_f1 for {row['model']}/no_physchem: {e}")
                 continue
 
-            df = pd.read_csv(csv_path)
-            key = ("combined_no_physchem", inferred_model)
-            if key not in grouped_dfs:
-                grouped_dfs[key] = []
-            grouped_dfs[key].append(df)
-
-    for (enc, model_name), frames in sorted(grouped_dfs.items()):
-        combined_df = pd.concat(frames, ignore_index=True)
-        for _, row in combined_df.iterrows():
-            try:
-                pcf = json.loads(row["per_class_f1"].replace("'", '"'))
-                rows.append({
-                    "model": row["model"],
-                    "encoding": "combined_no_physchem",
-                    "condition": row["condition"],
-                    "macro_f1": row["macro_f1"],
-                    "f1_lof": pcf[0],
-                    "f1_nne": pcf[1],
-                    "f1_gof": pcf[2],
-                })
-            except (json.JSONDecodeError, KeyError, IndexError, TypeError) as e:
-                print(f"[WARN] Failed to parse per_class_f1 for {model_name}/no_physchem: {e}")
-                continue
-
     result_df = pd.DataFrame(rows)
     print(f"  Loaded {len(result_df)} rows from species_transfer/{pdb} (no-physicochem, tag={tag})")
     return result_df
