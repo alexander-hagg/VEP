@@ -254,10 +254,8 @@ def generate_figure(data: dict, model_order: list, output_dir: Path):
         loc="upper left",
     )
 
-    # Y-axis limits
-    y_max = max_y + 0.08
-    y_min = -0.05
-    ax.set_ylim(y_min, y_max)
+    # Y-axis limits — fixed range to match the no-physicochem figure
+    ax.set_ylim(-0.15, 0.3)
 
     # Grid
     ax.grid(axis="y", alpha=0.3, linestyle="--")
