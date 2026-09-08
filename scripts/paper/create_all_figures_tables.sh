@@ -9,8 +9,11 @@ python scripts/paper/generate_v3_ablation_figures.py
 # ablation, stats, wilcoxon, reduced_features) — default PDB 6BQN
 python scripts/paper/generate_v3_stats_tables.py
 
-# Per-class ΔF1 bar chart (KNN, SVM-RBF, XGBoost, combined encoding) — default PDB 6BQN
+# Per-class ΔF1 bar chart (top-3 models, no-physicochem/combined encoding) — default PDB 6BQN
 python scripts/paper/generate_per_class_delta_figure.py
+
+# Per-class ΔF1 bar chart (top-3 models, full Features encoding) — default PDB 6BQN
+python scripts/paper/generate_per_class_delta_figure_all_features.py
 
 # Structural coverage figure — SI section, always uses all PDBs
 python scripts/paper/generate_structure_coverage_v3.py
