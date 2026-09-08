@@ -30,6 +30,11 @@ DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "paper" / "tables"
 DEFAULT_DATASET_PATH = PROJECT_ROOT / "data" / "2026-07-14_VEP_Revised_Data_KL.csv"
 DEFAULT_DATA_SOURCE = PROJECT_ROOT / "data" / "mutant_data_annotated.csv"
 
+# Ensure project root is importable.
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
+
 from vep.data.loader import _load_curated_format
 
 MODELS_ORDERED = [
