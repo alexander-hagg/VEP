@@ -23,14 +23,14 @@ import numpy as np
 import pandas as pd
 from scipy.stats import wilcoxon
 
-from vep.data.loader import _load_curated_format
-
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_SPECIES_DIR = PROJECT_ROOT / "results" / "zooimprovement_hpc_v3" / "species_transfer"
 DEFAULT_ABLATION_DIR = PROJECT_ROOT / "results" / "zooimprovement_hpc_v3" / "ablation"
 DEFAULT_OUTPUT_DIR = PROJECT_ROOT / "paper" / "tables"
 DEFAULT_DATASET_PATH = PROJECT_ROOT / "data" / "2026-07-14_VEP_Revised_Data_KL.csv"
 DEFAULT_DATA_SOURCE = PROJECT_ROOT / "data" / "mutant_data_annotated.csv"
+
+from vep.data.loader import _load_curated_format
 
 MODELS_ORDERED = [
     "logistic_regression",

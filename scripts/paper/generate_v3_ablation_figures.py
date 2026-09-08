@@ -35,6 +35,10 @@ import pandas as pd
 import seaborn as sns
 
 # ── Paths ─────────────────────────────────────────────────────────────
+# Ensure project root is importable.
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(_PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(_PROJECT_ROOT))
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_RESULTS_DIR = PROJECT_ROOT / "results" / "zooimprovement_hpc_v3" / "ablation"
 DEFAULT_FIG_DIR = PROJECT_ROOT / "paper" / "figures" / "v3"
