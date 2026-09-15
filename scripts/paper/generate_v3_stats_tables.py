@@ -902,13 +902,16 @@ def generate_wilcoxon_table(records: list, output_path: Path):
         " Significant improvements ($p<0.05$, $\\Delta \\bar{F}_1>0$) are shown in bold;"
         " significant degradations are italicised.}}",
         "  \\label{tab:wilcoxon}",
-        "  \\begin{tabular}{lrrrrrrrr}",
+        "  \\begin{tabular}{lrrrrrrrrrr}",
         "    \\toprule",
         "    & \\multicolumn{2}{c}{Ordinal} & \\multicolumn{2}{c}{One-hot}"
-        " & \\multicolumn{2}{c}{Full-seq} & \\multicolumn{2}{c}{Features} \\\\",
-        "    \\cmidrule(lr){2-3}\\cmidrule(lr){4-5}\\cmidrule(lr){6-7}\\cmidrule(lr){8-9}",
+        " & \\multicolumn{2}{c}{Full-seq} & \\multicolumn{2}{c}{Features}"
+        " & \\multicolumn{2}{c}{No-Physchem} \\\\",
+        "    \\cmidrule(lr){2-3}\\cmidrule(lr){4-5}\\cmidrule(lr){6-7}"
+        "\\cmidrule(lr){8-9}\\cmidrule(lr){10-11}",
         "    Model & $\\Delta\\bar{F}_1$ & $p$ & $\\Delta\\bar{F}_1$ & $p$"
-        " & $\\Delta\\bar{F}_1$ & $p$ & $\\Delta\\bar{F}_1$ & $p$ \\\\",
+        " & $\\Delta\\bar{F}_1$ & $p$ & $\\Delta\\bar{F}_1$ & $p$"
+        " & $\\Delta\\bar{F}_1$ & $p$ \\\\",
         "    \\midrule",
     ]
 

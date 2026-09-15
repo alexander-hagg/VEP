@@ -90,10 +90,9 @@ ENCODING_LABELS = {
     "onehot": "OneHot",
     "fullseq": "FullSeq",
     "combined": "Features",
-    "combined_no_physchem": "No-Physchem",
 }
 
-ENCODING_ORDER = ["ordinal", "onehot", "fullseq", "combined", "combined_no_physchem"]
+ENCODING_ORDER = ["ordinal", "onehot", "fullseq", "combined"]
 
 CLASS_LABELS = ["LoF", "NnE", "GoF"]
 
@@ -108,7 +107,6 @@ ENCODING_COLORS = {
     "onehot": "#D55E00",
     "fullseq": "#009E73",
     "combined": "#CC79A7",
-    "combined_no_physchem": "#F0E442",
 }
 
 
@@ -133,7 +131,7 @@ def discover_v3_species_dirs(base_dir, pdbs=None, tag="v3_hpc_species_ssp"):
     """
     if pdbs is None:
         pdbs = ["6BQN", "6WTH", "6WTH_6BQN"]
-    encodings = ["ordinal", "onehot", "fullseq", "combined", "combined_no_physchem"]
+    encodings = ["ordinal", "onehot", "fullseq", "combined"]
 
     dirs = []
     for pdb in pdbs:
@@ -179,7 +177,7 @@ def discover_v3_species_model_dirs(base_dir, pdbs=None, tag="v3_hpc_species_ssp"
     """
     if pdbs is None:
         pdbs = ["6BQN", "6WTH", "6WTH_6BQN"]
-    encodings = ["ordinal", "onehot", "fullseq", "combined", "combined_no_physchem"]
+    encodings = ["ordinal", "onehot", "fullseq", "combined"]
 
     dirs = []
     for pdb in pdbs:
@@ -244,7 +242,7 @@ def _load_combined_v3_species_results(pdb_dir, tag="v3_hpc_species_ssp"):
     The combined DataFrame has the same columns as individual results.csv
     files, including an ``encoding`` column that distinguishes rows.
     """
-    encodings = ["ordinal", "onehot", "fullseq", "combined", "combined_no_physchem"]
+    encodings = ["ordinal", "onehot", "fullseq", "combined"]
     dfs = []
     for enc in encodings:
         enc_dir = pdb_dir / f"{tag}_{enc}"
@@ -289,7 +287,7 @@ def _load_combined_v3_species_model_results(pdb_dir, tag="v3_hpc_species_ssp"):
     """
     import re
 
-    encodings = ["ordinal", "onehot", "fullseq", "combined", "combined_no_physchem"]
+    encodings = ["ordinal", "onehot", "fullseq", "combined"]
     seeds_pattern = re.compile(r"^(.*?)_seeds\d+_\d+$")
 
     # Group directories by (encoding, model_name) to aggregate seed groups.
@@ -297,14 +295,7 @@ def _load_combined_v3_species_model_results(pdb_dir, tag="v3_hpc_species_ssp"):
     grouped_dfs = {}
 
     for enc in encodings:
-        # The no-physicochem results use a different tag (v3_hpc_no_physchem)
-        # and directory pattern: {no_physchem_tag}_{model}_seeds*  (no encoding in path)
-        if enc == "combined_no_physchem":
-            search_tag = "v3_hpc_no_physchem"
-            model_dirs = sorted(pdb_dir.glob(f"{search_tag}_*"))
-        else:
-            search_tag = tag
-            model_dirs = sorted(pdb_dir.glob(f"{tag}_{enc}_*"))
+        model_dirs = sorted(pdb_dir.glob(f"{tag}_{enc}_*"))
 
         for md in model_dirs:
             csv_path = md / "results.csv"
@@ -317,29 +308,17 @@ def _load_combined_v3_species_model_results(pdb_dir, tag="v3_hpc_species_ssp"):
                 print(f"  WARNING: Empty results.csv in {md.name}, skipping")
                 continue
 
-            # For the no-physicochem experiment, the CSV contains results for
-            # ALL models (knn + random_forest) in a single file.  Split by
-            # the actual model column in the data.
-            if enc == "combined_no_physchem":
-                for model_name in df_enc["model"].unique():
-                    df_model = df_enc[df_enc["model"] == model_name].copy()
-                    key = (enc, model_name)
-                    if key not in grouped_dfs:
-                        grouped_dfs[key] = []
-                    grouped_dfs[key].append(df_model)
-                    print(f"  Loaded {len(df_model)} rows from {md.name} (model={model_name})")
-            else:
-                # Infer model name from directory: strip "{tag}_{enc}_" prefix,
-                # then strip any "_seeds{start}_{end}" suffix.
-                dir_suffix = md.name[len(tag) + len(enc) + 2:]  # strip "{tag}_{enc}_"
-                m = seeds_pattern.match(dir_suffix)
-                model_name = m.group(1) if m else dir_suffix
+            # Infer model name from directory: strip "{tag}_{enc}_" prefix,
+            # then strip any "_seeds{start}_{end}" suffix.
+            dir_suffix = md.name[len(tag) + len(enc) + 2:]  # strip "{tag}_{enc}_"
+            m = seeds_pattern.match(dir_suffix)
+            model_name = m.group(1) if m else dir_suffix
 
-                key = (enc, model_name)
-                if key not in grouped_dfs:
-                    grouped_dfs[key] = []
-                grouped_dfs[key].append(df_enc)
-                print(f"  Loaded {len(df_enc)} rows from {md.name} (model={model_name})")
+            key = (enc, model_name)
+            if key not in grouped_dfs:
+                grouped_dfs[key] = []
+            grouped_dfs[key].append(df_enc)
+            print(f"  Loaded {len(df_enc)} rows from {md.name} (model={model_name})")
 
     if not grouped_dfs:
         return pd.DataFrame()
@@ -670,6 +649,50 @@ def _fig_wilcoxon_heatmap(all_data, output_dir):
         plt.close(fig)
 
 
+# ── Baseline helpers (random guess & majority class vote) ─────────────
+# Class proportions from the curated dataset (paper.tex "Reference
+# Classifiers"): p_LoF = 0.163, p_NnE = 0.454, p_GoF = 0.382.
+# The majority class is NnE.
+CLASS_PROPORTIONS = np.array([0.163, 0.454, 0.382])
+MAJORITY_CLASS_IDX = 1  # NnE
+
+
+def _baseline_f1_values():
+    """Return per-class (random_guess_f1, majority_vote_f1) arrays.
+
+    Random guess: a uniform random classifier predicts each class with
+    probability 1/3, so per-class F1 = 2·p_i·(1/3)/(p_i + 1/3).
+
+    Majority class vote: a classifier that always predicts the majority
+    class achieves F1 = 2·p_maj/(p_maj + 1) on the majority class and
+    0 on the other classes.
+    """
+    p = CLASS_PROPORTIONS
+    random_f1 = 2.0 * p * (1.0 / 3.0) / (p + 1.0 / 3.0)
+    majority_f1 = np.zeros_like(p)
+    p_maj = p[MAJORITY_CLASS_IDX]
+    majority_f1[MAJORITY_CLASS_IDX] = 2.0 * p_maj / (p_maj + 1.0)
+    return random_f1, majority_f1
+
+
+def _draw_per_class_baselines(ax, x, width):
+    """Draw per-class random-guess and majority-vote F1 baseline lines.
+
+    One line segment per class, spanning the class's bar group, so each
+    baseline is visually associated with the class it belongs to.
+    """
+    random_f1, majority_f1 = _baseline_f1_values()
+    for k in range(len(CLASS_LABELS)):
+        x1 = x[k] - width
+        x2 = x[k] + width
+        ax.hlines(random_f1[k], x1, x2, colors="#2ca02c", linestyles="--",
+                  linewidth=1.2, zorder=1,
+                  label="Random guess" if k == 0 else None)
+        ax.hlines(majority_f1[k], x1, x2, colors="#d62728", linestyles=":",
+                  linewidth=1.2, zorder=1,
+                  label="Majority vote" if k == 0 else None)
+
+
 # ── Figure 4: Per-class F1 grouped bar with significance annotations ──
 
 def _fig_per_class_f1_grouped(all_data, output_dir):
@@ -747,6 +770,9 @@ def _fig_per_class_f1_grouped(all_data, output_dir):
                    label="V4 (human-only)", color="#4c72b0", capsize=3)
             ax.bar(x + width / 2, mixed_mean, width, yerr=mixed_std,
                    label="V5 (mixed)", color="#dd8452", capsize=3)
+
+            # ── Baseline reference lines (random guess, majority vote) ──
+            _draw_per_class_baselines(ax, x, width)
 
             # ── Draw significance brackets ──
             max_top = max(np.nanmax(human_mean + human_std),
@@ -897,6 +923,9 @@ def _fig_per_class_f1_grouped_best_model(all_data, output_dir):
             ax.bar(x + width / 2, mixed_mean, width, yerr=mixed_std,
                    label="V5 (mixed)", color="#dd8452", capsize=3)
 
+            # Baseline reference lines (random guess, majority vote)
+            _draw_per_class_baselines(ax, x, width)
+
             # Significance brackets
             max_top = max(np.nanmax(human_mean + human_std),
                           np.nanmax(mixed_mean + mixed_std), 0.05)
@@ -1004,6 +1033,9 @@ def _fig_per_class_f1_grouped_all_three(all_data, output_dir):
                    label="V4 (human-only)", color="#4c72b0", capsize=3)
             ax.bar(x + width / 2, mixed_mean, width, yerr=mixed_std,
                    label="V5 (mixed)", color="#dd8452", capsize=3)
+
+            # Baseline reference lines (random guess, majority vote)
+            _draw_per_class_baselines(ax, x, width)
 
             max_top = max(np.nanmax(human_mean + human_std),
                           np.nanmax(mixed_mean + mixed_std), 0.05)

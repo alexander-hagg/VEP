@@ -164,27 +164,28 @@ def collect_best_params_v3(
 
     if data_source == "species_transfer":
         for pdb in pdbs:
-            hps_path = (
-                results_dir / "species_transfer" / pdb /
-                f"{tag}_species_ssp_{encoding}" / "hps.csv"
-            )
-            if not hps_path.exists():
-                continue
+            # hps.csv files are stored per-model, per-seed-group in
+            # subdirectories named {tag}_species_ssp_{encoding}_{model}_seeds{start}_{end}
+            pattern = f"{tag}_species_ssp_{encoding}_*"
+            for subdir in (results_dir / "species_transfer" / pdb).glob(pattern):
+                hps_path = subdir / "hps.csv"
+                if not hps_path.exists():
+                    continue
 
-            with open(hps_path, newline="") as f:
-                reader = csv.DictReader(f)
-                for row in reader:
-                    # Filter to the requested model and condition
-                    if row["model"] != model:
-                        continue
-                    if row.get("condition") != condition:
-                        continue
-                    try:
-                        bp = json.loads(row["best_params"])
-                        if bp:
-                            params_list.append(bp)
-                    except (json.JSONDecodeError, KeyError):
-                        continue
+                with open(hps_path, newline="") as f:
+                    reader = csv.DictReader(f)
+                    for row in reader:
+                        # Filter to the requested model and condition
+                        if row["model"] != model:
+                            continue
+                        if row.get("condition") != condition:
+                            continue
+                        try:
+                            bp = json.loads(row["best_params"])
+                            if bp:
+                                params_list.append(bp)
+                        except (json.JSONDecodeError, KeyError):
+                            continue
 
     elif data_source == "ablation":
         # For ablation, each model has its own hps.csv file

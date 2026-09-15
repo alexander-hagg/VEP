@@ -3,10 +3,9 @@
 Generate a per-class ΔF1 bar chart for the top-3 models under the full
 **combined (Features)** encoding.
 
-This is identical in structure to ``generate_per_class_delta_figure.py``,
-but **prefers the full ``combined`` encoding** over the no-physicochem
-(``combined_no_physchem``) variant, so the figure shows the complete
-50-feature feature set rather than the reduced set.
+This is identical in structure to ``generate_per_class_delta_figure.py``
+and uses only the full ``combined`` encoding, so the figure shows the
+complete 50-feature feature set.
 
 Usage
 -----
@@ -91,25 +90,22 @@ def load_per_class_summary(path: Path) -> dict:
 def build_data(summary: dict) -> tuple:
     """Dynamically select top-3 models by average ΔF1 across all 3 classes.
 
-    Reads all models from the summary, **preferring the full ``combined``
-    encoding** over ``combined_no_physchem`` (the opposite preference from
-    ``generate_per_class_delta_figure.py``).  Ranks by mean ΔF1 across
-    LoF, NnE, and GoF, and returns:
+    Reads all models from the summary, using only the full ``combined``
+    (Features) encoding.  Ranks by mean ΔF1 across LoF, NnE, and GoF,
+    and returns:
         ``(data_dict, model_order_list)``
     """
-    # Collect all models — prefer combined over combined_no_physchem
+    # Collect all models — only the full combined (Features) encoding
     model_entries = {}  # model -> (encoding, entry)
     for key, entry in summary.items():
-        if not (key.endswith("/combined") or key.endswith("/combined_no_physchem")):
+        if not key.endswith("/combined"):
             continue
         model = key.split("/")[0]
         enc = key.split("/")[1]
         deltas = np.array(entry["delta_per_class_f1_mean"])
         if len(deltas) < 3 or np.all(np.isnan(deltas)):
             continue
-        # Prefer combined (full features) over combined_no_physchem
-        if model not in model_entries or enc == "combined":
-            model_entries[model] = (enc, entry)
+        model_entries[model] = (enc, entry)
 
     candidates = []
     for model, (enc, entry) in model_entries.items():
@@ -277,11 +273,6 @@ def _load_model_summaries(pdb_dir, tag, encodings=None):
     Scans ``{pdb_dir}/{tag}_{encoding}_{model}_seeds*/summary.json`` for each
     encoding and model, and merges ``cell_summaries`` entries across seed groups.
 
-    For the no-physicochem encoding (``combined_no_physchem``), the experiment
-    saves ALL models in a single directory per seed group:
-    ``{pdb_dir}/v3_hpc_no_physchem_seeds*/summary.json`` (the CSV has a ``model``
-    column to distinguish them).
-
     For each (model, encoding) pair, statistics from all seed groups are merged:
     - ``delta_per_class_f1_mean``: weighted average across seed groups (by n_pairs)
     - ``delta_per_class_f1_std``: pooled std across seed groups
@@ -294,7 +285,7 @@ def _load_model_summaries(pdb_dir, tag, encodings=None):
     from scipy import stats as scipy_stats
 
     if encodings is None:
-        encodings = ["ordinal", "onehot", "fullseq", "combined", "combined_no_physchem"]
+        encodings = ["ordinal", "onehot", "fullseq", "combined"]
 
     seeds_pattern = re.compile(r"^(.*?)_seeds\d+_\d+$")
 
@@ -303,50 +294,28 @@ def _load_model_summaries(pdb_dir, tag, encodings=None):
     grouped = {}
 
     for enc in encodings:
-        if enc == "combined_no_physchem":
-            # The no-physicochem experiment uses a different tag and saves ALL
-            # models in a single directory per seed group.
-            search_tag = "v3_hpc_no_physchem"
-            seed_dirs = sorted(pdb_dir.glob(f"{search_tag}_seeds*"))
-            for sd in seed_dirs:
-                summary_path = sd / "summary.json"
-                if not summary_path.exists():
-                    continue
-                try:
-                    with open(summary_path) as f:
-                        data = json.load(f)
-                    for cs in data.get("cell_summaries", []):
-                        model_name = cs.get("model", "unknown")
-                        key = (model_name, "combined_no_physchem")
+        model_dirs = sorted(pdb_dir.glob(f"{tag}_{enc}_*"))
+        for md in model_dirs:
+            # Infer model name: strip "{tag}_{enc}_" prefix, then strip _seeds* suffix
+            dir_suffix = md.name[len(tag) + len(enc) + 2:]
+            m = seeds_pattern.match(dir_suffix)
+            model_name = m.group(1) if m else dir_suffix
+
+            summary_path = md / "summary.json"
+            if not summary_path.exists():
+                continue
+            try:
+                with open(summary_path) as f:
+                    data = json.load(f)
+                for cs in data.get("cell_summaries", []):
+                    if cs.get("encoding") == enc:
+                        key = (model_name, enc)
                         if key not in grouped:
                             grouped[key] = []
                         grouped[key].append(cs)
-                except (json.JSONDecodeError, OSError, KeyError) as e:
-                    print(f"  WARNING: Could not load {summary_path}: {e}")
-                    continue
-        else:
-            model_dirs = sorted(pdb_dir.glob(f"{tag}_{enc}_*"))
-            for md in model_dirs:
-                # Infer model name: strip "{tag}_{enc}_" prefix, then strip _seeds* suffix
-                dir_suffix = md.name[len(tag) + len(enc) + 2:]
-                m = seeds_pattern.match(dir_suffix)
-                model_name = m.group(1) if m else dir_suffix
-
-                summary_path = md / "summary.json"
-                if not summary_path.exists():
-                    continue
-                try:
-                    with open(summary_path) as f:
-                        data = json.load(f)
-                    for cs in data.get("cell_summaries", []):
-                        if cs.get("encoding") == enc:
-                            key = (model_name, enc)
-                            if key not in grouped:
-                                grouped[key] = []
-                            grouped[key].append(cs)
-                except (json.JSONDecodeError, OSError, KeyError) as e:
-                    print(f"  WARNING: Could not load {summary_path}: {e}")
-                    continue
+            except (json.JSONDecodeError, OSError, KeyError) as e:
+                print(f"  WARNING: Could not load {summary_path}: {e}")
+                continue
 
     # Merge statistics across seed groups for each (model, encoding).
     summary = {}
