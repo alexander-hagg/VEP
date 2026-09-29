@@ -1,0 +1,35 @@
+\begin{table*}[htb]
+\centering
+\caption{\aha{Top five model--encoding combinations by macro \fone{}
+  for mixed training, plus the best human-only model
+  (\textbf{\bestHumanModel+\bestHumanEncoding}).
+  Evaluated on human test folds.
+  $\Delta = \text{mixed} - \text{human-only}$.
+  Baselines: random = 0.328, majority = 0.206.
+  The \emph{Mean} row averages across all 50 model--encoding
+  configurations.
+  $\dagger$ marks the best human-only model.}}
+\label{tab:top_results}
+\sisetup{round-mode=places, round-precision=3}
+\begin{tabular}{llSSS[round-precision=3]S}
+\toprule
+\textbf{Model} & \textbf{Encoding} &
+  {\textbf{Human-only}} & {\textbf{Mouse-only}} &
+  {\textbf{Mixed}} & {$\boldsymbol{\Delta}$} \\
+\midrule
+    RF             & No-Physchem    & \textbf{0.510} & 0.446 & \textbf{0.545} & +0.035 $\;^\dagger$ \\
+    KNN            & No-Physchem    & 0.440 & 0.463 & 0.541 & +0.100 \\
+    XGBoost        & No-Physchem    & 0.368 & 0.445 & 0.480 & \textbf{+0.112} \\
+    KNN            & Features       & 0.358 & \textbf{0.467} & 0.456 & +0.099 \\
+    MLP            & No-Physchem    & 0.407 & 0.403 & 0.454 & +0.047 \\
+    \midrule
+    \multicolumn{6}{l}{\emph{Largest $\Delta$ (mixed vs.\ human-only):}} \\
+    XGBoost        & No-Physchem    & 0.368 & 0.445 & 0.480 & \textbf{+0.112} \\
+    SVM-RBF        & Features       & 0.313 & 0.382 & 0.424 & +0.111 \\
+    KNN            & No-Physchem    & 0.440 & 0.463 & 0.541 & +0.100 \\
+    \midrule
+    \textbf{Mean} & \textbf{(all 50)} & 0.342 & 0.338 & 0.359 & +0.016 \\
+    \textbf{Median} & \textbf{(all 50)} & 0.339 & 0.348 & 0.348 & +0.010 \\
+\bottomrule
+\end{tabular}
+\end{table*}

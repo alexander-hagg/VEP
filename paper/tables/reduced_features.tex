@@ -1,0 +1,24 @@
+\begin{table}[H]
+  \centering
+  \small
+  \caption{\aha{Full (50~features) vs.\ reduced (17~features: structural $+$ sequential/evolutionary) macro \fone{} for all ten models. The reduced set is obtained by removing the 33~physicochemical features. $\Delta$\% is the relative change. Results are shown for mixed training.}}
+  \label{tab:reduced_features}
+  \begin{tabular}{l S[table-format=1.3,round-mode=places,round-precision=3] S[table-format=1.3,round-mode=places,round-precision=3] S[table-format=+2.1,round-mode=places,round-precision=1]}
+    \toprule
+    {Model} & {Full F1} & {Reduced F1} & {$\Delta$ (\%)} \\
+    \midrule
+    LR           & {0.438} & {0.359} & {-18.1} \\
+    SVM-Lin      & {0.420} & {0.356} & {-15.4} \\
+    SVM-RBF      & {0.419} & {0.430} & {+2.5} \\
+    KNN          & {\bfseries 0.389} & {\bfseries 0.456} & {\bfseries +17.1} \\
+    GNB          & {0.438} & {0.357} & {-18.3} \\
+    RF           & {\bfseries 0.414} & {\bfseries 0.477} & {\bfseries +15.2} \\
+    LightGBM     & {0.431} & {0.441} & {+2.3} \\
+    XGBoost      & {0.414} & {0.421} & {+1.7} \\
+    CatBoost     & {0.435} & {0.439} & {+0.9} \\
+    MLP          & {\bfseries 0.375} & {\bfseries 0.403} & {\bfseries +7.5} \\
+    \addlinespace
+    Mean       & 0.417 & 0.414 & -0.8 \\
+    \bottomrule
+  \end{tabular}
+\end{table}

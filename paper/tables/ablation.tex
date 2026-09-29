@@ -1,0 +1,30 @@
+\begin{table*}[htb]
+  \centering
+  \small
+  \caption{\aha{Leave-one-group-out feature ablation for the feature
+    encoding. Values are macro \fone{}; $\Delta$\% is the relative
+    change when each of the three feature groups (physicochemical, structural,
+    sequential/evolutionary) is removed. Results are averaged across all three
+    training conditions (human-only, mouse-only, mixed).}}
+  \label{tab:ablation}
+  \sisetup{round-mode=places, round-precision=3}
+  \begin{tabular}{l S[table-format=1.3] S[table-format=1.3] S[table-format=+2.1] S[table-format=1.3] S[table-format=+2.1] S[table-format=1.3] S[table-format=+2.1]}
+    \toprule
+    & {Full} & {$-$Physchem} & {$\Delta$\%} & {$-$Struct} & {$\Delta$\%} & {$-$Seq} & {$\Delta$\%} \\
+    \midrule
+    LR           & 0.438 & 0.359 & -18.1 & 0.445 & +1.6 & 0.435 & -0.7 \\
+    SVM-Lin      & 0.420 & 0.356 & -15.4 & 0.400 & -4.7 & 0.418 & -0.5 \\
+    SVM-RBF      & 0.419 & 0.430 & +2.5 & 0.396 & -5.6 & 0.426 & +1.7 \\
+    KNN          & 0.389 & 0.456 & +17.1 & 0.385 & -1.1 & 0.375 & -3.5 \\
+    GNB          & 0.438 & 0.357 & -18.3 & 0.423 & -3.3 & 0.427 & -2.4 \\
+    RF           & 0.414 & 0.477 & +15.2 & 0.392 & -5.3 & 0.409 & -1.2 \\
+    LightGBM     & 0.431 & 0.441 & +2.3 & 0.426 & -1.2 & 0.421 & -2.4 \\
+    XGBoost      & 0.414 & 0.421 & +1.7 & 0.405 & -2.1 & 0.409 & -1.0 \\
+    CatBoost     & 0.435 & 0.439 & +0.9 & 0.409 & -5.9 & 0.435 & +0.1 \\
+    MLP          & 0.375 & 0.403 & +7.5 & 0.358 & -4.6 & 0.386 & +2.8 \\
+    \addlinespace
+    Mean & 0.417 & 0.414 & -0.8 & 0.404 & -3.2 & 0.414 & -0.7 \\
+    \midrule
+    \bottomrule
+  \end{tabular}
+\end{table*}

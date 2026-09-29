@@ -1,0 +1,16 @@
+\begin{table*}[htb]
+  \centering
+  \small
+  \caption{\aha{Best per-class improvement when adding mouse training data. For each class metric, the table shows the model--encoding combination with the largest $\Delta$ (mixed $-$ human-only). Classes: LoF = loss-of-function, NnE = no-net-effect, GoF = gain-of-function.}}
+  \label{tab:best_delta}
+  \begin{tabular}{lllrr}
+    \toprule
+    Class & Model & Encoding & $F_1$ & $\Delta$ \\
+    \midrule
+    Macro $F_1$      & XGBoost      & No-Physchem  & 0.480 & +0.112 \\
+    $F_1$(LoF)       & LR           & One-hot      & 0.289 & +0.250 \\
+    $F_1$(NnE)       & KNN          & No-Physchem  & 0.581 & +0.143 \\
+    $F_1$(GoF)       & LR           & One-hot      & 0.443 & +0.316 \\
+    \bottomrule
+  \end{tabular}
+\end{table*}
