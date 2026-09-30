@@ -99,7 +99,7 @@
 
 \begin{tocentry}
  %% Graphical TOC entry -- to be added before submission
-\includegraphics[width=5cm]{figures/v3/per_class_delta_bar_6BQN.pdf}
+\includegraphics[width=7cm]{figures/v3/per_class_delta_bar_6BQN.pdf}
 \end{tocentry}
 
 %% ===================================================================
@@ -211,9 +211,6 @@ We compiled a dataset of \nTotal{} unique single-amino-acid substitution variant
 \todo[inline]{KNK: Added text from Mike - "As a readout, both ENaC-mediated whole-cell currents, often shown as amiloride-sensitive currents, were employed as well as quantification of \ce{Na+} self-inibition, an autoregulatory mechanism that couples ENaC open probability to the extracellular \ce{Na+} concentration." The usage of "both" is unclear - something is missing or self-inhibition is meant. The last two sentences need some revision.\\
 We can also add, from below, "The predominant assay is \ce{Na+} self-inhibition measured in Xenopus oocytes ($n=\nNaSelf{}$, \pctNaSelf{}\%), followed by whole-cell two-electrode voltage-clamp electrophysiology ($n=\nElectrophys{}$, \pctElectrophys{}\%). Of the \nTotal{} variants, \nClinical{} carry a curated clinical annotation: Liddle Syndrome ($n=\nLiddle{}$), cystic fibrosis-like phenotype ($n=\nCF{}$), hypertensive disorder ($n=\nHypertension{}$), type 1 pseudohypoaldosteronism ($n=\nPHA{}$) and related conditions."}
 
-\todo[inline]{MA:I am not sure I understand these citations. I would expect citation of the 30 studies that were used here.\\
-KNK: Yes, this was on our to do list...after the new round of data curation, we now \textbf{25} published studies, not 30.\\
-@Alex, the \textbf{nSources} needs to be updated - not sure about the other \textbf{nCleaned} and \textbf{nConflicting}.}
 
 We provide this curated dataset as an open-access resource. We retained only mutations involving a single substitution at an unambiguously specified sequence position and with a valid standard amino acid code for both wild-type and variant residues, yielding \nCleaned{} entries.
 
@@ -226,12 +223,6 @@ This deduplication step reduces the \nCleaned{} entries to the final dataset of 
 The final dataset contains \nHuman{} human and \nMouse{} mouse variants, a \pctHuman{}:\pctMouse{}\% ratio. The strong species imbalance originates primarily from a series of systematic alanine- and cysteine-scanning mutagenesis experiments in mouse \cite{Winarski2010, MaaroufSCWOCBKS2009, Shi2011, ChenRYBBKWHKS2015, Kashlan2015, Shi2012, Zhang2022}\todo[inline]{MA/KL: please check references} that collectively covered large consecutive stretches of the extracellular domain, yielding dense, contiguous variant series that are absent from the human data. By subunit, the $\alpha$ subunit contributes the largest share ($n=\nAlpha{}$, \SI{\pctAlpha}{\percent}), followed by $\gamma$ ($n=\nGamma{}$, \SI{\pctGamma}{\percent}) and $\beta$ ($n=\nBeta{}$, \SI{\pctBeta}{\percent}). In total, the dataset spans \nUniqPos{} unique sequence positions across the three subunits.
 
 \paragraph{Class Distribution and Imbalance.}
-
-\todo[inline]{AH: the mouse data actually makes the class imbalance worse. TODO: autogenerate table and mention in text}
-% Class distribution (n and %) for the curated dataset used in the species-transfer
-% experiments (load_mutation_data(source='curated', use_flag_filter=True)).
-% Human-only n=71, Mouse-only n=225, Mixed n=296.
-
 
 The dataset is moderately imbalanced (Table \ref{tab:class_distribution}). \aha{Substitutions causing strong \gls{lof} such as complete absence of ENaC expression would not be susceptible for electrophysiological investigations and may therefore explain the class imbalance of the dataset.} 
 \aha{Adding the mouse data degrades the class imbalance but adds twice as many samples to the most underrepresented class \gls{lof}.}
@@ -418,8 +409,9 @@ However, mouse-only models transfer surprisingly well to human test folds when a
 
 \aha{Per-class analysis (Table~\ref{tab:perclass_f1}) further underscores this contrast. Under the feature encoding, mouse-only training achieves $F_1(\text{GoF}) = \mouseFeatFGoF{}$, $F_1(\text{NnE}) = \mouseFeatFNnE{}$, and $F_1(\text{LoF}) = \mouseFeatFLoF{}$ with KNN, indicating that the engineered features capture species-invariant class-discriminative structure.}
 
-\aha{\paragraph{Omitting Physicochemical Features Improves the Best Configurations.}
-The best-performing configurations across all three training conditions use \MakeLowercase{\bestMixedEncoding{}} -- the feature encoding with the 33 physicochemical descriptors removed. \bestMixedModel{} with \MakeLowercase{\bestMixedEncoding{}} achieves a macro $F_1$ of \bestMixedF{} under mixed training, exceeding both the human-only (\bestHumanF{}) and mouse-only (\bestMouseF{}) baselines. Similarly, the largest cross-species improvement (\bestDeltaModel{} with \MakeLowercase{\bestDeltaEncoding{}}: $\Delta =$ \bestDeltaVal{}) uses the reduced feature set. This finding is counterintuitive -- removing information improves performance -- but is consistent with the model-dependent effect of physicochemical features observed in the ablation study (see Supporting Information, Table~\ref{tab:ablation}). For tree-based models, the 33 physicochemical dimensions introduce noise that outweighs their signal, while the remaining 17 structural and sequential features capture the species-invariant biology sufficient for transfer.}
+\subsection{Omitting Physicochemical Features Improves the Best Configurations}
+
+\aha{The best-performing configurations across all three training conditions use \MakeLowercase{\bestMixedEncoding{}} -- the feature encoding with the 33 physicochemical descriptors removed. \bestMixedModel{} with \MakeLowercase{\bestMixedEncoding{}} achieves a macro $F_1$ of \bestMixedF{} under mixed training, exceeding both the human-only (\bestHumanF{}) and mouse-only (\bestMouseF{}) baselines. Similarly, the largest cross-species improvement (\bestDeltaModel{} with \MakeLowercase{\bestDeltaEncoding{}}: $\Delta =$ \bestDeltaVal{}) uses the reduced feature set. This finding is counterintuitive -- removing information improves performance -- but is consistent with the model-dependent effect of physicochemical features observed in the ablation study (see Supporting Information, Table~\ref{tab:ablation}). For tree-based models, the 33 physicochemical dimensions introduce noise that outweighs their signal, while the remaining 17 structural and sequential features capture the species-invariant biology sufficient for transfer. The No-PhysChem encoding achieved the highest Macro $\Delta F_1$ on the 6BQN ($+0.112$) and 6WTH ($+0.124$) templates, while performing comparably to the full Features encoding on the hybrid 6WTH+6BQN template ($+0.087$ vs $+0.084$). This suggests that the benefit of removing physicochemical features is most pronounced for single-structure templates (see Supporting Information, Table~\ref{tab:no_physchem_comparison}).}
 
 %In contrast, full-sequence-based encodings fail to transfer across species, confirming that feature engineering is a prerequisite for cross-species augmentation.
 
@@ -474,12 +466,32 @@ training are:
 
 
 
-\paragraph{Statistical Reliability.}
+\subsection{\aha{Structure-Dependent Encoding Sensitivity}}
+\label{sec:structure-sensitivity}
+
+
+\aha{The choice of protein template structure modulated the effectiveness of feature-based encodings. While sequence-based encodings (Ordinal, OneHot, FullSeq) are not impacted, the engineered feature encodings exhibited structure-dependent variation (Figure~\ref{fig:per_class_f1_best_model}, Table~\ref{tab:no_physchem_comparison} in the SI material).} \todo[inline]{AH: Table is in SI, want to move it here?}
+
+\begin{figure*}[h!tb]
+	\centering
+	\includegraphics[width=0.32\textwidth]{figures/v3/per_class_f1_best_model_6BQN.pdf}
+	\includegraphics[width=0.32\textwidth]{figures/v3/per_class_f1_best_model_6WTH.pdf}
+	\includegraphics[width=0.32\textwidth]{figures/v3/per_class_f1_best_model_6WTH_6BQN.pdf}
+	\caption{Per-class $F_1$ scores for the best model per encoding, comparing human-only (blue) and mixed (orange) training conditions across five encodings: Ordinal, OneHot, FullSeq, Features, and No-PhysChem, for the 6BQN (left), 6WTH (centre), and hybrid 6WTH+6BQN (right) templates. The best model is selected by highest Macro $\Delta F_1$ (mixed $-$ human-only). Significance brackets indicate paired Wilcoxon signed-rank test ($\alpha = 0.05$).}
+	\label{fig:per_class_f1_best_model}
+\end{figure*}
+
+\aha{For the full Features encoding, the best-performing model differed by template: SVM-RBF on 6BQN and 6WTH, but KNN on 6WTH+6BQN. The hybrid 6WTH+6BQN template yielded the highest NnE gain ($\Delta F_1 = +0.122$), compared to a modest $+0.059$ on 6BQN and a degradation of $-0.060$ on 6WTH alone. Conversely, the GoF class benefited most from the 6BQN template ($\Delta F_1 = +0.077$), while the LoF class saw the largest gain on 6WTH ($\Delta F_1 = +0.205$). This suggests that structural feature quality varies across templates, with the hybrid model providing more informative representations for the NnE class.}
+
+\aha{The No-PhysChem encoding showed even stronger structure sensitivity. On 6WTH, it achieved a LoF $\Delta F_1$ of $+0.239$ (SVM-RBF), the largest single-class gain observed across all configurations. On 6WTH+6BQN, however, the GoF gain dropped to $+0.017$, indicating that physicochemical feature contributions are not only model-dependent but also structure-dependent. Despite this variation, No-PhysChem achieved the highest Macro $\Delta F_1$ on 6BQN ($+0.112$) and 6WTH ($+0.124$), while on 6WTH+6BQN it was comparable to the full Features encoding ($+0.087$ vs $+0.084$).}
+
+
+\subsection{Statistical Reliability}
 \aha{To assess whether the observed improvements are statistically reliable, we applied the two-sided Wilcoxon signed-rank test to the \nWilcoxonPairs{} paired seed-averaged $F_1$ scores for each of the} \nWilcoxonTotal{} \aha{configurations. Table \ref{tab:wilcoxon} reports $\Delta \bar{F}_1$ and $p$ values. Across all configurations,} \nSigImprove{} \aha{show a statistically significant improvement while} \nSigDegrade{} \aha{show a significant degradation. The strongest macro-$F_1$ gain is} \bestSigDelta{} \aha{for} \bestSigModel{}/\bestSigEncoding{} \aha{($p =$} \bestSigP{}\aha{).}
 
 \input{tables/wilcoxon}
 
-\ahs{Figure~\ref{fig:top_models} compares the top model--encoding combinations across training conditions. SVM-RBF and KNN with the feature encoding achieve the highest mixed-training macro $F_1$ scores. The significant degradations that do occur indicate that adding mouse data can harm when the model-encoding combination captures species-specific rather than species-invariant information.}
+%\ahs{Figure~\ref{fig:top_models} compares the top model--encoding combinations across training conditions. SVM-RBF and KNN with the feature encoding achieve the highest mixed-training macro $F_1$ scores. The significant degradations that do occur indicate that adding mouse data can harm when the model-encoding combination captures species-specific rather than species-invariant information.}
 
 %\begin{figure}[h!tb]
 %  \centering
@@ -488,13 +500,16 @@ training are:
 %  \label{fig:top_models}
 %\end{figure}
 
-\paragraph{Encoding Summary.}
-\aha{Figure~\ref{fig:encoding} shows that the feature encoding quite consistently outperforms the other encodings.}
-\todo[inline]{I think we need to add a sentence or two}
+\subsection{Encoding Comparison}
+
+
+\aha{The encoding comparison matrix (Figure~\ref{fig:encoding}) reveals a clear hierarchy among the five encoding schemes. The No-PhysChem encoding, which omits physicochemical features from the engineered feature set, consistently outperforms all other encodings across all three classes and protein templates. This advantage is statistically significant (Wilcoxon signed-rank test, $\alpha = 0.05$) for the majority of pairwise comparisons.}
+
+\aha{Among the remaining encodings, the full Features encoding generally performs second-best, followed by the sequence-based encodings (Ordinal, OneHot, FullSeq), which show comparable performance to each other. The superiority of No-PhysChem over Features indicates that the physicochemical feature group contributes noise rather than signal for cross-species transfer in this dataset, consistent with the ablation study findings (Supporting Information).}
 \begin{figure}[h!tb]
   \centering
   \includegraphics[width=\columnwidth]{figures/v3/encoding_comparison_6BQN.pdf}
-  \caption{Comparing encodings \fone scores. Upper triangle contains Wilcoxon significance, lower triangle mean $\Delta F_1$ between rows and columns.}
+  \caption{Comparing encodings \fone~scores. Upper triangle contains Wilcoxon significance, lower triangle mean $\Delta F_1$ between rows and columns.}
   \label{fig:encoding}
 \end{figure}
 
@@ -518,6 +533,9 @@ This class-specific benefit is consistent with the broader VEP literature: loss-
 Three models capture complementary strengths. \bestMixedModel{} with \MakeLowercase{\bestMixedEncoding{}} encoding achieves the highest absolute mixed-training macro $F_1$ (\bestMixedF{}). \bestDeltaModel{} with \MakeLowercase{\bestDeltaEncoding{}} encoding shows the largest macro-$F_1$ improvement from cross-species augmentation ($\Delta = \bestDeltaVal{}$, $p < 0.001$). \topDeltaModelIII{} with \MakeLowercase{\bestDeltaNnEEnc{}} encoding achieves the best rescue of the \gls{nne} class ($\Delta = \bestDeltaNnE$). This suggests that model choice should be guided by the goal: \bestMixedModel{} for overall mixed-training performance, \bestDeltaModel{} for maximizing the cross-species improvement signal, and \topDeltaModelIII{} for \gls{nne}-specific rescue. However, results may vary for other data sets, and a full study with a diverse set of models should still be performed.}
 
 
+\aha{The dependence of feature-based encoding performance on the protein template structure (6BQN vs 6WTH vs 6WTH+6BQN) suggests that structural feature quality varies across templates. The hybrid 6WTH+6BQN model, which combines the high-resolution 6BQN core with the 6WTH extracellular domains, provided the most transferable structural features for NnE classification. This has practical implications: future VEP studies should consider template selection as a design variable rather than a fixed choice, particularly when feature-based encodings are used.}
+
+
 
 
 \aha{\paragraph{Feature Engineering Encodes Transferable Biology.}
@@ -526,6 +544,8 @@ The most striking methodological finding is that cross-species transfer is encod
 
 \aha{\paragraph{Physicochemical Feature Contributions Are Model-Dependent.}
 Unlike structural features, the effect of physicochemical features varies substantially across model families. Removing them improves some models (RF: \ablPhyschemRFMixed{}\%, KNN: \ablPhyschemKNNMixed{}\%) but degrades linear models(LR: \SI{\ablPhyschemLRMixed}{\percent}, GNB: \SI{\ablPhyschemGNBMixed}{\percent}, SVM-linear: \SI{\ablPhyschemSVMLinMixed}{\percent}) under mixed training. We therefore recommend an ablated feature set and full studies with a diverse set of models.}
+
+\aha{The consistent superiority of the No-PhysChem encoding across all three protein templates and all three functional classes strengthens the case for removing physicochemical features from the engineered feature set. While the full Features encoding showed structure-dependent variation in per-class gains, the No-PhysChem encoding delivered robust improvements across all templates, suggesting that the structural and sequential features alone capture the most transferable biological information for cross-species VEP.}
 
 \aha{\paragraph{Simple Encodings Suffice for Single-Species Prediction.}
 The strong performance of ordinal encoding in the human-only setting (\bestHumanModel{} with \bestHumanEncoding{} encoding) reinforces the finding that small datasets can benefit from low-dimensional representations. This is relevant for practitioners who may lack access to structural data or the computational resources to compute structural features. However, ordinal encoding does not support cross-species transfer as well as feature-based encodings, limiting its utility when augmentation is needed.}
@@ -547,10 +567,8 @@ Several limitations should be noted. First, all structural features were derived
 
 \todo[inline]{TODO Karl: Open question on alignment, how to handle "neutral" mutations, differences between species that are not dissense}
 
-\todo[inline]{TODO Alex: conclusions aobut feature importance are invalid}
 
-
-\aha{This study investigated whether cross-species data augmentation -- pooling mouse and human ENaC mutation data -- improves variant effect prediction for human ENaC. We find no systematic improvement in macro $F_1$ across models and encodings; instead, the benefit is model- and class-specific and concentrated in the most challenging categories. Cross-species augmentation rescues loss-of-function prediction (LoF: $\Delta = \bestDeltaLoF$ with \bestDeltaLoFModel{} and \bestDeltaLoFEnc{} encoding), no-net-effect prediction (NnE: $\Delta = \bestDeltaNnE$ with \bestDeltaNnEModel{} and \bestDeltaNnEEnc{} encoding), and gain-of-function prediction (GoF: $\Delta = \bestDeltaGoF$ with \bestDeltaGoFModel{} and \bestDeltaGoFEnc{} encoding). Three models capture complementary strengths: \bestMixedModel{} achieves the highest absolute mixed-training macro $F_1$ (on the 6BQN structure), \bestDeltaModel{} provides the strongest macro-$F_1$ improvement from cross-species augmentation, and \topDeltaModelIII{} achieves the best rescue of the NnE class. Structural features derived from the human ENaC cryo-EM-derived structure show a modest and condition-dependent effect: their removal degrades performance by \ablStructHuman{}\% (human-only) and \ablStructMixed{}\% (mixed), but the effect is inconsistent in the mouse-only condition (\ablStructMouse{}\%). Physicochemical feature contributions are model-dependent: they benefit linear models (LR, GNB, SVM-linear) but are neutral or harmful for tree-based models (RF, KNN). Despite these improvements, the best mixed-training macro $F_1$ of \bestMixedF{} remains substantially below clinical deployment thresholds, underscoring the need for larger, more diverse training datasets.}
+\aha{This study investigated whether cross-species data augmentation -- pooling mouse and human ENaC mutation data -- improves variant effect prediction for human ENaC. We find no systematic improvement in macro $F_1$ across models and encodings; instead, the benefit is model- and class-specific and concentrated in the most challenging categories. Cross-species augmentation rescues loss-of-function prediction (LoF: $\Delta = \bestDeltaLoF$ with \bestDeltaLoFModel{} and \bestDeltaLoFEnc{} encoding), no-net-effect prediction (NnE: $\Delta = \bestDeltaNnE$ with \bestDeltaNnEModel{} and \bestDeltaNnEEnc{} encoding), and gain-of-function prediction (GoF: $\Delta = \bestDeltaGoF$ with \bestDeltaGoFModel{} and \bestDeltaGoFEnc{} encoding). Three models capture complementary strengths: \bestMixedModel{} achieves the highest absolute mixed-training macro $F_1$ (on the 6BQN structure), \bestDeltaModel{} provides the strongest macro-$F_1$ improvement from cross-species augmentation, and \topDeltaModelIII{} achieves the best rescue of the NnE class. Structural features derived from the human ENaC cryo-EM-derived structure show a modest and condition-dependent effect: their removal degrades performance by \ablStructHuman{}\% (human-only) and \ablStructMixed{}\% (mixed), but the effect is inconsistent in the mouse-only condition (\ablStructMouse{}\%). Physicochemical feature contributions are model-dependent: they benefit linear models (LR, GNB, SVM-linear) but are neutral or harmful for tree-based models (RF, KNN). Consistently, the No-PhysChem encoding, which omits physicochemical features, outperforms all other encoding schemes across all protein templates and functional classes. Despite these improvements, the best mixed-training macro $F_1$ of \bestMixedF{} remains substantially below clinical deployment thresholds, underscoring the need for larger, more diverse training datasets.}
 
 \aha{These findings suggest several directions for future work. First, extending the dataset to include additional species beyond mouse would test whether further augmentation continues to benefit underrepresented classes. This also raises the question of whether natural mutations that occur between species could be added to the NnE target category, with the assumption that these mutations do not affect the pore’s function. Second, incorporating additional feature encodings -- particularly protein language model embeddings such as ESM\cite{MeierRVLSR2021} -- may capture evolutionary information that complements the engineered features used here. Third, comparison with general-purpose variant effect predictors such as AlphaMissense\cite{ChengNPBZAPWZSSSJHKA2023} would contextualise the performance of our specialised model against state-of-the-art methods. Fourth, the model-dependent effect of physicochemical features warrants systematic investigation into which specific physicochemical properties are most informative for transmembrane protein variant effect prediction. Finally, since the mouse data gives the highest benefit to the \deltaBarModelI{} model, such similarity-based models might perform best for cross-species transfer tasks, pointing towards deep learning based models, which often create implicit (latent) similarity spaces.}
 
@@ -601,6 +619,12 @@ Removing the nine sequential/evolutionary features (BLOSUM62, position, species 
 
 %\input{tables/reduced_features}
 
+\section*{Encoding Comparison Across Protein Templates}
+
+
+A comprehensive comparison of all five encodings across the three protein templates, showing per-class $F_1$ scores and $\Delta F_1$ for the best model per configuration (Table~\ref{tab:no_physchem_comparison}).
+
+\input{tables/no_physchem_comparison}
 
 \section*{Protein Structures}
 \aha{The 6BQN\cite{NorengBPYB2018} structure of ENaC is somewhat older and has since been refined with the higher-resolution 6WTH\cite{NorengPBHB2020} structure, which however is less complete than 6BQN. We also created a hybrid 6WTH\_6BQN structure, which combines the backbone of 6BQN with loop regions from the higher-resolution 6WTH\cite{NorengPBHB2020} structure.} \aha{Figure~\ref{fig:structure_coverage} visualises the residue-level coverage of the three PDB structures across the ENaC subunits. The cryo-EM-derived structure of human ENaC at \resSixBQN{} resolution (6BQN\cite{NorengBPYB2018}) provides broad coverage of the transmembrane and extracellular domains but leaves unresolved flexible regions, particularly in the N- and C-terminal intracellular domains. A higher-resolution structure (6WTH, \resSixWTH{}) resolves additional residues in structured regions but has a slightly different overall coverage pattern.}

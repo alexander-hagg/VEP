@@ -1279,6 +1279,7 @@ def generate_wilcoxon_table(records: list, output_path: Path):
         " Significant improvements ($p<0.05$, $\\Delta \\bar{F}_1>0$) are shown in bold;"
         " significant degradations are italicised.}}",
         "  \\label{tab:wilcoxon}",
+        "  \\resizebox{\\textwidth}{!}{%",
         "  \\begin{tabular}{lrrrrrrrrrr}",
         "    \\toprule",
         "    & \\multicolumn{2}{c}{Ordinal} & \\multicolumn{2}{c}{One-hot}"
@@ -1341,7 +1342,8 @@ def generate_wilcoxon_table(records: list, output_path: Path):
 
     lines.extend([
         "    \\bottomrule",
-        "  \\end{tabular}",
+        "  \\end{tabular}%",
+        "  }",
         "\\end{table*}",
         "",
     ])

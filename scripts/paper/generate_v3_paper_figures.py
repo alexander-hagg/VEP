@@ -90,9 +90,10 @@ ENCODING_LABELS = {
     "onehot": "OneHot",
     "fullseq": "FullSeq",
     "combined": "Features",
+    "combined_no_physchem": "No-PhysChem",
 }
 
-ENCODING_ORDER = ["ordinal", "onehot", "fullseq", "combined"]
+ENCODING_ORDER = ["ordinal", "onehot", "fullseq", "combined", "combined_no_physchem"]
 
 CLASS_LABELS = ["LoF", "NnE", "GoF"]
 
@@ -107,6 +108,7 @@ ENCODING_COLORS = {
     "onehot": "#D55E00",
     "fullseq": "#009E73",
     "combined": "#CC79A7",
+    "combined_no_physchem": "#F0E442",
 }
 
 
@@ -153,6 +155,16 @@ def discover_v3_species_dirs(base_dir, pdbs=None, tag="v3_hpc_species_ssp"):
             else:
                 print(f"  WARNING: {enc_dir} not found, skipping")
 
+        # Special case: NoPhysChem layout.  These directories use the
+        # ``v3_hpc`` tag (not ``v3_hpc_species_ssp``) and a single
+        # results.csv per seed-group directory holding all 10 models::
+        #     {pdb_dir}/v3_hpc_no_physchem_seeds{start}_{end}/results.csv
+        if not has_results:
+            for nd in sorted(pdb_dir.glob("v3_hpc_no_physchem_seeds*")):
+                if (nd / "results.csv").exists():
+                    has_results = True
+                    break
+
         if has_results:
             dirs.append((pdb, pdb_dir))
 
@@ -197,6 +209,15 @@ def discover_v3_species_model_dirs(base_dir, pdbs=None, tag="v3_hpc_species_ssp"
                     break
             if has_results:
                 break
+
+        # Special case: NoPhysChem layout (single CSV holds all 10 models,
+        # uses the ``v3_hpc`` tag rather than ``v3_hpc_species_ssp``)::
+        #     {pdb_dir}/v3_hpc_no_physchem_seeds{start}_{end}/results.csv
+        if not has_results:
+            for nd in sorted(pdb_dir.glob("v3_hpc_no_physchem_seeds*")):
+                if (nd / "results.csv").exists():
+                    has_results = True
+                    break
 
         if has_results:
             dirs.append((pdb, pdb_dir))
@@ -253,7 +274,47 @@ def _load_combined_v3_species_results(pdb_dir, tag="v3_hpc_species_ssp"):
                 dfs.append(df_enc)
             print(f"  Loaded {len(df_enc)} rows from {enc_dir.name}")
         else:
-            print(f"  WARNING: {csv_path} not found, skipping encoding '{enc}'")
+            # Fall back to the per-(model, encoding, seed-group) layout::
+            #     {pdb_dir}/{tag}_{encoding}_{model}[_seeds{start}_{end}]/results.csv
+            # In this dataset the four main encodings are stored in this
+            # layout, so the per-encoding loader must handle it too — the
+            # PDB may still have been selected here because of the
+            # NoPhysChem directories alone.
+            model_dir_frames = []
+            for md in sorted(pdb_dir.glob(f"{tag}_{enc}_*")):
+                md_csv = md / "results.csv"
+                if not md_csv.exists():
+                    continue
+                df_md = pd.read_csv(md_csv)
+                if df_md.empty:
+                    continue
+                df_md["encoding"] = enc
+                model_dir_frames.append(df_md)
+            if model_dir_frames:
+                n_rows = sum(len(f) for f in model_dir_frames)
+                dfs.append(pd.concat(model_dir_frames, ignore_index=True))
+                print(f"  Loaded {n_rows} rows from {len(model_dir_frames)} "
+                      f"per-model dirs for '{enc}'")
+            else:
+                print(f"  WARNING: {csv_path} not found, skipping encoding '{enc}'")
+
+    # Special case: NoPhysChem.  A single results.csv per seed-group
+    # directory contains ALL 10 models (encoding = "combined_no_physchem");
+    # concatenate every seed-group directory found.
+    np_frames = []
+    for nd in sorted(pdb_dir.glob("v3_hpc_no_physchem_seeds*")):
+        csv_path = nd / "results.csv"
+        if not csv_path.exists():
+            print(f"  WARNING: {csv_path} not found, skipping {nd.name}")
+            continue
+        df_np = pd.read_csv(csv_path)
+        if df_np.empty:
+            continue
+        df_np["encoding"] = "combined_no_physchem"
+        np_frames.append(df_np)
+        print(f"  Loaded {len(df_np)} rows from {nd.name} (NoPhysChem, all models)")
+    if np_frames:
+        dfs.append(pd.concat(np_frames, ignore_index=True))
 
     if not dfs:
         return pd.DataFrame()
@@ -320,15 +381,30 @@ def _load_combined_v3_species_model_results(pdb_dir, tag="v3_hpc_species_ssp"):
             grouped_dfs[key].append(df_enc)
             print(f"  Loaded {len(df_enc)} rows from {md.name} (model={model_name})")
 
-    if not grouped_dfs:
-        return pd.DataFrame()
-
     # Concatenate within each (encoding, model) group, then across all groups.
     all_frames = []
     for (enc, model_name), frames in sorted(grouped_dfs.items()):
         combined_model = pd.concat(frames, ignore_index=True)
         combined_model["encoding"] = enc
         all_frames.append(combined_model)
+
+    # Special case: NoPhysChem.  A single results.csv per seed-group directory
+    # contains ALL 10 models (encoding = "combined_no_physchem"); the directory
+    # uses the ``v3_hpc`` tag rather than ``v3_hpc_species_ssp``.
+    for nd in sorted(pdb_dir.glob("v3_hpc_no_physchem_seeds*")):
+        csv_path = nd / "results.csv"
+        if not csv_path.exists():
+            print(f"  WARNING: {csv_path} not found, skipping {nd.name}")
+            continue
+        df_np = pd.read_csv(csv_path)
+        if df_np.empty:
+            continue
+        df_np["encoding"] = "combined_no_physchem"
+        all_frames.append(df_np)
+        print(f"  Loaded {len(df_np)} rows from {nd.name} (NoPhysChem, all models)")
+
+    if not all_frames:
+        return pd.DataFrame()
 
     combined = pd.concat(all_frames, ignore_index=True)
 
@@ -874,11 +950,11 @@ def _fig_per_class_f1_grouped_best_model(all_data, output_dir):
         df = all_data[pdb]["results_df"]
         best_models = _best_model_per_encoding(df)
 
-        fig, axes = plt.subplots(1, len(ENCODING_ORDER),
-                                 figsize=(5 * len(ENCODING_ORDER), 4.5), squeeze=False)
+        fig, axes = plt.subplots(len(ENCODING_ORDER), 1,
+                                 figsize=(6, 14), squeeze=False)
 
         for ei, enc in enumerate(ENCODING_ORDER):
-            ax = axes[0][ei]
+            ax = axes[ei][0]
             model = best_models.get(enc)
             if model is None:
                 ax.text(0.5, 0.5, "No data", ha="center", va="center", transform=ax.transAxes)
@@ -952,14 +1028,16 @@ def _fig_per_class_f1_grouped_best_model(all_data, output_dir):
             ax.set_ylabel("F1 Score")
             ax.set_title(f"{ENCODING_LABELS.get(enc, enc)}\nbest: {MODEL_LABELS.get(model, model)}",
                          fontsize=9)
-            ax.legend(fontsize=8, loc="upper center", bbox_to_anchor=(0.5, -0.08), ncol=2)
+            # Legend inside each subplot (vertical stacking leaves no room below)
+            ax.legend(fontsize=7, loc="upper right", framealpha=0.9)
             ax.set_ylim(0, 1.15)
 
         fig.suptitle(
             f"Per-Class F1 (Best Model per Encoding) — {PDB_LABELS.get(pdb, pdb)}\n"
             "Best = highest macro ΔF1 (mixed − human-only)",
-            fontsize=10, y=1.02)
-        fig.tight_layout(rect=[0, 0, 1, 0.93])
+            fontsize=10, y=0.995)
+        fig.tight_layout(rect=[0, 0, 1, 0.97])
+        fig.subplots_adjust(hspace=0.55)
         _save_fig(fig, output_dir, f"per_class_f1_best_model_{pdb}")
         plt.close(fig)
 
@@ -1080,9 +1158,18 @@ def _fig_per_class_f1_grouped_all_three(all_data, output_dir):
 def _fig_encoding_comparison(all_data, output_dir):
     """Per-class encoding-vs-encoding Wilcoxon significance matrix.
 
-    For each functional class (LoF, NnE, GoF), produces a 4×4 heatmap
-    of pairwise encoding comparisons using paired Wilcoxon signed-rank
-    tests.  Tests are paired on ``(model, seed, fold, condition)``.
+    For each functional class (LoF, NnE, GoF), produces an
+    ``n_enc × n_enc`` heatmap (``n_enc = len(ENCODING_ORDER)``) of
+    pairwise encoding comparisons using paired Wilcoxon signed-rank
+    tests.
+
+    Runs are paired on ``(model, fold, condition)`` plus the ordinal
+    position of the outer-CV seed within each ``(model, encoding,
+    condition)`` group.  The raw seed values are deliberately *not* used
+    as a pairing key because the No-PhysChem encoding was run with an
+    independently generated seed set whose values do not overlap the
+    other four encodings; pairing on the raw seed would leave every
+    No-PhysChem comparison blank.
 
     The lower triangle shows the mean ΔF1 (row - column encoding).
     The upper triangle shows significance stars.
@@ -1090,11 +1177,24 @@ def _fig_encoding_comparison(all_data, output_dir):
     """
     pdbs_order = ["6BQN", "6WTH", "6WTH_6BQN"]
     n_enc = len(ENCODING_ORDER)
+    n_pairs = n_enc * (n_enc - 1) // 2
 
     for pdb in pdbs_order:
         if pdb not in all_data:
             continue
-        df = all_data[pdb]["results_df"]
+        df = all_data[pdb]["results_df"].copy()
+
+        # No-PhysChem was run with an independently generated set of outer-CV
+        # seeds, so its raw ``seed`` values do not overlap those of the other
+        # four encodings.  Pair runs by the ordinal position of the seed
+        # within each (model, encoding, condition) group instead, so that
+        # every encoding (including No-PhysChem) participates in the matrix.
+        df["seed_idx"] = (
+            df.groupby(["model", "encoding", "condition"])["seed"]
+            .rank(method="first")
+            .astype(int)
+            - 1
+        )
 
         fig, axes = plt.subplots(
             1, len(CLASS_LABELS),
@@ -1105,7 +1205,7 @@ def _fig_encoding_comparison(all_data, output_dir):
         for ci, cls_label in enumerate(CLASS_LABELS):
             ax = axes[0][ci]
 
-            # Build the 4×4 matrix: (row_enc_idx, col_enc_idx)
+            # Build the n_enc × n_enc matrix: (row_enc_idx, col_enc_idx)
             delta_mean = np.full((n_enc, n_enc), np.nan)
             p_val_mat = np.full((n_enc, n_enc), np.nan)
 
@@ -1118,14 +1218,16 @@ def _fig_encoding_comparison(all_data, output_dir):
                     if ri == ci2:
                         continue
 
-                    # Compare enc_row vs enc_col: same (model, seed, fold, condition)
+                    # Compare enc_row vs enc_col: same (model, seed_idx, fold, condition)
                     rows = df[df["encoding"] == enc_row].copy()
                     cols = df[df["encoding"] == enc_col].copy()
 
-                    # Merge on (model, seed, fold, condition) to get paired rows
+                    # Merge on the normalised pairing keys to get paired rows.
+                    # ``seed_idx`` (ordinal seed position) replaces the raw
+                    # ``seed`` because No-PhysChem used a disjoint seed set.
                     merged = pd.merge(
                         rows, cols,
-                        on=["model", "seed", "fold", "condition"],
+                        on=["model", "seed_idx", "fold", "condition"],
                         suffixes=("_row", "_col"),
                     )
                     if len(merged) < 2:
@@ -1165,7 +1267,7 @@ def _fig_encoding_comparison(all_data, output_dir):
                 for ci2 in range(n_enc):
                     if ri == ci2:
                         ax.text(ci2, ri, ENCODING_LABELS.get(ENCODING_ORDER[ri], ""),
-                                ha="center", va="center", fontsize=8, fontweight="bold",
+                                ha="center", va="center", fontsize=7, fontweight="bold",
                                 color="black")
                     elif ri < ci2:
                         # Upper triangle: significance stars
@@ -1189,9 +1291,10 @@ def _fig_encoding_comparison(all_data, output_dir):
                                     fontsize=7, color=color)
 
             ax.set_xticks(range(n_enc))
-            ax.set_xticklabels([ENCODING_LABELS.get(e, "") for e in ENCODING_ORDER], fontsize=8)
+            ax.set_xticklabels([ENCODING_LABELS.get(e, "") for e in ENCODING_ORDER],
+                               fontsize=7, rotation=30, ha="right")
             ax.set_yticks(range(n_enc))
-            ax.set_yticklabels([ENCODING_LABELS.get(e, "") for e in ENCODING_ORDER], fontsize=8)
+            ax.set_yticklabels([ENCODING_LABELS.get(e, "") for e in ENCODING_ORDER], fontsize=7)
             ax.set_title(f"{cls_label} — Encoding Comparison", fontsize=10)
 
             cbar = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
@@ -1200,7 +1303,7 @@ def _fig_encoding_comparison(all_data, output_dir):
         fig.suptitle(
             f"Encoding-Wise Comparison — {PDB_LABELS.get(pdb, pdb)}\n"
             "Upper: Wilcoxon significance  |  Lower: mean ΔF1 (row − col)\n"
-            "(*p<0.05, **p<0.01, ***p<0.001; Bonferroni: α'=0.05/6≈0.0083 for 6 pairs)",
+            f"(*p<0.05, **p<0.01, ***p<0.001; Bonferroni: α'=0.05/{n_pairs}≈{0.05/n_pairs:.4f} for {n_pairs} pairs)",
             fontsize=10, y=1.08)
         fig.tight_layout()
         _save_fig(fig, output_dir, f"encoding_comparison_{pdb}")

@@ -724,3 +724,69 @@ as the reference truth.
 | Statistics | Not shown | Extensive Wilcoxon | Keep; add effect size §6.3 |
 | Aggregate macro-F₁ | "basically random guesser" | "no systematic improvement" | §1.4, §7.1 |
 | Clinical readiness | "not good enough for clinical use" | Not stated | §7.5 |
+
+---
+
+## 11. No-PhysChem / Structure-Sensitivity Manuscript Changes (Implemented)
+
+> ✅ **Done** — implemented in [`paper/paper.tex`](paper/paper.tex) from the
+> proposals in [`paper/CHANGES.tex`](paper/CHANGES.tex). User decisions:
+> (1) implement the changes; (2) the new table goes in the Supporting
+> Information; (3) the new subsection covers **both** the Features and
+> No-PhysChem encodings.
+
+### 11.1 §3.2 — No-PhysChem nuance added
+- **What**: Appended a nuance sentence to the "Omitting Physicochemical Features
+  Improves the Best Configurations" paragraph: No-PhysChem achieves the highest
+  Macro $\Delta F_1$ on 6BQN (+0.112) and 6WTH (+0.124) but is comparable to the
+  full Features encoding on the hybrid 6WTH+6BQN template (+0.087 vs +0.084),
+  so the benefit is most pronounced for single-structure templates.
+- **Also**: Promoted the former `\paragraph{}` to a `\subsection{}` so the
+  Results numbering matches the target structure in [`CHANGES.tex`](paper/CHANGES.tex).
+
+### 11.2 New §3.4 — Structure-Dependent Encoding Sensitivity
+- **What**: Inserted a new `\subsection{Structure-Dependent Encoding
+  Sensitivity}` (label `sec:structure-sensitivity`) after §3.3 and before the
+  Statistical Reliability subsection. It covers **both** encodings:
+  - **Features**: best model varies by template (SVM-RBF on 6BQN/6WTH, KNN on
+    6WTH+6BQN); hybrid gives the largest NnE gain (+0.122), 6BQN the largest GoF
+    gain (+0.077), 6WTH the largest LoF gain (+0.205).
+  - **No-PhysChem**: strongest structure sensitivity; LoF $\Delta F_1$ = +0.239
+    on 6WTH (largest single-class gain), GoF gain drops to +0.017 on 6WTH+6BQN;
+    highest Macro $\Delta F_1$ on 6BQN (+0.112) and 6WTH (+0.124).
+- **Figure**: Added a `figure*` with the three regenerated
+  `per_class_f1_best_model_{6BQN,6WTH,6WTH_6BQN}.pdf` panels (these files
+  existed but were not previously referenced in the manuscript).
+
+### 11.3 Renumbered subsequent subsections
+- `\paragraph{Statistical Reliability.}` → `\subsection{Statistical Reliability}`
+  (now §3.5).
+- `\paragraph{Encoding Summary.}` → `\subsection{Encoding Comparison}`
+  (now §3.6).
+
+### 11.4 Supporting Information — new table
+- Added `\section*{Encoding Comparison Across Protein Templates}` to the SI,
+  containing the descriptive `\item` entry and
+  `\input{tables/no_physchem_comparison}`.
+
+### 11.5 Figure caption updated
+- The new `per_class_f1_best_model` figure caption now reads "five encodings:
+  Ordinal, OneHot, FullSeq, Features, and No-PhysChem" (was four encodings).
+
+### 11.6 Discussion paragraph added
+- Added a paragraph to the Discussion on template-dependent structural feature
+  quality, the hybrid 6WTH+6BQN model providing the most transferable features
+  for NnE, and the practical implication that template selection should be
+  treated as a design variable.
+
+### 11.7 Notes / deviations
+- The task referred to "§3.4 Statistical Reliability" and "§3.5 Encoding
+  Comparison" as subsections; in the source they were `\paragraph{}`s. They were
+  promoted to `\subsection{}` so the Results numbering matches the target
+  structure. §3.2 was likewise promoted for the same reason.
+- The `per_class_f1_best_model` figures were not referenced anywhere in
+  [`paper/paper.tex`](paper/paper.tex); a new figure environment was added in
+  §3.4 so the updated caption has a home.
+- The `combined_heatmap` caption still says "4 encoding schemes" because that
+  figure was not regenerated with a No-PhysChem panel (only the
+  `per_class_f1_best_model` figures were, per [`CHANGES.tex`](paper/CHANGES.tex)).

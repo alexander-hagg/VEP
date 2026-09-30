@@ -3,6 +3,7 @@
   \small
   \caption{\aha{Mixed vs.\ human-only training: mean change in macro \fone{} ($\Delta \bar{F}_1$) and two-sided Wilcoxon signed-rank $p$-value for each model--encoding combination ($n=10$ seed-averaged pairs per condition; $\alpha=0.05$). Significant improvements ($p<0.05$, $\Delta \bar{F}_1>0$) are shown in bold; significant degradations are italicised.}}
   \label{tab:wilcoxon}
+  \resizebox{\textwidth}{!}{%
   \begin{tabular}{lrrrrrrrrrr}
     \toprule
     & \multicolumn{2}{c}{Ordinal} & \multicolumn{2}{c}{One-hot} & \multicolumn{2}{c}{Full-seq} & \multicolumn{2}{c}{Features} & \multicolumn{2}{c}{No-Physchem} \\
@@ -20,5 +21,6 @@
     CatBoost & \textbf{+0.026} & \textbf{0.000} & \textit{-0.029} & \textit{0.000} & \textbf{+0.027} & \textbf{0.000} & +0.004 & 0.510 & -0.017 & 0.060 \\
     MLP & \textbf{+0.023} & \textbf{0.012} & +0.024 & 0.063 & -0.012 & 0.077 & \textbf{+0.036} & \textbf{0.000} & \textbf{+0.047} & \textbf{0.000} \\
     \bottomrule
-  \end{tabular}
+  \end{tabular}%
+  }
 \end{table*}
