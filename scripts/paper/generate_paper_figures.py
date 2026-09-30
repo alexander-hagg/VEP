@@ -222,8 +222,8 @@ def plot_top_models_bar(df: pd.DataFrame, top_n: int = 6) -> None:
         )
 
     # Baselines
-    ax.axhline(0.328, ls="--", lw=0.8, color="gray", label="Random baseline")
-    ax.axhline(0.206, ls=":", lw=0.8, color="gray", label="Majority baseline")
+    ax.axhline(0.33, ls="--", lw=0.8, color="gray", label="Random baseline")
+    ax.axhline(0.197, ls=":", lw=0.8, color="gray", label="Majority baseline")
 
     ax.set_xticks(x + width)
     ax.set_xticklabels(top["label"].values, fontsize=8)
@@ -264,7 +264,7 @@ def plot_encoding_comparison(df: pd.DataFrame) -> None:
             data=plot_df, x="encoding_label", y=col,
             ax=ax, color="black", size=4, alpha=0.6, jitter=0.15,
         )
-        ax.axhline(0.328, ls="--", lw=0.8, color="gray")
+        ax.axhline(0.33, ls="--", lw=0.8, color="gray")
         ax.set_title(title)
         ax.set_xlabel("")
         ax.set_ylabel(r"Macro $F_1$" if ax == axes[0] else "")
@@ -286,8 +286,8 @@ def plot_mouse_transfer_heatmap(df: pd.DataFrame) -> None:
     pivot.index = [MODEL_LABELS[m] for m in pivot.index]
     pivot.columns = [ENCODING_LABELS[e] for e in pivot.columns]
 
-    # Diverging colormap centred on the random baseline (0.328)
-    random_baseline = 0.328
+    # Diverging colormap centred on the random baseline (0.33)
+    random_baseline = 0.33
     vmin, vmax = 0.15, 0.50
     norm = plt.matplotlib.colors.TwoSlopeNorm(
         vmin=vmin, vcenter=random_baseline, vmax=vmax
@@ -324,8 +324,8 @@ def plot_human_F1_heatmap(df: pd.DataFrame) -> None:
     pivot.index = [MODEL_LABELS[m] for m in pivot.index]
     pivot.columns = [ENCODING_LABELS[e] for e in pivot.columns]
 
-    # Diverging colormap centred on the random baseline (0.328)
-    random_baseline = 0.328
+    # Diverging colormap centred on the random baseline (0.33)
+    random_baseline = 0.33
     vmin, vmax = 0.15, 0.50
     norm = plt.matplotlib.colors.TwoSlopeNorm(
         vmin=vmin, vcenter=random_baseline, vmax=vmax
@@ -370,7 +370,7 @@ def generate_top_results_table(df: pd.DataFrame, top_n: int = 5) -> None:
         r"\caption{Top five model--encoding combinations by macro \fone{}",
         r"  for each training condition, evaluated on human test folds.",
         r"  $\Delta = \text{mixed} - \text{human-only}$.",
-        r"  Baselines: random = 0.328, majority = 0.206.}",
+        r"  Baselines: random = 0.33, majority = 0.197.}",
         r"\label{tab:top_results}",
         r"\sisetup{round-mode=places, round-precision=3}",
         r"\begin{tabular}{llSSS[round-precision=3]S}",

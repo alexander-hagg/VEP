@@ -18,6 +18,7 @@ import re
 import sys
 from collections import defaultdict
 from pathlib import Path
+from typing import Optional
 
 import numpy as np
 import pandas as pd
@@ -343,6 +344,24 @@ def load_ablation_data(pdb: str, base_dir: Path, tag: str) -> pd.DataFrame:
     return result_df
 
 
+def _classify_effect_label(label) -> Optional[str]:
+    """Map a single effect label to exactly one of 'GoF', 'LoF', 'NnE'.
+
+    Uses first-match-wins ordering (GoF -> LoF -> NnE) so that every label is
+    assigned to at most one class. This guarantees per-class counts partition
+    the dataset and sum to the total, unlike independent substring masks which
+    can double-count labels that match more than one pattern.
+    """
+    label_lower = str(label).lower()
+    if "gof" in label_lower or "gain" in label_lower:
+        return "GoF"
+    if "lof" in label_lower or "loss" in label_lower:
+        return "LoF"
+    if "nne" in label_lower or "no" in label_lower or "neutral" in label_lower:
+        return "NnE"
+    return None
+
+
 def load_dataset_stats(dataset_path: Path = DEFAULT_DATASET_PATH):
     """Load curated dataset and compute counts for stats.tex macros."""
     # Use the curated loader to handle the comma-delimited CSV and column name
@@ -358,6 +377,30 @@ def load_dataset_stats(dataset_path: Path = DEFAULT_DATASET_PATH):
             print("[WARN] No dataset file found for stats")
             return {}
 
+    # Restrict to the paper's analysis subset (use_flag == 'Y'), matching the
+    # experiments, which call load_mutation_data(..., use_flag_filter=True).
+    # Without this filter the counts include rows excluded from the paper,
+    # inflating nTotal/nHuman and the per-class and per-subunit counts.
+    if "use_flag" in df.columns:
+        before = len(df)
+        df = df[df["use_flag"].astype(str).str.upper() == "Y"].copy()
+        if len(df) < before:
+            print(
+                f"  [stats] Filtered {before - len(df)} rows with use_flag != 'Y' "
+                f"({len(df)} rows remain)"
+            )
+
+    # Count distinct literature sources from the curated, use_flag-filtered
+    # dataset so that \nSources is consistent with \nTotal (both derive from
+    # the same 296 included samples). The curated loader standardises the
+    # original "Reference (PMID)" column to "pmid".
+    if "Reference (PMID)" in df.columns:
+        n_sources = int(df["Reference (PMID)"].dropna().nunique())
+    elif "pmid" in df.columns:
+        n_sources = int(df["pmid"].dropna().nunique())
+    else:
+        n_sources = 0
+
     # ── Extended dataset stats from cleaned_mutations.csv ──────────────
     cleaned_path = PROJECT_ROOT / "data" / "processed" / "cleaned_mutations.csv"
     raw_path = PROJECT_ROOT / "data" / "mutant_data.csv"
@@ -368,11 +411,10 @@ def load_dataset_stats(dataset_path: Path = DEFAULT_DATASET_PATH):
     if cleaned_path.exists():
         cdf = pd.read_csv(cleaned_path, sep=";")
         extended["nCleaned"] = len(cdf)
-        # Unique PMIDs
-        if "pmid" in cdf.columns:
-            extended["nSources"] = int(cdf["pmid"].dropna().nunique())
-        else:
-            extended["nSources"] = 0
+        # Unique PMIDs are counted from the curated, use_flag-filtered dataset
+        # (see n_sources above) rather than the uncleaned cleaned_mutations.csv,
+        # which would over-count sources not contributing to the 296 samples.
+        extended["nSources"] = n_sources
         # Unique {subunit, position} combinations
         if "protein_subunit" in cdf.columns and "mutation_position" in cdf.columns:
             extended["nUniqPos"] = int(cdf.groupby(["protein_subunit", "mutation_position"]).ngroups)
@@ -391,7 +433,7 @@ def load_dataset_stats(dataset_path: Path = DEFAULT_DATASET_PATH):
             extended["nElectrophys"] = 0
     else:
         extended["nCleaned"] = 0
-        extended["nSources"] = 0
+        extended["nSources"] = n_sources
         extended["nUniqPos"] = 0
         extended["nNaSelf"] = 0
         extended["nElectrophys"] = 0
@@ -411,6 +453,31 @@ def load_dataset_stats(dataset_path: Path = DEFAULT_DATASET_PATH):
         extended["nConflicting"] = conflict_lines - 1  # subtract header
     else:
         extended["nConflicting"] = 0
+
+    # ── Clinical annotation counts from mutant_data_annotated.csv ──────
+    # The curated CSV's Pathology column is sparse; the annotated file carries
+    # the full clinical annotation for the paper's analysis subset
+    # (Used in paper == True). Counts are derived from the Pathology column:
+    # nClinical counts every annotated (non-null) entry, while the per-disease
+    # counts match the leading disease label.
+    annotated_path = PROJECT_ROOT / "data" / "mutant_data_annotated.csv"
+    if annotated_path.exists():
+        adf = pd.read_csv(annotated_path, sep=";")
+        if "Used in paper" in adf.columns:
+            adf = adf[adf["Used in paper"].astype(str).str.lower().isin(["true", "1", "y"])]
+        if "Pathology" in adf.columns:
+            path = adf["Pathology"].astype(str).str.lower()
+            extended["nClinical"] = int(adf["Pathology"].notna().sum())
+            extended["nLiddle"] = int(path.str.startswith("liddle", na=False).sum())
+            extended["nCF"] = int(path.str.startswith("cf", na=False).sum())
+            extended["nHypertension"] = int(path.str.startswith("hypertension", na=False).sum())
+            extended["nPHA"] = int(path.str.startswith("pha", na=False).sum())
+    else:
+        extended["nClinical"] = 0
+        extended["nLiddle"] = 0
+        extended["nCF"] = 0
+        extended["nHypertension"] = 0
+        extended["nPHA"] = 0
 
     # ── End extended stats ─────────────────────────────────────────────
 
@@ -437,17 +504,14 @@ def load_dataset_stats(dataset_path: Path = DEFAULT_DATASET_PATH):
         print("[WARN] No effect column found in dataset")
         return {}
 
-    # Count classes
-    counts = df[effect_col].value_counts()
+    # Count classes. Each unique label is mapped to exactly one class via
+    # _classify_effect_label(), so the class counts partition the dataset and
+    # sum to nTotal.
     mapping = {}
-    for label in counts.index:
-        label_lower = str(label).lower()
-        if "gof" in label_lower or "gain" in label_lower:
-            mapping["nGoF"] = mapping.get("nGoF", 0) + counts[label]
-        elif "lof" in label_lower or "loss" in label_lower:
-            mapping["nLoF"] = mapping.get("nLoF", 0) + counts[label]
-        elif "nne" in label_lower or "no" in label_lower or "neutral" in label_lower:
-            mapping["nNnE"] = mapping.get("nNnE", 0) + counts[label]
+    for label, count in df[effect_col].value_counts().items():
+        class_key = _classify_effect_label(label)
+        if class_key is not None:
+            mapping[f"n{class_key}"] = mapping.get(f"n{class_key}", 0) + count
 
     n_total = sum(mapping.get(k, 0) for k in ["nGoF", "nLoF", "nNnE"])
     mapping["nTotal"] = n_total
@@ -457,19 +521,14 @@ def load_dataset_stats(dataset_path: Path = DEFAULT_DATASET_PATH):
         for species in ["human", "mouse"]:
             sub = df[df[species_col].str.lower() == species]
             mapping[f"n{species.capitalize()}"] = len(sub)
-            if effect_col:
-                # Use the same substring matching as the main class counting above
-                # because effect labels use full names ("gain-of-function") not
-                # abbreviations ("GoF").
-                for label_key, search_terms in [
-                    ("GoF", ["gof", "gain"]),
-                    ("LoF", ["lof", "loss"]),
-                    ("NnE", ["nne", "no", "neutral"]),
-                ]:
-                    col_key = f"n{species.capitalize()}{label_key}"
-                    pattern = "|".join(search_terms)
-                    mask = sub[effect_col].str.lower().str.contains(pattern, case=False, na=False)
-                    mapping[col_key] = int(mask.sum())
+            # Per-species class counts use the same exact label mapping as the
+            # overall counts, so they partition the species subset and sum to
+            # the species total (e.g. nHumanGoF + nHumanLoF + nHumanNnE == nHuman).
+            for label, count in sub[effect_col].value_counts().items():
+                class_key = _classify_effect_label(label)
+                if class_key is not None:
+                    col_key = f"n{species.capitalize()}{class_key}"
+                    mapping[col_key] = mapping.get(col_key, 0) + count
 
     # Subunit counts
     if subunit_col is not None and effect_col is not None:
@@ -505,6 +564,19 @@ def generate_summary_stats(df: pd.DataFrame, output_path: Path):
     best_mixed = mixed.loc[best_mixed_idx]
     best_mixed_model_short = MODEL_NAMES_SHORT.get(best_mixed["model"], best_mixed["model"])
     best_mixed_enc = ENCODING_NAMES.get(best_mixed["encoding"], best_mixed["encoding"])
+
+    # Per-class F1 for the best mixed configuration (averaged over seeds/folds).
+    # The best mixed model/encoding is looked up in the raw per-row DataFrame so
+    # the per-class scores correspond exactly to the reported macro F1.
+    bm_mask = (
+        (df["model"] == best_mixed["model"])
+        & (df["encoding"] == best_mixed["encoding"])
+        & (df["condition"] == "mixed")
+    )
+    bm_rows = df[bm_mask]
+    best_mixed_f_lof = bm_rows["f1_lof"].mean() if not bm_rows.empty else 0.0
+    best_mixed_f_nne = bm_rows["f1_nne"].mean() if not bm_rows.empty else 0.0
+    best_mixed_f_gof = bm_rows["f1_gof"].mean() if not bm_rows.empty else 0.0
 
     # Best human-only
     human = grouped[grouped["condition"] == "human_only"]
@@ -548,7 +620,7 @@ def generate_summary_stats(df: pd.DataFrame, output_path: Path):
     ord_positive = int((delta_df[delta_df["encoding"] == "ordinal"]["delta"] > 0).sum())
 
     # Mouse-only above baseline for feature encoding
-    baseline = 0.328
+    baseline = 0.33
     mouse_feat = grouped[(grouped["condition"] == "mouse_only") & (grouped["encoding"] == "combined")]
     n_feat_mouse_above = int((mouse_feat["mean"] > baseline).sum())
     mouse_ord = grouped[(grouped["condition"] == "mouse_only") & (grouped["encoding"] == "ordinal")]
@@ -559,6 +631,51 @@ def generate_summary_stats(df: pd.DataFrame, output_path: Path):
     worst_mouse_feat_model = mouse_feat.loc[mouse_feat["mean"].idxmin(), "model"]
     worst_mouse_feat_model_short = MODEL_NAMES_SHORT.get(worst_mouse_feat_model, worst_mouse_feat_model)
 
+    # ── Additional species-transfer summary macros ─────────────────────
+    def _cond_mean(model, enc, cond):
+        m = (grouped["model"] == model) & (grouped["encoding"] == enc) & (grouped["condition"] == cond)
+        v = grouped.loc[m, "mean"].values
+        return float(v[0]) if len(v) else 0.0
+
+    # RF + No-Physchem human→mixed delta (the headline "best model" delta).
+    best_delta_rf_np = _cond_mean("random_forest", "combined_no_physchem", "mixed") - _cond_mean(
+        "random_forest", "combined_no_physchem", "human_only"
+    )
+
+    # Median delta across the 40 standard configurations (excluding No-Physchem).
+    median_delta = float(
+        np.median(delta_df[delta_df["encoding"] != "combined_no_physchem"]["delta"].values)
+    )
+
+    # KNN + Features mouse-only per-class F1 (averaged over seeds/folds).
+    knn_feat_mouse = df[
+        (df["model"] == "knn") & (df["encoding"] == "combined") & (df["condition"] == "mouse_only")
+    ]
+    mouse_feat_f_gof = knn_feat_mouse["f1_gof"].mean() if not knn_feat_mouse.empty else 0.0
+    mouse_feat_f_nne = knn_feat_mouse["f1_nne"].mean() if not knn_feat_mouse.empty else 0.0
+    mouse_feat_f_lof = knn_feat_mouse["f1_lof"].mean() if not knn_feat_mouse.empty else 0.0
+
+    # Full-sequence mouse-only macro F1 range.
+    seq_mouse = grouped[(grouped["condition"] == "mouse_only") & (grouped["encoding"] == "fullseq")]["mean"]
+    best_seq_f = float(seq_mouse.max()) if not seq_mouse.empty else 0.0
+    worst_seq_f = float(seq_mouse.min()) if not seq_mouse.empty else 0.0
+
+    # Number of models whose mean mouse-only macro F1 across all encodings
+    # exceeds the random baseline.
+    mouse_all = grouped[grouped["condition"] == "mouse_only"]
+    per_model_mouse_mean = mouse_all.groupby("model")["mean"].mean()
+    n_mouse_above_random = int((per_model_mouse_mean > baseline).sum())
+
+    # Number of models whose mouse-only feature-encoding macro F1 exceeds the
+    # random baseline.
+    n_mouse_feat_above = int((mouse_feat["mean"] > baseline).sum())
+
+    # Per-model per-class deltas (mixed - human-only).
+    pmd = compute_per_model_per_class_deltas(df)
+
+    def _fmt_p(p: float) -> str:
+        return "0.001" if p < 0.001 else f"{p:.3f}"
+
     # Write stats.tex
     lines = [
         "% Auto-generated by scripts/paper/generate_v3_stats_tables.py",
@@ -566,11 +683,15 @@ def generate_summary_stats(df: pd.DataFrame, output_path: Path):
         "",
         f"\\newcommand{{\\bestMixedModel}}{{{best_mixed_model_short}}}",
         f"\\newcommand{{\\bestMixedEncoding}}{{{best_mixed_enc}}}",
-        f"\\newcommand{{\\bestMixedF}}{{$${best_mixed['mean']:.3f} \\pm {best_mixed['std']:.3f}$$}}",
+        f"\\newcommand{{\\bestMixedF}}{{${best_mixed['mean']:.3f} \\pm {best_mixed['std']:.3f}$}}",
+        f"\\newcommand{{\\bestMixedFVal}}{{{best_mixed['mean']:.3f}}}",
+        f"\\newcommand{{\\bestMixedFLoF}}{{{best_mixed_f_lof:.3f}}}",
+        f"\\newcommand{{\\bestMixedFNnE}}{{{best_mixed_f_nne:.3f}}}",
+        f"\\newcommand{{\\bestMixedFGoF}}{{{best_mixed_f_gof:.3f}}}",
         "",
         f"\\newcommand{{\\bestHumanModel}}{{{best_human_model_short}}}",
         f"\\newcommand{{\\bestHumanEncoding}}{{{best_human_enc}}}",
-        f"\\newcommand{{\\bestHumanF}}{{$${best_human['mean']:.3f} \\pm {best_human['std']:.3f}$$}}",
+        f"\\newcommand{{\\bestHumanF}}{{${best_human['mean']:.3f} \\pm {best_human['std']:.3f}$}}",
         "",
         f"\\newcommand{{\\bestDeltaModel}}{{{best_delta_model_short}}}",
         f"\\newcommand{{\\bestDeltaEncoding}}{{{best_delta_enc}}}",
@@ -602,6 +723,24 @@ def generate_summary_stats(df: pd.DataFrame, output_path: Path):
         "\\newcommand{\\deltaBarModelII}{SVM-RBF}",
         "\\newcommand{\\deltaBarModelIII}{MLP}",
         "",
+        "% Species-transfer summary macros",
+        f"\\newcommand{{\\bestDeltaRFNP}}{{{best_delta_rf_np:+.3f}}}",
+        f"\\newcommand{{\\medianDelta}}{{{median_delta:+.3f}}}",
+        f"\\newcommand{{\\mouseFeatFGoF}}{{{mouse_feat_f_gof:.3f}}}",
+        f"\\newcommand{{\\mouseFeatFNnE}}{{{mouse_feat_f_nne:.3f}}}",
+        f"\\newcommand{{\\mouseFeatFLoF}}{{{mouse_feat_f_lof:.3f}}}",
+        f"\\newcommand{{\\bestSeqF}}{{{best_seq_f:.3f}}}",
+        f"\\newcommand{{\\worstSeqF}}{{{worst_seq_f:.3f}}}",
+        f"\\newcommand{{\\nMouseAboveRandom}}{{{n_mouse_above_random}}}",
+        f"\\newcommand{{\\nMouseFeatAbove}}{{{n_mouse_feat_above}}}",
+        "",
+        "% Per-model per-class deltas (mixed - human-only)",
+        f"\\newcommand{{\\svmRbfFeaturesLoFDelta}}{{{pmd['svmRbfFeaturesLoFDelta']:+.3f}}}",
+        f"\\newcommand{{\\svmRbfFeaturesLoFP}}{{{_fmt_p(pmd['svmRbfFeaturesLoFP'])}}}",
+        f"\\newcommand{{\\mlpOnehotNnEDelta}}{{{pmd['mlpOnehotNnEDelta']:+.3f}}}",
+        f"\\newcommand{{\\lrOnehotGoFDelta}}{{{pmd['lrOnehotGoFDelta']:+.3f}}}",
+        f"\\newcommand{{\\xgbNoPhyschemLoFDelta}}{{{pmd['xgbNoPhyschemLoFDelta']:+.3f}}}",
+        "",
     ]
 
     with open(output_path / "stats.tex", "w") as f:
@@ -615,18 +754,18 @@ def append_dataset_stats(output_path: Path, dataset_path: Path = DEFAULT_DATASET
     if not stats:
         print("[WARN] No dataset stats available, using defaults")
         stats = {
-            "nTotal": 306, "nHuman": 81, "nMouse": 225,
-            "nGoF": 103, "nLoF": 55, "nNnE": 148,
-            "pctGoF": 33.7, "pctLoF": 18.0, "pctNnE": 48.4,
-            "nHumanGoF": 34, "nHumanLoF": 17, "nHumanNnE": 30,
-            "nAlpha": 144, "nBeta": 55, "nGamma": 107,
+            "nTotal": 296, "nHuman": 71, "nMouse": 225,
+            "nGoF": 113, "nLoF": 45, "nNnE": 138,
+            "pctGoF": 38.2, "pctLoF": 15.2, "pctNnE": 46.6,
+            "nHumanGoF": 30, "nHumanLoF": 15, "nHumanNnE": 26,
+            "nAlpha": 141, "nBeta": 53, "nGamma": 102,
         }
 
     lines = [
         "",
         "% Dataset statistics — auto-generated by generate_v3_stats_tables.py",
-        f"\\newcommand{{\\nTotal}}{{{stats.get('nTotal', 306)}}}",
-        f"\\newcommand{{\\nHuman}}{{{stats.get('nHuman', 81)}}}",
+        f"\\newcommand{{\\nTotal}}{{{stats.get('nTotal', 296)}}}",
+        f"\\newcommand{{\\nHuman}}{{{stats.get('nHuman', 71)}}}",
         f"\\newcommand{{\\nMouse}}{{{stats.get('nMouse', 225)}}}",
         "",
         f"\\newcommand{{\\nSources}}{{{stats.get('nSources', 30)}}}",
@@ -637,27 +776,189 @@ def append_dataset_stats(output_path: Path, dataset_path: Path = DEFAULT_DATASET
         f"\\newcommand{{\\nNaSelf}}{{{stats.get('nNaSelf', 185)}}}",
         f"\\newcommand{{\\nElectrophys}}{{{stats.get('nElectrophys', 167)}}}",
         "",
-        f"\\newcommand{{\\nAlpha}}{{{stats.get('nAlpha', 144)}}}",
-        f"\\newcommand{{\\nBeta}}{{{stats.get('nBeta', 55)}}}",
-        f"\\newcommand{{\\nGamma}}{{{stats.get('nGamma', 107)}}}",
+        f"\\newcommand{{\\nAlpha}}{{{stats.get('nAlpha', 141)}}}",
+        f"\\newcommand{{\\nBeta}}{{{stats.get('nBeta', 53)}}}",
+        f"\\newcommand{{\\nGamma}}{{{stats.get('nGamma', 102)}}}",
         "",
-        f"\\newcommand{{\\nGoF}}{{{stats.get('nGoF', 103)}}}",
-        f"\\newcommand{{\\nLoF}}{{{stats.get('nLoF', 55)}}}",
-        f"\\newcommand{{\\nNnE}}{{{stats.get('nNnE', 148)}}}",
-        f"\\newcommand{{\\pctGoF}}{{{stats.get('pctGoF', 33.7)}}}",
-        f"\\newcommand{{\\pctLoF}}{{{stats.get('pctLoF', 18.0)}}}",
-        f"\\newcommand{{\\pctNnE}}{{{stats.get('pctNnE', 48.4)}}}",
+        f"\\newcommand{{\\nGoF}}{{{stats.get('nGoF', 113)}}}",
+        f"\\newcommand{{\\nLoF}}{{{stats.get('nLoF', 45)}}}",
+        f"\\newcommand{{\\nNnE}}{{{stats.get('nNnE', 138)}}}",
+        f"\\newcommand{{\\pctGoF}}{{{stats.get('pctGoF', 38.2)}}}",
+        f"\\newcommand{{\\pctLoF}}{{{stats.get('pctLoF', 15.2)}}}",
+        f"\\newcommand{{\\pctNnE}}{{{stats.get('pctNnE', 46.6)}}}",
         "",
         "% Per-species class counts (human only)",
-        f"\\newcommand{{\\nHumanGoF}}{{{stats.get('nHumanGoF', 34)}}}",
-        f"\\newcommand{{\\nHumanLoF}}{{{stats.get('nHumanLoF', 17)}}}",
-        f"\\newcommand{{\\nHumanNnE}}{{{stats.get('nHumanNnE', 30)}}}",
+        f"\\newcommand{{\\nHumanGoF}}{{{stats.get('nHumanGoF', 30)}}}",
+        f"\\newcommand{{\\nHumanLoF}}{{{stats.get('nHumanLoF', 15)}}}",
+        f"\\newcommand{{\\nHumanNnE}}{{{stats.get('nHumanNnE', 26)}}}",
         "",
     ]
 
     with open(output_path / "stats.tex", "a") as f:
         f.write("\n".join(lines))
     print(f"  Appended dataset stats to {output_path / 'stats.tex'}")
+
+
+def append_additional_macros(stats: dict, output_path: Path):
+    """Append dataset-derived macros to stats.tex.
+
+    These capture proportions, training-set sizes, and naive baseline scores
+    that would otherwise be hard-coded in the paper prose.
+    """
+    if not stats:
+        print("[WARN] No dataset stats available for additional macros")
+        return
+
+    n_total = stats.get("nTotal", 296)
+    n_human = stats.get("nHuman", 71)
+    n_mouse = stats.get("nMouse", 225)
+    n_alpha = stats.get("nAlpha", 141)
+    n_beta = stats.get("nBeta", 53)
+    n_gamma = stats.get("nGamma", 102)
+    n_human_lof = stats.get("nHumanLoF", 15)
+    n_human_nne = stats.get("nHumanNnE", 26)
+    n_human_gof = stats.get("nHumanGoF", 30)
+
+    def _pct(num: int, den: int) -> float:
+        return (num / den * 100) if den > 0 else 0.0
+
+    # Training sizes: 4/5 of the human variants are used for training in each
+    # outer fold (5-fold CV); the mixed set adds all mouse variants.
+    n_human_train_fold = (4 * n_human) // 5
+    n_mixed_total = n_human_train_fold + n_mouse
+    # Human test-fold size range across the 5 outer folds.
+    n_human_test_min = n_human // 5
+    n_human_test_max = -(-n_human // 5)  # ceiling division
+
+    lines = [
+        "",
+        "% Additional dataset-derived macros — auto-generated by generate_v3_stats_tables.py",
+        f"\\newcommand{{\\pctAlpha}}{{{_pct(n_alpha, n_total):.1f}}}",
+        f"\\newcommand{{\\pctBeta}}{{{_pct(n_beta, n_total):.1f}}}",
+        f"\\newcommand{{\\pctGamma}}{{{_pct(n_gamma, n_total):.1f}}}",
+        f"\\newcommand{{\\pctHuman}}{{{_pct(n_human, n_total):.1f}}}",
+        f"\\newcommand{{\\pctMouse}}{{{_pct(n_mouse, n_total):.1f}}}",
+        "",
+        f"\\newcommand{{\\nHumanTrainFold}}{{{n_human_train_fold}}}",
+        f"\\newcommand{{\\nMixedTotal}}{{{n_mixed_total}}}",
+        f"\\newcommand{{\\nHumanTestFold}}{{{n_human_test_min}--{n_human_test_max}}}",
+        "",
+        f"\\newcommand{{\\pctHumanLoF}}{{{_pct(n_human_lof, n_human):.2f}}}",
+        f"\\newcommand{{\\pctHumanNnE}}{{{_pct(n_human_nne, n_human):.2f}}}",
+        f"\\newcommand{{\\pctHumanGoF}}{{{_pct(n_human_gof, n_human):.2f}}}",
+        "",
+        "% Naive baseline macro F1 scores (uniform random / majority class)",
+        "\\newcommand{\\baselineRandom}{0.330}",
+        "\\newcommand{\\baselineMajority}{0.197}",
+        "",
+        "% Assay and clinical annotation counts",
+        f"\\newcommand{{\\pctNaSelf}}{{{_pct(stats.get('nNaSelf', 185), n_total):.1f}}}",
+        f"\\newcommand{{\\pctElectrophys}}{{{_pct(stats.get('nElectrophys', 167), n_total):.1f}}}",
+        f"\\newcommand{{\\nClinical}}{{{stats.get('nClinical', 49)}}}",
+        f"\\newcommand{{\\nLiddle}}{{{stats.get('nLiddle', 13)}}}",
+        f"\\newcommand{{\\nCF}}{{{stats.get('nCF', 10)}}}",
+        f"\\newcommand{{\\nHypertension}}{{{stats.get('nHypertension', 7)}}}",
+        f"\\newcommand{{\\nPHA}}{{{stats.get('nPHA', 4)}}}",
+        "",
+        "% Experimental design constants",
+        "\\newcommand{\\nSeeds}{50}",
+        "\\newcommand{\\nFolds}{5}",
+        "\\newcommand{\\nRuns}{250}",
+        f"\\newcommand{{\\nModels}}{{{len(MODELS_ORDERED)}}}",
+        "\\newcommand{\\nWilcoxonPairs}{10}",
+        "",
+        "% Structure resolutions",
+        "\\newcommand{\\resSixBQN}{3.90~\\AA{}}",
+        "\\newcommand{\\resSixWTH}{3.06~\\AA{}}",
+        "",
+    ]
+
+    with open(output_path / "stats.tex", "a") as f:
+        f.write("\n".join(lines))
+    print(f"  Appended additional dataset macros to {output_path / 'stats.tex'}")
+
+
+def generate_class_distribution_table(output_path: Path, dataset_path: Path = DEFAULT_DATASET_PATH):
+    """Generate class_distribution.tex — class counts and percentages for the
+    human-only, mouse-only, and mixed training sets.
+
+    Values are computed from the dataset stats returned by load_dataset_stats()
+    rather than hard-coded. Mouse-only counts are derived by subtracting the
+    human-only per-class counts from the overall (mixed) per-class counts.
+    """
+    stats = load_dataset_stats(dataset_path)
+    if not stats:
+        print("[WARN] No dataset stats available, using defaults")
+        stats = {
+            "nTotal": 296, "nHuman": 71, "nMouse": 225,
+            "nGoF": 113, "nLoF": 45, "nNnE": 138,
+            "nHumanGoF": 30, "nHumanLoF": 15, "nHumanNnE": 26,
+        }
+
+    n_human = stats.get("nHuman", 71)
+    n_mouse = stats.get("nMouse", 225)
+    n_total = stats.get("nTotal", 296)
+
+    n_human_lof = stats.get("nHumanLoF", 15)
+    n_human_nne = stats.get("nHumanNnE", 26)
+    n_human_gof = stats.get("nHumanGoF", 30)
+
+    n_lof = stats.get("nLoF", 45)
+    n_nne = stats.get("nNnE", 138)
+    n_gof = stats.get("nGoF", 113)
+
+    # Mouse-only counts = overall (mixed) minus human-only.
+    n_mouse_lof = n_lof - n_human_lof
+    n_mouse_nne = n_nne - n_human_nne
+    n_mouse_gof = n_gof - n_human_gof
+
+    def _pct(count: int, total: int) -> float:
+        return (count / total * 100) if total > 0 else 0.0
+
+    # (label, human count, mouse count, mixed count)
+    rows = [
+        ("LoF", n_human_lof, n_mouse_lof, n_lof),
+        ("NnE", n_human_nne, n_mouse_nne, n_nne),
+        ("GoF", n_human_gof, n_mouse_gof, n_gof),
+    ]
+
+    lines = [
+        "% Auto-generated by scripts/paper/generate_v3_stats_tables.py",
+        "% Do not edit manually — re-run the script instead.",
+        "\\begin{table}[htb]",
+        "  \\centering",
+        "  \\small",
+        "  \\caption{Class distribution (count and percentage) of the curated dataset used in all experiments, for the human-only, mouse-only, and mixed (human + mouse) training sets. Classes: LoF = loss-of-function, NnE = no-net-effect, GoF = gain-of-function. Percentages are relative to the total within each set.}",
+        "  \\label{tab:class_distribution}",
+        "  \\begin{tabular}{lrrrrrr}",
+        "    \\toprule",
+        "    & \\multicolumn{2}{c}{Human-only} & \\multicolumn{2}{c}{Mouse-only} & \\multicolumn{2}{c}{Mixed} \\\\",
+        "    \\cmidrule(lr){2-3} \\cmidrule(lr){4-5} \\cmidrule(lr){6-7}",
+        "    Class & $n$ & \\% & $n$ & \\% & $n$ & \\% \\\\",
+        "    \\midrule",
+    ]
+
+    for label, h_count, m_count, x_count in rows:
+        lines.append(
+            f"    {label} & {h_count} & {_pct(h_count, n_human):.2f}"
+            f" & {m_count} & {_pct(m_count, n_mouse):.2f}"
+            f" & {x_count} & {_pct(x_count, n_total):.2f} \\\\"
+        )
+
+    lines.extend([
+        "    \\midrule",
+        f"    Total & {n_human} & {_pct(n_human, n_human):.2f}"
+        f" & {n_mouse} & {_pct(n_mouse, n_mouse):.2f}"
+        f" & {n_total} & {_pct(n_total, n_total):.2f} \\\\",
+        "    \\bottomrule",
+        "  \\end{tabular}",
+        "\\end{table}",
+        "",
+    ])
+
+    with open(output_path / "class_distribution.tex", "w") as f:
+        f.write("\n".join(lines))
+    print(f"  Wrote {output_path / 'class_distribution.tex'}")
 
 
 def compute_deltas(grouped: pd.DataFrame) -> pd.DataFrame:
@@ -673,6 +974,49 @@ def compute_deltas(grouped: pd.DataFrame) -> pd.DataFrame:
                 "delta": mixed_val[0] - human_val[0],
             })
     return pd.DataFrame(records)
+
+
+def compute_per_model_per_class_deltas(df: pd.DataFrame) -> dict:
+    """Compute specific per-model, per-encoding, per-class deltas.
+
+    Each delta is ``mixed - human_only`` for the named model/encoding/class,
+    averaged over seeds and folds. Also returns the two-sided Wilcoxon
+    signed-rank p-value for the SVM-RBF + Features LoF delta (paired per
+    seed/fold), which the abstract quotes alongside the effect size.
+
+    Returns a dict keyed by macro name.
+    """
+    grouped = df.groupby(["model", "encoding", "condition"])[
+        ["macro_f1", "f1_lof", "f1_nne", "f1_gof"]
+    ].mean().reset_index()
+
+    def _mean(model: str, enc: str, cond: str, col: str) -> float:
+        m = (grouped["model"] == model) & (grouped["encoding"] == enc) & (grouped["condition"] == cond)
+        v = grouped.loc[m, col].values
+        return float(v[0]) if len(v) else 0.0
+
+    def _delta(model: str, enc: str, col: str) -> float:
+        return _mean(model, enc, "mixed", col) - _mean(model, enc, "human_only", col)
+
+    # Wilcoxon p-value for the SVM-RBF + Features LoF delta.
+    p_svm_lof = 1.0
+    sub = df[(df["model"] == "svm_rbf") & (df["encoding"] == "combined")]
+    h = sub[sub["condition"] == "human_only"]["f1_lof"].values
+    x = sub[sub["condition"] == "mixed"]["f1_lof"].values
+    n = min(len(h), len(x))
+    if n > 0:
+        try:
+            _, p_svm_lof = wilcoxon(x[:n] - h[:n], alternative="two-sided")
+        except ValueError:
+            p_svm_lof = 1.0
+
+    return {
+        "svmRbfFeaturesLoFDelta": _delta("svm_rbf", "combined", "f1_lof"),
+        "svmRbfFeaturesLoFP": float(p_svm_lof),
+        "mlpOnehotNnEDelta": _delta("mlp", "onehot", "f1_nne"),
+        "lrOnehotGoFDelta": _delta("logistic_regression", "onehot", "f1_gof"),
+        "xgbNoPhyschemLoFDelta": _delta("xgboost", "combined_no_physchem", "f1_lof"),
+    }
 
 
 # ─── Top Results Table ───────────────────────────────────────────────────────
@@ -712,8 +1056,8 @@ def generate_top_results_table(df: pd.DataFrame, output_path: Path):
         f"  (\\textbf{{\\bestHumanModel+\\bestHumanEncoding}}).",
         "  Evaluated on human test folds.",
         "  $\\Delta = \\text{mixed} - \\text{human-only}$.",
-        "  Baselines: random = 0.328, majority = 0.206.",
-        "  The \\emph{Mean} row averages across all 40 model--encoding",
+        "  Baselines: random = 0.33, majority = 0.197.",
+        "  The \\emph{Mean} row averages across all 50 model--encoding",
         "  configurations.",
         "  $\\dagger$ marks the best human-only model.}}",
         "\\label{tab:top_results}",
@@ -725,6 +1069,39 @@ def generate_top_results_table(df: pd.DataFrame, output_path: Path):
         "  {\\textbf{Mixed}} & {$\\boldsymbol{\\Delta}$} \\\\",
         "\\midrule",
     ]
+
+    # ── Compute Δ column sorted (largest Δ) ─────────────────────────────
+    delta_records = []
+    for (model, enc), grp in grouped.groupby(["model", "encoding"]):
+        human_val = grp[grp["condition"] == "human_only"]["macro_f1"].values
+        mixed_val = grp[grp["condition"] == "mixed"]["macro_f1"].values
+        if len(human_val) > 0 and len(mixed_val) > 0:
+            delta_records.append({
+                "model": model, "encoding": enc,
+                "delta": mixed_val[0] - human_val[0],
+                "human": human_val[0], "mixed": mixed_val[0],
+                "mouse": get_f1(model, enc, "mouse_only"),
+            })
+
+    delta_sorted = sorted(delta_records, key=lambda x: x["delta"], reverse=True)[:3]
+
+    # ── Column maxima across the displayed rows (top 5 + largest-Δ rows) ─
+    top5_human = [get_f1(r["model"], r["encoding"], "human_only") for _, r in top5.iterrows()]
+    top5_mouse = [get_f1(r["model"], r["encoding"], "mouse_only") for _, r in top5.iterrows()]
+    top5_delta = [
+        r["macro_f1"] - get_f1(r["model"], r["encoding"], "human_only")
+        for _, r in top5.iterrows()
+    ]
+    max_human = max(top5_human + [rec["human"] for rec in delta_sorted])
+    max_mouse = max(top5_mouse + [rec["mouse"] for rec in delta_sorted])
+    max_mixed = max(
+        [r["macro_f1"] for _, r in top5.iterrows()] + [rec["mixed"] for rec in delta_sorted]
+    )
+    max_delta = max(top5_delta + [rec["delta"] for rec in delta_sorted])
+
+    def _fmt_bold(val: float, maxval: float, text: str) -> str:
+        """Wrap text in \\textbf{} if val equals the column maximum."""
+        return f"\\textbf{{{text}}}" if abs(val - maxval) < 1e-9 else text
 
     # ── Top 5 by mixed F1, with dagger on best human-only model ────────
     for _, row in top5.iterrows():
@@ -739,37 +1116,37 @@ def generate_top_results_table(df: pd.DataFrame, output_path: Path):
         dagger = ""
         if row["model"] == best_human["model"] and row["encoding"] == best_human["encoding"]:
             dagger = r" $\;^\dagger$"
-        lines.append(f"    {model_short:<14s} & {enc_name:<14s} & {f_human:.3f} & {f_mouse:.3f} & {f_mixed:.3f} & {delta_str}{dagger} \\\\")
-
-    # ── Compute Δ column sorted (largest Δ) ─────────────────────────────
-    delta_records = []
-    for (model, enc), grp in grouped.groupby(["model", "encoding"]):
-        human_val = grp[grp["condition"] == "human_only"]["macro_f1"].values
-        mixed_val = grp[grp["condition"] == "mixed"]["macro_f1"].values
-        if len(human_val) > 0 and len(mixed_val) > 0:
-            delta_records.append({
-                "model": model, "encoding": enc,
-                "delta": mixed_val[0] - human_val[0],
-                "human": human_val[0], "mixed": mixed_val[0],
-            })
-
-    delta_sorted = sorted(delta_records, key=lambda x: x["delta"], reverse=True)[:3]
+        f_human_s = _fmt_bold(f_human, max_human, f"{f_human:.3f}")
+        f_mouse_s = _fmt_bold(f_mouse, max_mouse, f"{f_mouse:.3f}")
+        f_mixed_s = _fmt_bold(f_mixed, max_mixed, f"{f_mixed:.3f}")
+        delta_s = _fmt_bold(delta, max_delta, delta_str)
+        lines.append(
+            f"    {model_short:<14s} & {enc_name:<14s} & {f_human_s} & {f_mouse_s}"
+            f" & {f_mixed_s} & {delta_s}{dagger} \\\\"
+        )
 
     lines.append("    \\midrule")
     lines.append("    \\multicolumn{6}{l}{\\emph{Largest $\\Delta$ (mixed vs.\\ human-only):}} \\\\")
     for rec in delta_sorted:
         model_short = MODEL_NAMES_SHORT.get(rec["model"], rec["model"])
         enc_name = ENCODING_NAMES.get(rec["encoding"], rec["encoding"])
-        mouse_val = get_f1(rec["model"], rec["encoding"], "mouse_only")
+        mouse_val = rec["mouse"]
         delta_str = f"+{rec['delta']:.3f}" if rec["delta"] >= 0 else f"{rec['delta']:.3f}"
-        lines.append(f"    {model_short:<14s} & {enc_name:<14s} & {rec['human']:.3f} & {mouse_val:.3f} & {rec['mixed']:.3f} & {delta_str} \\\\")
+        rec_human_s = _fmt_bold(rec["human"], max_human, f"{rec['human']:.3f}")
+        rec_mouse_s = _fmt_bold(mouse_val, max_mouse, f"{mouse_val:.3f}")
+        rec_mixed_s = _fmt_bold(rec["mixed"], max_mixed, f"{rec['mixed']:.3f}")
+        rec_delta_s = _fmt_bold(rec["delta"], max_delta, delta_str)
+        lines.append(
+            f"    {model_short:<14s} & {enc_name:<14s} & {rec_human_s} & {rec_mouse_s}"
+            f" & {rec_mixed_s} & {rec_delta_s} \\\\"
+        )
 
     # ── Mean row across all 40 configurations ──────────────────────────
     delta_mean = mean_mixed - mean_human
     delta_mean_str = f"+{delta_mean:.3f}" if delta_mean >= 0 else f"{delta_mean:.3f}"
     lines.append("    \\midrule")
     lines.append(
-        f"    \\textbf{{Mean}} & \\textbf{{(all 40)}}"
+        f"    \\textbf{{Mean}} & \\textbf{{(all 50)}}"
         f" & {mean_human:.3f} & {mean_mouse:.3f}"
         f" & {mean_mixed:.3f} & {delta_mean_str} \\\\"
     )
@@ -781,7 +1158,7 @@ def generate_top_results_table(df: pd.DataFrame, output_path: Path):
     delta_median = median_mixed - median_human
     delta_median_str = f"+{delta_median:.3f}" if delta_median >= 0 else f"{delta_median:.3f}"
     lines.append(
-        f"    \\textbf{{Median}} & \\textbf{{(all 40)}}"
+        f"    \\textbf{{Median}} & \\textbf{{(all 50)}}"
         f" & {median_human:.3f} & {median_mouse:.3f}"
         f" & {median_mixed:.3f} & {delta_median_str} \\\\"
     )
@@ -1077,7 +1454,7 @@ def generate_perclass_table(df: pd.DataFrame, records: list, output_path: Path):
         "  \\caption{\\aha{Per-class \\fone{} scores for the best model under each encoding"
         " and training condition. Classes: LoF = loss-of-function, NnE = no-net-effect,"
         " GoF = gain-of-function. Macro \\fone{} is the unweighted average of the three"
-        " class scores. Random baseline: macro \\fone{} $= 0.328$."
+        " class scores. Random baseline: macro \\fone{} $= 0.33$."
         " The stacked values for mixed training show the F1 score (top) and the"
         " change from human-only to mixed (bottom, mixed $-$ human-only) for the"
         " same model and encoding. Bold values mark the best score in each column.}}",
@@ -1225,6 +1602,8 @@ def generate_best_delta_table(df: pd.DataFrame, output_path: Path):
         ("gof", "$F_1$(GoF)"),
     ]
     best_rows = []  # list of (class_label, model_short, enc_name, f1, delta)
+    delta_macros = {}  # metric suffix -> best record, returned for stats.tex
+    suffix_map = {"lof": "LoF", "nne": "NnE", "gof": "GoF"}
     for metric_key, class_label in metrics:
         best_delta = -1.0
         best_rec = None
@@ -1242,10 +1621,18 @@ def generate_best_delta_table(df: pd.DataFrame, output_path: Path):
                             "model": MODEL_NAMES_SHORT.get(row["model"], row["model"]),
                             "enc": ENCODING_NAMES.get(row["encoding"], row["encoding"]),
                             "f1": row[f1_col],
+                            "from": hu_f1[f1_col],
                             "delta": d,
                         }
         if best_rec is not None:
             best_rows.append((class_label, best_rec))
+            suffix = suffix_map.get(metric_key)
+            if suffix:
+                delta_macros[f"bestDelta{suffix}"] = best_rec["delta"]
+                delta_macros[f"bestDelta{suffix}Model"] = best_rec["model"]
+                delta_macros[f"bestDelta{suffix}Enc"] = best_rec["enc"]
+                delta_macros[f"bestDelta{suffix}From"] = best_rec["from"]
+                delta_macros[f"bestDelta{suffix}To"] = best_rec["f1"]
 
     lines = [
         "\\begin{table*}[htb]",
@@ -1279,6 +1666,40 @@ def generate_best_delta_table(df: pd.DataFrame, output_path: Path):
     with open(output_path / "best_delta.tex", "w") as f:
         f.write("\n".join(lines))
     print(f"  Wrote {output_path / 'best_delta.tex'}")
+    return delta_macros
+
+
+def append_best_delta_macros(macros: dict, output_path: Path):
+    """Append best per-class delta macros to stats.tex.
+
+    For each class (LoF, NnE, GoF) writes the largest mixed-vs-human-only delta
+    together with the model/encoding that achieves it and the underlying
+    human-only ("From") and mixed ("To") F1 scores.
+    """
+    if not macros:
+        print("[WARN] No best-delta macros computed")
+        return
+
+    lines = ["", "% Best per-class deltas (mixed - human-only)"]
+    for suffix in ["LoF", "NnE", "GoF"]:
+        delta = macros.get(f"bestDelta{suffix}")
+        if delta is None:
+            continue
+        sign = "+" if delta >= 0 else ""
+        lines.append(f"\\newcommand{{\\bestDelta{suffix}}}{{{sign}{delta:.3f}}}")
+        lines.append(f"\\newcommand{{\\bestDelta{suffix}Model}}{{{macros.get(f'bestDelta{suffix}Model', '')}}}")
+        lines.append(f"\\newcommand{{\\bestDelta{suffix}Enc}}{{{macros.get(f'bestDelta{suffix}Enc', '')}}}")
+        frm = macros.get(f"bestDelta{suffix}From")
+        to = macros.get(f"bestDelta{suffix}To")
+        if frm is not None:
+            lines.append(f"\\newcommand{{\\bestDelta{suffix}From}}{{{frm:.3f}}}")
+        if to is not None:
+            lines.append(f"\\newcommand{{\\bestDelta{suffix}To}}{{{to:.3f}}}")
+    lines.append("")
+
+    with open(output_path / "stats.tex", "a") as f:
+        f.write("\n".join(lines))
+    print(f"  Appended best-delta macros to {output_path / 'stats.tex'}")
 
 
 # ─── Ablation Table ──────────────────────────────────────────────────────────
@@ -1437,6 +1858,18 @@ def compute_ablation_macros(df: pd.DataFrame) -> dict:
             if len(full_f1_arr) > 0 and full_f1_arr[0] > 0:
                 macros["ablBestAbsDeltaPct"] = (best["macro_f1"] - full_f1_arr[0]) / full_f1_arr[0] * 100
 
+    # Number of models whose macro F1 degrades when structural features are
+    # removed (relative to the full feature set), per training condition.
+    for cond, suffix in COND_SUFFIX_MAP.items():
+        full_cond = grouped[(grouped["feature_group"] == "full") & (grouped["condition"] == cond)]
+        drop_cond = grouped[(grouped["feature_group"] == "drop_structural") & (grouped["condition"] == cond)]
+        full_map = dict(zip(full_cond["model"], full_cond["macro_f1"]))
+        drop_map = dict(zip(drop_cond["model"], drop_cond["macro_f1"]))
+        n_degraded = int(
+            sum(1 for m, f in full_map.items() if m in drop_map and drop_map[m] < f)
+        )
+        macros[f"ablStruct{suffix}NModels"] = n_degraded
+
     # Per-model exemplar macros (condition-specific)
     model_pairs = [
         ("ablPhyschemKNNHuman", "knn", "human_only", "drop_physicochemical"),
@@ -1445,6 +1878,12 @@ def compute_ablation_macros(df: pd.DataFrame) -> dict:
         ("ablStructRFMouse", "random_forest", "mouse_only", "drop_structural"),
         ("ablSeqSVMLinMixed", "svm_linear", "mixed", "drop_sequential_evolutionary"),
         ("ablSeqGNBMixed", "gaussian_nb", "mixed", "drop_sequential_evolutionary"),
+        # Per-model physicochemical effects under mixed training (Discussion).
+        ("ablPhyschemRFMixed", "random_forest", "mixed", "drop_physicochemical"),
+        ("ablPhyschemKNNMixed", "knn", "mixed", "drop_physicochemical"),
+        ("ablPhyschemLRMixed", "logistic_regression", "mixed", "drop_physicochemical"),
+        ("ablPhyschemGNBMixed", "gaussian_nb", "mixed", "drop_physicochemical"),
+        ("ablPhyschemSVMLinMixed", "svm_linear", "mixed", "drop_physicochemical"),
     ]
 
     for macro_name, model, cond, fg in model_pairs:
@@ -1456,6 +1895,33 @@ def compute_ablation_macros(df: pd.DataFrame) -> dict:
             if full_f1 > 0:
                 delta_pct = (fg_f1 - full_f1) / full_f1 * 100
                 macros[macro_name] = delta_pct
+
+    # ── Summary macros for the ablation section ────────────────────────
+    # Total number of models in the ablation study.
+    macros["nModelsTotal"] = len(MODELS_ORDERED)
+
+    # Maximum % degradation from sequential/evolutionary feature removal
+    # (across all training conditions and models).
+    max_seq_drop = 0.0
+    for cond in ["human_only", "mouse_only", "mixed"]:
+        full = grouped[(grouped["feature_group"] == "full") & (grouped["condition"] == cond)].set_index("model")["macro_f1"]
+        seq = grouped[(grouped["feature_group"] == "drop_sequential_evolutionary") & (grouped["condition"] == cond)].set_index("model")["macro_f1"]
+        common = full.index.intersection(seq.index)
+        if len(common) > 0:
+            drops = (seq[common] - full[common]) / full[common] * 100
+            max_seq_drop = max(max_seq_drop, -float(drops.min()))
+    macros["maxSeqDrop"] = max_seq_drop
+
+    # Reduced feature set (physicochemical removed) vs full under mixed training.
+    # "Benefit" = relative improvement > 10%, "degrade" = any worsening,
+    # "unchanged" = 0-10% relative change.
+    full_mixed = grouped[(grouped["feature_group"] == "full") & (grouped["condition"] == "mixed")].set_index("model")["macro_f1"]
+    red_mixed = grouped[(grouped["feature_group"] == "drop_physicochemical") & (grouped["condition"] == "mixed")].set_index("model")["macro_f1"]
+    common = full_mixed.index.intersection(red_mixed.index)
+    rel = (red_mixed[common] - full_mixed[common]) / full_mixed[common] * 100
+    macros["nReducedBenefit"] = int((rel > 10).sum())
+    macros["nReducedDegrade"] = int((rel < 0).sum())
+    macros["nReducedUnchanged"] = int(((rel >= 0) & (rel <= 10)).sum())
 
     return macros
 
@@ -1488,15 +1954,34 @@ def append_ablation_macros(macros: dict, output_path: Path):
     lines.append(f"\\newcommand{{\\ablBestAbsDeltaPct}}{{{_sign}{_dp:.1f}}}")
 
     lines.append("")
+    lines.append("% Ablation: number of models degraded by removing structural features")
+    for key in [
+        "ablStructHumanNModels", "ablStructMixedNModels", "ablStructMouseNModels",
+    ]:
+        lines.append(f"\\newcommand{{\\{key}}}{{{macros.get(key, 0)}}}")
+
+    lines.append("")
     lines.append("% Ablation: per-model exemplar macros for paper prose")
     for key in [
         "ablPhyschemKNNHuman", "ablPhyschemCatBoostHuman",
         "ablStructCatBoostMouse", "ablStructRFMouse",
         "ablSeqSVMLinMixed", "ablSeqGNBMixed",
+        "ablPhyschemRFMixed", "ablPhyschemKNNMixed",
+        "ablPhyschemLRMixed", "ablPhyschemGNBMixed",
+        "ablPhyschemSVMLinMixed",
     ]:
         val = macros.get(key, 0)
         sign = "+" if val >= 0 else ""
         lines.append(f"\\newcommand{{\\{key}}}{{{sign}{val:.1f}}}")
+
+    lines.append("")
+    lines.append("% Ablation: model count and reduced-feature-set summary")
+    lines.append(f"\\newcommand{{\\nModelsTotal}}{{{macros.get('nModelsTotal', 10)}}}")
+    _msd = macros.get('maxSeqDrop', 0)
+    lines.append(f"\\newcommand{{\\maxSeqDrop}}{{{_msd:.1f}}}")
+    lines.append(f"\\newcommand{{\\nReducedBenefit}}{{{macros.get('nReducedBenefit', 0)}}}")
+    lines.append(f"\\newcommand{{\\nReducedDegrade}}{{{macros.get('nReducedDegrade', 0)}}}")
+    lines.append(f"\\newcommand{{\\nReducedUnchanged}}{{{macros.get('nReducedUnchanged', 0)}}}")
 
     lines.append("")
 
@@ -1566,7 +2051,7 @@ def generate_reduced_features_table(df: pd.DataFrame, output_path: Path):
         mean_red = np.mean(sums["red"])
         delta_pct = (mean_red - mean_full) / mean_full * 100 if mean_full > 0 else 0
         sign = "+" if delta_pct >= 0 else ""
-        lines.append(f"    Mean       & {mean_full:.3f} & {mean_red:.3f} & {sign}{delta_pct:.1f} \\\\")
+        lines.append(f"    Mean       & {{{mean_full:.3f}}} & {{{mean_red:.3f}}} & {{{sign}{delta_pct:.1f}}} \\\\")
 
     lines.extend([
         "    \\bottomrule",
@@ -1646,6 +2131,10 @@ def main():
     print("Generating stats.tex...")
     generate_summary_stats(st_df, args.output_dir)
     append_dataset_stats(args.output_dir)
+    append_additional_macros(load_dataset_stats(), args.output_dir)
+
+    print("Generating class_distribution.tex...")
+    generate_class_distribution_table(args.output_dir)
 
     # Step 3: Generate species transfer tables
     print("Generating top_results.tex...")
@@ -1669,7 +2158,8 @@ def main():
     generate_perclass_table(st_df, records, args.output_dir)
 
     print("Generating best_delta.tex...")
-    generate_best_delta_table(st_df, args.output_dir)
+    best_delta_macros = generate_best_delta_table(st_df, args.output_dir)
+    append_best_delta_macros(best_delta_macros, args.output_dir)
 
     # Step 5: Generate ablation tables
     print("Generating ablation.tex...")
@@ -1684,6 +2174,7 @@ def main():
     print()
     print("All tables generated successfully.")
     print(f"  Output: {args.output_dir / 'stats.tex'}")
+    print(f"  Output: {args.output_dir / 'class_distribution.tex'}")
     print(f"  Output: {args.output_dir / 'top_results.tex'}")
     print(f"  Output: {args.output_dir / 'full_results.tex'}")
     print(f"  Output: {args.output_dir / 'wilcoxon.tex'}")

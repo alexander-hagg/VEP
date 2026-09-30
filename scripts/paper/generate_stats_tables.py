@@ -160,7 +160,7 @@ def generate_wilcoxon_table(records: list[dict]) -> None:
         r"for each model--encoding combination ($n=10$ seed-averaged scores; "
         r"$\alpha=0.05$). Significant improvements ($p<0.05$, $\Delta \bar{F}_1>0$) "
         r"are shown in bold; significant degradations are italicised. "
-        r"The random baseline macro \fone{} is 0.328.}",
+        r"The random baseline macro \fone{} is 0.33.}",
         r"  \label{tab:wilcoxon}",
         r"  \begin{tabular}{l" + "rr" * len(ENCODING_ORDER) + "}",
         r"    \toprule",
@@ -268,9 +268,9 @@ def generate_perclass_table(records: list[dict]) -> None:
         r"encoding and training condition. Classes: LoF = loss-of-function, "
         r"NnE = no-net-effect, GoF = gain-of-function. "
         r"Macro \fone{} is the unweighted average of the three class scores. "
-        r"Random baseline: macro \fone{} $= 0.328$.}",
+        r"Random baseline: macro \fone{} $= 0.33$.}",
         r"  \label{tab:perclass_f1}",
-        r"  \begin{tabular}{llll" + "r" * 4 + "}",
+        r"  \begin{tabular}{lll" + "r" * 4 + "}",
         r"    \toprule",
         r"    Encoding & Condition & Model & Macro $F_1$ & "
         r"$F_1$(LoF) & $F_1$(NnE) & $F_1$(GoF) \\",
@@ -346,14 +346,14 @@ def append_wilcoxon_macros(n_sig: int, n_total: int, records: list[dict]) -> Non
 
     # Feature encoding transfer counts
     feat_records = [r for r in records if r["encoding"] == "combined"]
-    n_feat_mouse_above = sum(1 for r in feat_records if r["mouse_mean"] > 0.328)
+    n_feat_mouse_above = sum(1 for r in feat_records if r["mouse_mean"] > 0.33)
     n_feat_pos_delta = sum(
         1 for r in feat_records if r["mixed_mean"] - r["human_mean"] > 0
     )
 
     # Ordinal encoding transfer counts
     ord_records = [r for r in records if r["encoding"] == "ordinal"]
-    n_ord_mouse_above = sum(1 for r in ord_records if r["mouse_mean"] > 0.328)
+    n_ord_mouse_above = sum(1 for r in ord_records if r["mouse_mean"] > 0.33)
     n_ord_pos_delta = sum(
         1 for r in ord_records if r["mixed_mean"] - r["human_mean"] > 0
     )

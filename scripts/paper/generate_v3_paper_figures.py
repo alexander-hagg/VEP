@@ -1280,7 +1280,7 @@ def _fig_human_f1_heatmap(all_data, output_dir):
     Generates per-PDB figures (``human_f1_heatmap_{pdb}.pdf``) and the
     primary ``human_f1_heatmap.pdf`` using the 6WTH_6BQN structure.
     """
-    random_baseline = 0.328
+    random_baseline = 0.33
     vmin, vmax = 0.15, 0.50
     norm = plt.matplotlib.colors.TwoSlopeNorm(
         vmin=vmin, vcenter=random_baseline, vmax=vmax
@@ -1341,7 +1341,7 @@ def _fig_mouse_transfer_heatmap(all_data, output_dir):
     Generates per-PDB figures (``mouse_transfer_heatmap_{pdb}.pdf``) and
     the primary ``mouse_transfer_heatmap.pdf`` using the 6WTH_6BQN structure.
     """
-    random_baseline = 0.328
+    random_baseline = 0.33
     vmin, vmax = 0.15, 0.50
     norm = plt.matplotlib.colors.TwoSlopeNorm(
         vmin=vmin, vcenter=random_baseline, vmax=vmax
@@ -1405,7 +1405,7 @@ def _fig_combined_heatmap(all_data, output_dir):
     Side-by-side comparison of macro F1 for all three training conditions
     using a shared colour scale.  Uses the 6WTH_6BQN structure.
     """
-    random_baseline = 0.328
+    random_baseline = 0.33
     vmin, vmax = 0.15, 0.50
     norm = plt.matplotlib.colors.TwoSlopeNorm(
         vmin=vmin, vcenter=random_baseline, vmax=vmax

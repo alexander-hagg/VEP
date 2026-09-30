@@ -402,7 +402,7 @@ def plot_ablation_merged(drop_df: pd.DataFrame, single_df: pd.DataFrame) -> None
     for ax_row in axes:
         for ax in ax_row:
             ax.set_ylim(0, max(ymax, 0.70))
-            ax.axhline(0.328, ls="--", lw=0.6, color="gray", alpha=0.6)
+            ax.axhline(0.33, ls="--", lw=0.6, color="gray", alpha=0.6)
 
     fig.tight_layout()
     fig.savefig(FIG_DIR / "ablation_combined.pdf")
@@ -460,7 +460,7 @@ def generate_ablation_table(
 
         lines.append(r"    \midrule")
         lines.append(
-            r"    \multicolumn{7}{l}{\textbf{" + cond + r"}} \\"
+            r"    \multicolumn{8}{l}{\textbf{" + cond + r"}} \\"
         )
         lines.append(r"    \midrule")
 

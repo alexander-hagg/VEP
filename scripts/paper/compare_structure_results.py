@@ -420,7 +420,7 @@ def plot_structure_comparison_bar(df: pd.DataFrame, top_n: int = 6) -> None:
         ax.set_yticklabels(combo_order, fontsize=7)
         ax.set_xlabel("Macro F₁")
         ax.set_title(cond_label)
-        ax.axvline(0.328, ls="--", lw=0.8, color="gray", label="Random")
+        ax.axvline(0.33, ls="--", lw=0.8, color="gray", label="Random")
 
         if ax == axes[0]:
             ax.set_ylabel("Model × Encoding")
@@ -648,7 +648,7 @@ def plot_faceted_mouse_transfer_heatmap(df: pd.DataFrame) -> None:
     n_structs = len(STRUCTURE_ORDER)
     fig, axes = plt.subplots(1, n_structs, figsize=(n_structs * 4.5, 5.5),
                               sharey=True)
-    random_baseline = 0.328
+    random_baseline = 0.33
     vmin, vmax = 0.15, 0.50
     norm = plt.matplotlib.colors.TwoSlopeNorm(
         vmin=vmin, vcenter=random_baseline, vmax=vmax
