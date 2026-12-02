@@ -66,3 +66,4 @@ paper/acs-paper.bib
 
 # Internal model-explainer renders
 scripts/figures/ml_explainers/
+catboost_info/
