@@ -36,6 +36,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import seaborn as sns
+from matplotlib.patches import Rectangle
 from scipy import stats
 
 # ── Paths ─────────────────────────────────────────────────────────────
@@ -85,19 +86,20 @@ PDB_LABELS = {
     "6WTH_6BQN": "6WTH+6BQN",
 }
 
-ENCODING_LABELS = {
-    "ordinal": "Ordinal",
-    "onehot": "OneHot",
-    "fullseq": "FullSeq",
-    "combined": "Features",
-    "combined_no_physchem": "No-PhysChem",
-}
+from encoding_display import ENCODING_DISPLAY
+
+ENCODING_LABELS = dict(ENCODING_DISPLAY)
 
 ENCODING_ORDER = ["ordinal", "onehot", "fullseq", "combined", "combined_no_physchem"]
 
+# Encodings shown in the per-class F1 "best model" figures. Only the two
+# engineered-feature encodings are displayed (Features and NoPhysChem);
+# the sequence-based encodings (Ordinal, Onehot, FullSeq) are omitted.
+BEST_MODEL_ENCODINGS = ["combined", "combined_no_physchem"]
+
 CLASS_LABELS = ["LoF", "NnE", "GoF"]
 
-CONDITION_LABELS = {"human_only": "V4 (human-only)", "mixed": "V5 (mixed)"}
+CONDITION_LABELS = {"human_only": "Human-only", "mixed": "Mixed"}
 
 # ΔF1 colormap: blue (negative) → white (zero) → red (positive) — color-blind safe
 DELTA_CMAP = sns.diverging_palette(250, 15, s=80, l=55, center="light", as_cmap=True)
@@ -445,11 +447,14 @@ def _wilcoxon_stars(p):
     return ""
 
 
-def _save_fig(fig, output_dir, name):
-    """Save a figure as both PDF and PNG."""
+def _save_fig(fig, output_dir, name, save_png=True):
+    """Save a figure as PDF (and optionally PNG)."""
     fig.savefig(output_dir / f"{name}.pdf")
-    fig.savefig(output_dir / f"{name}.png", dpi=300)
-    print(f"  → Saved {output_dir / name}.{{pdf,png}}")
+    if save_png:
+        fig.savefig(output_dir / f"{name}.png", dpi=300)
+        print(f"  → Saved {output_dir / name}.{{pdf,png}}")
+    else:
+        print(f"  → Saved {output_dir / name}.pdf")
 
 
 def _draw_significance_bracket(ax, x1, x2, y_top, stars, bracket_height=0.015, fontsize=7, color="black"):
@@ -533,17 +538,11 @@ def _fig_delta_f1_heatmap(all_data, output_dir):
     n_rows = len(MODEL_ORDER)
     n_cols = len(ENCODING_ORDER)
 
-    fig, axes = plt.subplots(
-        1, len(pdbs_order),
-        figsize=(6 * len(pdbs_order), 5),
-        squeeze=False,
-    )
-
-    for pi, pdb in enumerate(pdbs_order):
-        ax = axes[0][pi]
+    # ── Pass 1: compute the per-PDB matrices (no plotting yet) ──
+    panel_data = []  # list of (pdb, delta_mean, delta_std, p_vals) or (pdb, None, None, None)
+    for pdb in pdbs_order:
         if pdb not in all_data:
-            ax.text(0.5, 0.5, "No data", ha="center", va="center", transform=ax.transAxes)
-            ax.set_title(f"{PDB_LABELS.get(pdb, pdb)}")
+            panel_data.append((pdb, None, None, None))
             continue
 
         df = all_data[pdb]["results_df"]
@@ -567,10 +566,36 @@ def _fig_delta_f1_heatmap(all_data, output_dir):
                     delta_std[mi, ci] = deltas.std(ddof=1) if len(deltas) > 1 else 0.0
                     p_vals[mi, ci] = wilcoxon_p[key][0]  # macro-level p ≈ mean of per-class
 
-        vmax = max(abs(np.nanmin(delta_mean)), abs(np.nanmax(delta_mean))) or 0.3
-        vmax = max(vmax, 0.05)
+        panel_data.append((pdb, delta_mean, delta_std, p_vals))
 
-        im = ax.imshow(delta_mean, cmap=DELTA_CMAP, vmin=-vmax, vmax=vmax,
+    # ── Single global symmetric vmax across ALL PDB panels ──
+    # Computed from the full data range so that a given ΔF1 maps to the same
+    # colour in every panel (cross-panel comparison is valid).
+    global_vmax = 0.0
+    for _, delta_mean, _, _ in panel_data:
+        if delta_mean is None:
+            continue
+        finite = delta_mean[np.isfinite(delta_mean)]
+        if finite.size:
+            global_vmax = max(global_vmax, float(np.max(np.abs(finite))))
+    global_vmax = max(global_vmax, 0.05)
+
+    fig, axes = plt.subplots(
+        1, len(pdbs_order),
+        figsize=(6 * len(pdbs_order), 5),
+        squeeze=False,
+    )
+
+    im = None
+    for pi, (pdb, delta_mean, delta_std, p_vals) in enumerate(panel_data):
+        ax = axes[0][pi]
+        if delta_mean is None:
+            ax.text(0.5, 0.5, "No data", ha="center", va="center", transform=ax.transAxes)
+            ax.set_title(f"{PDB_LABELS.get(pdb, pdb)}")
+            continue
+
+        # Shared vmin/vmax across every panel.
+        im = ax.imshow(delta_mean, cmap=DELTA_CMAP, vmin=-global_vmax, vmax=global_vmax,
                        aspect="auto", interpolation="nearest")
 
         # Annotate cells
@@ -585,7 +610,7 @@ def _fig_delta_f1_heatmap(all_data, output_dir):
                 txt = f"{val:.2f}±{stdv:.2f}"
                 if stars:
                     txt += f"\n{stars}"
-                color = "black" if abs(val) < vmax * 0.6 else "white"
+                color = "black" if abs(val) < global_vmax * 0.6 else "white"
                 ax.text(ci2, mi, txt, ha="center", va="center",
                         fontsize=5.5, color=color)
 
@@ -595,7 +620,9 @@ def _fig_delta_f1_heatmap(all_data, output_dir):
         ax.set_yticklabels([MODEL_LABELS.get(m, m) for m in MODEL_ORDER], fontsize=8)
         ax.set_title(f"{PDB_LABELS.get(pdb, pdb)}", fontsize=10)
 
-        cbar = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
+    # ── ONE shared colorbar for the whole figure ──
+    if im is not None:
+        cbar = fig.colorbar(im, ax=axes[0].tolist(), fraction=0.046, pad=0.04)
         cbar.set_label("Δ Macro F1 (Mixed − Human-only)", fontsize=8)
 
     fig.suptitle("Per-Encoding Δ Macro F1 (Mixed − Human-only)", fontsize=12, y=1.02)
@@ -671,14 +698,9 @@ def _fig_wilcoxon_heatmap(all_data, output_dir):
         n_rows = len(MODEL_ORDER)
         n_cols = len(ENCODING_ORDER)
 
-        fig, axes = plt.subplots(
-            1, len(CLASS_LABELS),
-            figsize=(5 * len(CLASS_LABELS), 5),
-            squeeze=False,
-        )
-
+        # ── Pass 1: compute the per-class matrices (no plotting yet) ──
+        class_matrices = []  # list of (neg_log_p, raw_p) per class
         for ci, cls in enumerate(CLASS_LABELS):
-            ax = axes[0][ci]
             neg_log_p = np.full((n_rows, n_cols), np.nan)
             raw_p = np.full((n_rows, n_cols), np.nan)
 
@@ -690,11 +712,33 @@ def _fig_wilcoxon_heatmap(all_data, output_dir):
                         raw_p[mi, ei] = pv
                         neg_log_p[mi, ei] = -np.log10(np.clip(pv, 1e-15, None))
 
-            vmax_p = np.nanmax(neg_log_p) if not np.all(np.isnan(neg_log_p)) else 3
-            vmax_p = max(vmax_p, 1.5)
+            class_matrices.append((neg_log_p, raw_p))
 
-            cmap_p = sns.light_palette("navy", as_cmap=True, reverse=False)
-            im = ax.imshow(neg_log_p, cmap=cmap_p, vmin=0, vmax=vmax_p,
+        # ── Single global vmax across ALL class panels ──
+        # Computed from the full data range so that a given −log₁₀(p) maps to
+        # the same colour in every panel (cross-panel comparison is valid).
+        global_vmax_p = 0.0
+        for neg_log_p, _ in class_matrices:
+            finite = neg_log_p[np.isfinite(neg_log_p)]
+            if finite.size:
+                global_vmax_p = max(global_vmax_p, float(np.max(finite)))
+        global_vmax_p = max(global_vmax_p, 1.5)
+
+        cmap_p = sns.light_palette("navy", as_cmap=True, reverse=False)
+
+        fig, axes = plt.subplots(
+            1, len(CLASS_LABELS),
+            figsize=(5 * len(CLASS_LABELS), 5),
+            squeeze=False,
+        )
+
+        im = None
+        for ci, cls in enumerate(CLASS_LABELS):
+            ax = axes[0][ci]
+            neg_log_p, raw_p = class_matrices[ci]
+
+            # Shared vmin/vmax across every panel.
+            im = ax.imshow(neg_log_p, cmap=cmap_p, vmin=0, vmax=global_vmax_p,
                            aspect="auto", interpolation="nearest")
 
             for mi in range(n_rows):
@@ -706,7 +750,7 @@ def _fig_wilcoxon_heatmap(all_data, output_dir):
                     txt = f"p={pv:.3f}"
                     if stars:
                         txt += f"\n{stars}"
-                    color = "white" if neg_log_p[mi, ei] > vmax_p * 0.6 else "black"
+                    color = "white" if neg_log_p[mi, ei] > global_vmax_p * 0.6 else "black"
                     ax.text(ei, mi, txt, ha="center", va="center",
                             fontsize=6, color=color)
 
@@ -716,8 +760,9 @@ def _fig_wilcoxon_heatmap(all_data, output_dir):
             ax.set_yticklabels([MODEL_LABELS.get(m, m) for m in MODEL_ORDER], fontsize=8)
             ax.set_title(f"{cls} — Wilcoxon p", fontsize=10)
 
-            cbar = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
-            cbar.set_label("−log₁₀(p)", fontsize=8)
+        # ── ONE shared colorbar for the whole figure ──
+        cbar = fig.colorbar(im, ax=axes[0].tolist(), fraction=0.046, pad=0.04)
+        cbar.set_label("−log₁₀(p)", fontsize=8)
 
         fig.suptitle(f"Wilcoxon Signed-Rank Test — {PDB_LABELS.get(pdb, pdb)}", fontsize=12, y=1.02)
         fig.tight_layout()
@@ -843,9 +888,9 @@ def _fig_per_class_f1_grouped(all_data, output_dir):
 
             # ── Draw bars ──
             ax.bar(x - width / 2, human_mean, width, yerr=human_std,
-                   label="V4 (human-only)", color="#4c72b0", capsize=3)
+                   label="Human-only", color="#4c72b0", capsize=3)
             ax.bar(x + width / 2, mixed_mean, width, yerr=mixed_std,
-                   label="V5 (mixed)", color="#dd8452", capsize=3)
+                   label="Mixed", color="#dd8452", capsize=3)
 
             # ── Baseline reference lines (random guess, majority vote) ──
             _draw_per_class_baselines(ax, x, width)
@@ -950,10 +995,10 @@ def _fig_per_class_f1_grouped_best_model(all_data, output_dir):
         df = all_data[pdb]["results_df"]
         best_models = _best_model_per_encoding(df)
 
-        fig, axes = plt.subplots(len(ENCODING_ORDER), 1,
-                                 figsize=(6, 14), squeeze=False)
+        fig, axes = plt.subplots(len(BEST_MODEL_ENCODINGS), 1,
+                                 figsize=(6, 6), squeeze=False)
 
-        for ei, enc in enumerate(ENCODING_ORDER):
+        for ei, enc in enumerate(BEST_MODEL_ENCODINGS):
             ax = axes[ei][0]
             model = best_models.get(enc)
             if model is None:
@@ -995,9 +1040,9 @@ def _fig_per_class_f1_grouped_best_model(all_data, output_dir):
                     delta_mean_class[k] = float(np.nanmean(valid))
 
             ax.bar(x - width / 2, human_mean, width, yerr=human_std,
-                   label="V4 (human-only)", color="#4c72b0", capsize=3)
+                   label="Human-only", color="#4c72b0", capsize=3)
             ax.bar(x + width / 2, mixed_mean, width, yerr=mixed_std,
-                   label="V5 (mixed)", color="#dd8452", capsize=3)
+                   label="Mixed", color="#dd8452", capsize=3)
 
             # Baseline reference lines (random guess, majority vote)
             _draw_per_class_baselines(ax, x, width)
@@ -1026,8 +1071,14 @@ def _fig_per_class_f1_grouped_best_model(all_data, output_dir):
             ax.set_xticks(x)
             ax.set_xticklabels(CLASS_LABELS, fontsize=9)
             ax.set_ylabel("F1 Score")
-            ax.set_title(f"{ENCODING_LABELS.get(enc, enc)}\nbest: {MODEL_LABELS.get(model, model)}",
-                         fontsize=9)
+            # Macro F1 of the best model (mixed/V5 condition — the condition
+            # that defines "best" via the highest macro ΔF1).
+            best_macro_f1 = mixed["macro_f1"].mean() if len(mixed) > 0 else float("nan")
+            ax.set_title(
+                f"{ENCODING_LABELS.get(enc, enc)}\n"
+                f"best: {MODEL_LABELS.get(model, model)} "
+                f"(macro F1 = {best_macro_f1:.2f})",
+                fontsize=9)
             # Legend inside each subplot (vertical stacking leaves no room below)
             ax.legend(fontsize=7, loc="upper right", framealpha=0.9)
             ax.set_ylim(0, 1.15)
@@ -1108,9 +1159,9 @@ def _fig_per_class_f1_grouped_all_three(all_data, output_dir):
                     delta_mean_class[k] = float(np.nanmean(valid))
 
             ax.bar(x - width / 2, human_mean, width, yerr=human_std,
-                   label="V4 (human-only)", color="#4c72b0", capsize=3)
+                   label="Human-only", color="#4c72b0", capsize=3)
             ax.bar(x + width / 2, mixed_mean, width, yerr=mixed_std,
-                   label="V5 (mixed)", color="#dd8452", capsize=3)
+                   label="Mixed", color="#dd8452", capsize=3)
 
             # Baseline reference lines (random guess, majority vote)
             _draw_per_class_baselines(ax, x, width)
@@ -1172,8 +1223,8 @@ def _fig_encoding_comparison(all_data, output_dir):
     No-PhysChem comparison blank.
 
     The lower triangle shows the mean ΔF1 (row - column encoding).
-    The upper triangle shows significance stars.
-    Diagonal shows the encoding label.
+    The upper triangle shows significance stars only (no colour fill).
+    The diagonal is a neutral grey band with no label.
     """
     pdbs_order = ["6BQN", "6WTH", "6WTH_6BQN"]
     n_enc = len(ENCODING_ORDER)
@@ -1196,15 +1247,9 @@ def _fig_encoding_comparison(all_data, output_dir):
             - 1
         )
 
-        fig, axes = plt.subplots(
-            1, len(CLASS_LABELS),
-            figsize=(5 * len(CLASS_LABELS), 4.5),
-            squeeze=False,
-        )
-
+        # ── Pass 1: compute the per-class matrices (no plotting yet) ──
+        class_matrices = []  # list of (delta_mean, p_val_mat) per class
         for ci, cls_label in enumerate(CLASS_LABELS):
-            ax = axes[0][ci]
-
             # Build the n_enc × n_enc matrix: (row_enc_idx, col_enc_idx)
             delta_mean = np.full((n_enc, n_enc), np.nan)
             p_val_mat = np.full((n_enc, n_enc), np.nan)
@@ -1253,22 +1298,67 @@ def _fig_encoding_comparison(all_data, output_dir):
                     except (ValueError, ZeroDivisionError):
                         pass
 
-            # ── Visualise as a split-cell heatmap ──
-            vmax = max(abs(np.nanmin(delta_mean)), abs(np.nanmax(delta_mean)))
-            vmax = max(vmax, 0.05)
+            class_matrices.append((delta_mean, p_val_mat))
 
-            # Colormap: red (neg) → white → blue (pos) — color-blind safe
-            cmap_delta = sns.diverging_palette(15, 250, s=80, l=55, center="light", as_cmap=True)
+        # ── Single global symmetric vmax across ALL class panels ──
+        # Computed from the full data range so that a given ΔF1 maps to the
+        # same colour in every panel (cross-panel comparison is valid).
+        global_vmax = 0.0
+        for delta_mean, _ in class_matrices:
+            finite = delta_mean[np.isfinite(delta_mean)]
+            if finite.size:
+                global_vmax = max(global_vmax, float(np.max(np.abs(finite))))
+        global_vmax = max(global_vmax, 0.05)
 
-            im = ax.imshow(delta_mean, cmap=cmap_delta, vmin=-vmax, vmax=vmax,
+        # Colormap: red (neg) → white → blue (pos) — color-blind safe
+        cmap_delta = sns.diverging_palette(15, 250, s=80, l=55, center="light", as_cmap=True)
+        # Masked cells (upper triangle + diagonal) are rendered white (no colour).
+        cmap_delta.set_bad("white")
+
+        fig, axes = plt.subplots(
+            1, len(CLASS_LABELS),
+            figsize=(5 * len(CLASS_LABELS), 4.5),
+            squeeze=False,
+        )
+
+        im = None
+        for ci, cls_label in enumerate(CLASS_LABELS):
+            ax = axes[0][ci]
+            delta_mean, p_val_mat = class_matrices[ci]
+
+            # Mask the upper triangle (significance region) and the diagonal so
+            # that only the lower triangle carries a colour fill.
+            delta_display = np.array(delta_mean, dtype=float)
+            delta_display[np.triu(np.ones_like(delta_display, dtype=bool))] = np.nan
+
+            # Shared vmin/vmax across every panel.
+            im = ax.imshow(delta_display, cmap=cmap_delta,
+                           vmin=-global_vmax, vmax=global_vmax,
                            aspect="auto", interpolation="nearest")
+
+            # Diagonal: neutral grey background, no label.
+            for ri in range(n_enc):
+                ax.add_patch(Rectangle(
+                    (ri - 0.5, ri - 0.5), 1, 1,
+                    facecolor="lightgray", edgecolor="none", zorder=1,
+                ))
+
+            # Grid lines on cell boundaries (half-integer positions) rather
+            # than through the cell centres.  The global "whitegrid" style
+            # would otherwise draw major grid lines at the integer tick
+            # positions, i.e. straight through the values and stars.
+            ax.grid(False)
+            for edge in np.arange(-0.5, n_enc, 1.0):
+                ax.axhline(edge, color="white", linewidth=0.8,
+                           alpha=0.9, zorder=2)
+                ax.axvline(edge, color="white", linewidth=0.8,
+                           alpha=0.9, zorder=2)
 
             for ri in range(n_enc):
                 for ci2 in range(n_enc):
                     if ri == ci2:
-                        ax.text(ci2, ri, ENCODING_LABELS.get(ENCODING_ORDER[ri], ""),
-                                ha="center", va="center", fontsize=7, fontweight="bold",
-                                color="black")
+                        # Diagonal: no text/annotation.
+                        continue
                     elif ri < ci2:
                         # Upper triangle: significance stars
                         pv = p_val_mat[ri, ci2]
@@ -1286,7 +1376,7 @@ def _fig_encoding_comparison(all_data, output_dir):
                         if np.isnan(val):
                             ax.text(ci2, ri, "—", ha="center", va="center", fontsize=7, color="gray")
                         else:
-                            color = "white" if abs(val) > vmax * 0.6 else "black"
+                            color = "white" if abs(val) > global_vmax * 0.6 else "black"
                             ax.text(ci2, ri, f"{val:+.3f}", ha="center", va="center",
                                     fontsize=7, color=color)
 
@@ -1294,19 +1384,34 @@ def _fig_encoding_comparison(all_data, output_dir):
             ax.set_xticklabels([ENCODING_LABELS.get(e, "") for e in ENCODING_ORDER],
                                fontsize=7, rotation=30, ha="right")
             ax.set_yticks(range(n_enc))
-            ax.set_yticklabels([ENCODING_LABELS.get(e, "") for e in ENCODING_ORDER], fontsize=7)
+            # Only the leftmost panel carries the y tick labels; the centre
+            # and right panels share the same row order, so omitting their
+            # labels frees horizontal space and lets the panels sit closer.
+            if ci == 0:
+                ax.set_yticklabels([ENCODING_LABELS.get(e, "") for e in ENCODING_ORDER], fontsize=7)
+            else:
+                ax.set_yticklabels([])
             ax.set_title(f"{cls_label} — Encoding Comparison", fontsize=10)
 
-            cbar = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
-            cbar.set_label("ΔF1 (row − col encoding)", fontsize=8)
+        # Reserve the top band for the suptitle + the shared horizontal
+        # colorbar so the colorbar sits directly between the title block and
+        # the panel titles and never overlaps a subplot.
+        fig.tight_layout(rect=[0, 0, 1, 0.72])
+        # Pull the panels closer together now that the centre/right panels no
+        # longer carry y tick labels.
+        fig.subplots_adjust(wspace=0.05)
+
+        # ── ONE shared, horizontal colorbar between the title blocks ──
+        cbar_ax = fig.add_axes([0.35, 0.84, 0.30, 0.018])
+        cbar = fig.colorbar(im, cax=cbar_ax, orientation="horizontal")
+        cbar.set_label("ΔF1 (row − col encoding)", fontsize=8)
 
         fig.suptitle(
             f"Encoding-Wise Comparison — {PDB_LABELS.get(pdb, pdb)}\n"
             "Upper: Wilcoxon significance  |  Lower: mean ΔF1 (row − col)\n"
             f"(*p<0.05, **p<0.01, ***p<0.001; Bonferroni: α'=0.05/{n_pairs}≈{0.05/n_pairs:.4f} for {n_pairs} pairs)",
-            fontsize=10, y=1.08)
-        fig.tight_layout()
-        _save_fig(fig, output_dir, f"encoding_comparison_{pdb}")
+            fontsize=10, y=0.98)
+        _save_fig(fig, output_dir, f"encoding_comparison_{pdb}", save_png=False)
         plt.close(fig)
 
 
@@ -1503,17 +1608,23 @@ def _fig_mouse_transfer_heatmap(all_data, output_dir):
 # ── Figure 11: Combined 3-panel heatmap ───────────────────────────────
 
 def _fig_combined_heatmap(all_data, output_dir):
-    """Combined 3-panel heatmap: human-only, mouse-only, and mixed → human test.
+    """Combined 3-panel heatmap: human-only, mouse-only and mixed → human test.
 
-    Side-by-side comparison of macro F1 for all three training conditions
-    using a shared colour scale.  Uses the 6WTH_6BQN structure.
+    Side-by-side comparison of macro F1 across the three training conditions
+    using the 6WTH_6BQN structure.
+
+    Colour scheme
+    -------------
+    * Left panel  (human-only, absolute macro F1) is rendered as a *neutral*
+      annotated grid — a single grey fill with no colour mapping — so it does
+      not compete visually with the delta panels.
+    * Middle and right panels are coloured by the delta versus human-only
+      training (mouse − human and mixed − human respectively).  Both share a
+      zero-centred, colourblind-friendly diverging colormap (``vlag``: a
+      perceptually uniform blue ↔ neutral ↔ red palette that avoids the
+      problematic red-green axis) so that positive and negative deltas are
+      symmetric and easy to distinguish.
     """
-    random_baseline = 0.33
-    vmin, vmax = 0.15, 0.50
-    norm = plt.matplotlib.colors.TwoSlopeNorm(
-        vmin=vmin, vcenter=random_baseline, vmax=vmax
-    )
-
     pdb = "6WTH_6BQN"
     if pdb not in all_data:
         print(f"  WARNING: {pdb} not in data, skipping combined heatmap")
@@ -1521,50 +1632,117 @@ def _fig_combined_heatmap(all_data, output_dir):
 
     df = all_data[pdb]["results_df"]
 
-    conditions = {
-        "human_only": "Human-only → Human test",
-        "mouse_only": "Mouse-only → Human test",
-        "mixed":      "Mixed → Human test",
-    }
-
-    fig, axes = plt.subplots(1, 3, figsize=(16, 5), sharey=True)
-
-    for ax_idx, (cond, title) in enumerate(conditions.items()):
-        ax = axes[ax_idx]
-
+    def _pivot_for(cond):
+        """Return a (models × encodings) macro-F1 pivot, or ``None`` if absent."""
         sub = df[df["condition"] == cond]
         if sub.empty:
+            return None
+        grouped = (
+            sub.groupby(["model", "encoding"], observed=True)["macro_f1"]
+            .mean()
+            .reset_index()
+        )
+        piv = grouped.pivot(index="model", columns="encoding", values="macro_f1")
+        piv = piv.reindex(index=MODEL_ORDER, columns=ENCODING_ORDER)
+        piv.index = [MODEL_LABELS.get(m, m) for m in piv.index]
+        piv.columns = [ENCODING_LABELS.get(e, e) for e in piv.columns]
+        return piv
+
+    human = _pivot_for("human_only")
+    if human is None:
+        print("  WARNING: human_only condition not in data, skipping combined heatmap")
+        return
+    mouse = _pivot_for("mouse_only")
+    mixed = _pivot_for("mixed")
+
+    delta_mouse = mouse - human if mouse is not None else None
+    delta_mixed = mixed - human if mixed is not None else None
+
+    # Shared symmetric, zero-centred norm across both delta panels so that the
+    # two panels are directly comparable and positive/negative are symmetric.
+    delta_absmax = 0.0
+    for d in (delta_mouse, delta_mixed):
+        if d is not None and not d.empty:
+            arr = d.to_numpy(dtype=float)
+            if np.isfinite(arr).any():
+                delta_absmax = max(delta_absmax, float(np.nanmax(np.abs(arr))))
+    if delta_absmax == 0.0:
+        delta_absmax = 0.05
+    delta_norm = plt.matplotlib.colors.TwoSlopeNorm(
+        vmin=-delta_absmax, vcenter=0.0, vmax=delta_absmax
+    )
+
+    # Colourblind-friendly diverging palette (red ↔ neutral ↔ blue).
+    delta_cmap = sns.color_palette("vlag_r", as_cmap=True)
+    # Single neutral grey fill — no colormap — for the human-only panel.
+    neutral_cmap = plt.matplotlib.colors.ListedColormap(["#e6e6e6"])
+
+    panels = [
+        {
+            "data": human,
+            "title": "Human-only → Human test",
+            "is_delta": False,
+            "cmap": neutral_cmap,
+        },
+        {
+            "data": delta_mouse,
+            "title": "Mouse-only − Human-only (ΔF1)",
+            "is_delta": True,
+            "cmap": delta_cmap,
+        },
+        {
+            "data": delta_mixed,
+            "title": "Mixed − Human-only (ΔF1)",
+            "is_delta": True,
+            "cmap": delta_cmap,
+        },
+    ]
+
+    # Wider canvas so the horizontal (rotation = 0) encoding labels do not clash.
+    fig, axes = plt.subplots(1, 3, figsize=(18, 6), sharey=True)
+
+    for ax_idx, spec in enumerate(panels):
+        ax = axes[ax_idx]
+        data = spec["data"]
+
+        if data is None or data.empty:
             ax.text(0.5, 0.5, "No data", ha="center", va="center",
                     transform=ax.transAxes, fontsize=12)
-            ax.set_title(title, fontsize=11)
+            ax.set_title(spec["title"], fontsize=11)
             continue
 
-        grouped = sub.groupby(["model", "encoding"], observed=True)["macro_f1"].mean().reset_index()
-        pivot = grouped.pivot(index="model", columns="encoding", values="macro_f1")
-        pivot = pivot.reindex(index=MODEL_ORDER, columns=ENCODING_ORDER)
-        pivot.index = [MODEL_LABELS.get(m, m) for m in pivot.index]
-        pivot.columns = [ENCODING_LABELS.get(e, e) for e in pivot.columns]
+        if spec["is_delta"]:
+            annot_arr = data.map(
+                lambda v: f"{v:+.3f}".replace("-0.000", "0.000")
+                if pd.notna(v) else ""
+            )
+        else:
+            annot_arr = data.map(lambda v: f"{v:.3f}" if pd.notna(v) else "")
 
-        annot_arr = pivot.map(lambda v: f"{v:.3f}" if pd.notna(v) else "")
-
-        # Only show colorbar on the rightmost panel
-        cbar_kws = {"label": r"Macro $F_1$"} if ax_idx == 2 else None
+        # Only the rightmost (delta) panel carries the shared colourbar.
+        show_cbar = spec["is_delta"] and ax_idx == len(panels) - 1
 
         sns.heatmap(
-            pivot,
+            data,
             annot=annot_arr,
             fmt="",
-            cmap="viridis",
-            norm=norm,
+            cmap=spec["cmap"],
+            norm=delta_norm if spec["is_delta"] else None,
             linewidths=0.5,
-            cbar=ax_idx == 2,
-            cbar_kws=cbar_kws,
+            linecolor="white",
+            cbar=show_cbar,
+            cbar_kws={"label": r"$\Delta F_1$ vs. human-only"} if show_cbar else None,
+            annot_kws={"fontsize": 8},
             ax=ax,
         )
 
         ax.set_xlabel("Encoding")
         ax.set_ylabel("Model" if ax_idx == 0 else "")
-        ax.set_title(title, fontsize=11, fontweight="bold")
+        ax.set_title(spec["title"], fontsize=11, fontweight="bold")
+
+        # Horizontal x-axis tick labels in EVERY panel.
+        ax.tick_params(axis="x", rotation=0, labelsize=8)
+        plt.setp(ax.get_xticklabels(), rotation=0, ha="center")
 
     fig.tight_layout()
     fig.subplots_adjust(wspace=0.08)

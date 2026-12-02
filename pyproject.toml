@@ -10,8 +10,8 @@ readme = "README.md"
 license = {text = "MIT"}
 requires-python = ">=3.10"
 authors = [
-    {name = "Noah Plingen", email = "noah.plingen@example.com"},
-    {name = "Alexander Schelle", email = "alex@example.com"},
+    {name = "Alexander Hagg", email = "alexander.hagg@h-brs.de"},
+    {name = "Noah Plingen"},
 ]
 keywords = ["bioinformatics", "machine-learning", "variant-effect-prediction", "ENaC", "ion-channel"]
 classifiers = [
@@ -33,6 +33,9 @@ dependencies = [
     "biopython>=1.81",
     "optuna>=3.3.0",
     "lightgbm>=4.0.0",
+    "xgboost>=2.0.0",
+    "catboost>=1.2.0",
+    "imbalanced-learn>=0.12.0",
     "torch>=2.0.0",
     "pyyaml>=6.0",
     "tqdm>=4.65.0",
@@ -65,22 +68,12 @@ all = [
     "vep-enac[dev,notebook,hpc,structural]",
 ]
 
-[project.scripts]
-vep-train = "vep.cli:train_main"
-vep-evaluate = "vep.cli:evaluate_main"
-vep-compare = "vep.cli:compare_main"
-
 [project.urls]
-Homepage = "https://github.com/your-org/VEP"
-Documentation = "https://github.com/your-org/VEP#readme"
-Repository = "https://github.com/your-org/VEP"
+Repository = "https://github.com/alexander-hagg/VEP"
 
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["vep*"]
-
-[tool.setuptools.package-data]
-vep = ["py.typed"]
 
 [tool.black]
 line-length = 100
@@ -99,6 +92,6 @@ warn_unused_configs = true
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["scripts/zooimprovement/tests"]
 python_files = ["test_*.py"]
-addopts = "-v --cov=vep --cov-report=term-missing"
+addopts = "-v"

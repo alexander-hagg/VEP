@@ -2,7 +2,7 @@
 test_v3.py — Unit tests for the v3 class-imbalance subpackage.
 
 These tests verify the four critical v3 invariants from the AI's
-report §1, §3, and the plan ``plans/v3_class_imbalance.md``:
+report §1, §3, and the plan ``docs/v3_class_imbalance.md``:
 
 1. **TestV3ModelRegistry** — every v3 model is constructible, no v3
    model has BOTH ``class_weight='balanced'`` AND a ``sample_weight``
@@ -830,10 +830,10 @@ class TestV3MultiEncoding:
         return df
 
     def test_encode_ordinal(self, curated_df):
-        """_encode_features_v3 with 'ordinal' returns (302+, 4) with 4 feature names."""
+        """_encode_features_v3 with 'ordinal' returns (290+, 4) with 4 feature names."""
         from vep.training.v3.runner import _encode_features_v3
         X, y, fn = _encode_features_v3(curated_df, encoding="ordinal")
-        assert X.shape[0] >= 300, f"ordinal X has {X.shape[0]} rows, expected ≥300"
+        assert X.shape[0] >= 290, f"ordinal X has {X.shape[0]} rows, expected ≥290"
         assert X.shape[1] == 4, f"ordinal X has {X.shape[1]} cols, expected 4"
         assert y.shape[0] == X.shape[0]
         assert len(fn) == 4, f"ordinal feature_names has {len(fn)} entries, expected 4"
@@ -841,10 +841,10 @@ class TestV3MultiEncoding:
         assert np.isfinite(X).all(), "ordinal X has non-finite values"
 
     def test_encode_onehot(self, curated_df):
-        """_encode_features_v3 with 'onehot' returns (302+, 40-45) with right feature count."""
+        """_encode_features_v3 with 'onehot' returns (290+, 40-45) with right feature count."""
         from vep.training.v3.runner import _encode_features_v3
         X, y, fn = _encode_features_v3(curated_df, encoding="onehot")
-        assert X.shape[0] >= 300
+        assert X.shape[0] >= 290
         # OneHotEncoder produces ~43 features; exact count may vary.
         assert 35 <= X.shape[1] <= 50, f"onehot X has {X.shape[1]} cols, expected ~43"
         assert y.shape[0] == X.shape[0]
@@ -853,10 +853,10 @@ class TestV3MultiEncoding:
         assert np.isfinite(X).all(), "onehot X has non-finite values"
 
     def test_encode_fullseq(self, curated_df):
-        """_encode_features_v3 with 'fullseq' returns (302+, 600-700) with sequence-length features."""
+        """_encode_features_v3 with 'fullseq' returns (290+, 600-700) with sequence-length features."""
         from vep.training.v3.runner import _encode_features_v3
         X, y, fn = _encode_features_v3(curated_df, encoding="fullseq")
-        assert X.shape[0] >= 300
+        assert X.shape[0] >= 290
         # FullSequenceEncoder produces sequence-length features (~640).
         assert 500 <= X.shape[1] <= 800, f"fullseq X has {X.shape[1]} cols, expected ~640"
         assert y.shape[0] == X.shape[0]
@@ -865,10 +865,10 @@ class TestV3MultiEncoding:
         assert np.isfinite(X).all(), "fullseq X has non-finite values"
 
     def test_encode_combined(self, curated_df):
-        """_encode_features_v3 with 'combined' returns (302+, 50) with 50 named features."""
+        """_encode_features_v3 with 'combined' returns (290+, 50) with 50 named features."""
         from vep.training.v3.runner import _encode_features_v3
         X, y, fn = _encode_features_v3(curated_df, encoding="combined")
-        assert X.shape[0] >= 300
+        assert X.shape[0] >= 290
         assert X.shape[1] == 50, f"combined X has {X.shape[1]} cols, expected 50"
         assert y.shape[0] == X.shape[0]
         assert len(fn) == 50, f"combined feature_names has {len(fn)} entries, expected 50"

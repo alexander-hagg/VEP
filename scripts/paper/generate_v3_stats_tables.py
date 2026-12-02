@@ -65,13 +65,9 @@ MODEL_NAMES_SHORT = {
 }
 
 ENCODINGS = ["ordinal", "onehot", "fullseq", "combined", "combined_no_physchem"]
-ENCODING_NAMES = {
-    "ordinal": "Ordinal",
-    "onehot": "One-hot",
-    "fullseq": "Full-seq",
-    "combined": "Features",
-    "combined_no_physchem": "No-Physchem",
-}
+from encoding_display import ENCODING_DISPLAY
+
+ENCODING_NAMES = dict(ENCODING_DISPLAY)
 
 CONDITIONS = ["human_only", "mouse_only", "mixed"]
 CONDITION_NAMES = {
@@ -154,6 +150,11 @@ def load_species_transfer_data(pdb: str, base_dir: Path, tag: str) -> pd.DataFra
                             "model": row["model"],
                             "encoding": enc,
                             "condition": row["condition"],
+                            # Run identity: seed/fold are retained so that the
+                            # summary-row significance can pair human_only and
+                            # mixed runs by (model, base_seed, fold).
+                            "seed": row.get("seed"),
+                            "fold": row.get("fold"),
                             "macro_f1": row["macro_f1"],
                             "f1_lof": pcf[0],
                             "f1_nne": pcf[1],
@@ -199,6 +200,9 @@ def load_species_transfer_data(pdb: str, base_dir: Path, tag: str) -> pd.DataFra
                             "model": row["model"],
                             "encoding": enc,
                             "condition": row["condition"],
+                            # Run identity retained for paired summary-row tests.
+                            "seed": row.get("seed"),
+                            "fold": row.get("fold"),
                             "macro_f1": row["macro_f1"],
                             "f1_lof": pcf[0],
                             "f1_nne": pcf[1],
@@ -259,6 +263,9 @@ def load_species_transfer_data_no_physchem(pdb: str, base_dir: Path, tag: str = 
                         "model": row["model"],
                         "encoding": "combined_no_physchem",
                         "condition": row["condition"],
+                        # Run identity retained for paired summary-row tests.
+                        "seed": row.get("seed"),
+                        "fold": row.get("fold"),
                         "macro_f1": row["macro_f1"],
                         "f1_lof": pcf[0],
                         "f1_nne": pcf[1],
@@ -401,10 +408,13 @@ def load_dataset_stats(dataset_path: Path = DEFAULT_DATASET_PATH):
     else:
         n_sources = 0
 
-    # ── Extended dataset stats from cleaned_mutations.csv ──────────────
-    cleaned_path = PROJECT_ROOT / "data" / "processed" / "cleaned_mutations.csv"
-    raw_path = PROJECT_ROOT / "data" / "mutant_data.csv"
-    conflict_path = PROJECT_ROOT / "data" / "processed" / "conflicting_annotations.csv"
+    # ── Extended dataset stats from the provenance chain ───────────────
+    # These files are inputs to the numbers reported in the paper's Methods
+    # (raw entries -> cleaned entries -> conflicts -> final set); they are not
+    # used to train models. See data/provenance/README.md.
+    cleaned_path = PROJECT_ROOT / "data" / "provenance" / "cleaned_mutations.csv"
+    raw_path = PROJECT_ROOT / "data" / "provenance" / "mutant_data.csv"
+    conflict_path = PROJECT_ROOT / "data" / "provenance" / "conflicting_annotations.csv"
 
     extended = {}
 
@@ -460,7 +470,7 @@ def load_dataset_stats(dataset_path: Path = DEFAULT_DATASET_PATH):
     # (Used in paper == True). Counts are derived from the Pathology column:
     # nClinical counts every annotated (non-null) entry, while the per-disease
     # counts match the leading disease label.
-    annotated_path = PROJECT_ROOT / "data" / "mutant_data_annotated.csv"
+    annotated_path = PROJECT_ROOT / "data" / "provenance" / "mutant_data_annotated.csv"
     if annotated_path.exists():
         adf = pd.read_csv(annotated_path, sep=";")
         if "Used in paper" in adf.columns:
@@ -478,6 +488,36 @@ def load_dataset_stats(dataset_path: Path = DEFAULT_DATASET_PATH):
         extended["nCF"] = 0
         extended["nHypertension"] = 0
         extended["nPHA"] = 0
+
+    # ── Counts re-derived on the analysis set ──────────────────────────
+    # The blocks above read the pre-curation files, which describe the
+    # *filtering chain* (502 raw -> 362 cleaned). The three numbers below are
+    # quoted in the paper as properties of the final dataset, so they must be
+    # counted on the same 296 rows as \nTotal -- otherwise the assay shares do
+    # not sum to 100% and the position count refers to variants that were
+    # dropped during curation.
+    if "protein_subunit" in df.columns and "mutation_position" in df.columns:
+        extended["nUniqPos"] = int(
+            df.groupby(["protein_subunit", "mutation_position"]).ngroups
+        )
+    if "measuring_technique" in df.columns:
+        mt = df["measuring_technique"].astype(str).str.lower()
+        extended["nNaSelf"] = int(mt.str.contains("self", na=False).sum())
+        extended["nElectrophys"] = int(
+            (mt.str.contains("electrophys", na=False) & ~mt.str.contains("self", na=False)).sum()
+        )
+    if "pathology" in df.columns:
+        path = df["pathology"].astype(str).str.strip().str.lower()
+        extended["nLiddle"] = int(path.str.startswith("liddle", na=False).sum())
+        extended["nCF"] = int(path.str.startswith("cf", na=False).sum())
+        extended["nHypertension"] = int(path.str.startswith("hypertension", na=False).sum())
+        extended["nPHA"] = int(path.str.startswith("pha", na=False).sum())
+        # "undefined" is an explicit non-classification, not a disease; it is
+        # excluded, so that the per-disease counts sum to nClinical.
+        extended["nClinical"] = int(
+            extended["nLiddle"] + extended["nCF"]
+            + extended["nHypertension"] + extended["nPHA"]
+        )
 
     # ── End extended stats ─────────────────────────────────────────────
 
@@ -799,8 +839,12 @@ def append_dataset_stats(output_path: Path, dataset_path: Path = DEFAULT_DATASET
     print(f"  Appended dataset stats to {output_path / 'stats.tex'}")
 
 
-def append_additional_macros(stats: dict, output_path: Path):
+def append_additional_macros(stats: dict, output_path: Path, n_seeds: int = 0):
     """Append dataset-derived macros to stats.tex.
+
+    ``n_seeds`` is the number of outer-CV seeds actually present in the loaded
+    results (each seed x 5 folds gives one run per configuration); it is counted
+    from the results rather than hardcoded, so the macros follow the data.
 
     These capture proportions, training-set sizes, and naive baseline scores
     that would otherwise be hard-coded in the paper prose.
@@ -861,9 +905,9 @@ def append_additional_macros(stats: dict, output_path: Path):
         f"\\newcommand{{\\nPHA}}{{{stats.get('nPHA', 4)}}}",
         "",
         "% Experimental design constants",
-        "\\newcommand{\\nSeeds}{50}",
+        f"\\newcommand{{\\nSeeds}}{{{n_seeds or 50}}}",
         "\\newcommand{\\nFolds}{5}",
-        "\\newcommand{\\nRuns}{250}",
+        f"\\newcommand{{\\nRuns}}{{{(n_seeds or 50) * 5}}}",
         f"\\newcommand{{\\nModels}}{{{len(MODELS_ORDERED)}}}",
         "\\newcommand{\\nWilcoxonPairs}{10}",
         "",
@@ -1035,7 +1079,7 @@ def generate_top_results_table(df: pd.DataFrame, output_path: Path):
     human = grouped[grouped["condition"] == "human_only"].copy()
     best_human = human.loc[human["macro_f1"].idxmax()]
 
-    # Mean across all 40 model-encoding combos for each condition
+    # Mean across all 50 model-encoding combos for each condition
     mean_human = grouped[grouped["condition"] == "human_only"]["macro_f1"].mean()
     mean_mouse = grouped[grouped["condition"] == "mouse_only"]["macro_f1"].mean()
     mean_mixed = grouped[grouped["condition"] == "mixed"]["macro_f1"].mean()
@@ -1179,12 +1223,12 @@ def generate_top_results_table(df: pd.DataFrame, output_path: Path):
 
 
 def generate_full_results_table(df: pd.DataFrame, output_path: Path):
-    """Generate full_results.tex — all 40 model-encoding combinations."""
+    """Generate full_results.tex — all 50 model-encoding combinations."""
     grouped = df.groupby(["model", "encoding", "condition"])["macro_f1"].agg(["mean", "std"]).reset_index()
 
     lines = [
         "\\begin{longtable}{llSSS}",
-        "\\caption{\\aha{Complete macro \\fone{} scores for all 40 model--encoding combinations across three training conditions.}}",
+        "\\caption{\\aha{Complete macro \\fone{} scores for all 50 model--encoding combinations across three training conditions.}}",
         "\\label{tab:full_results}\\\\",
         "\\toprule",
         "\\textbf{Model} & \\textbf{Encoding} &",
@@ -1229,14 +1273,18 @@ def compute_wilcoxon(df: pd.DataFrame) -> list:
     Compute Wilcoxon signed-rank test per model×encoding.
 
     For each (model, encoding), pairs the 50 human_only and mixed macro_f1 values
-    and computes the test statistic.
+    and computes the test statistic.  The *same* pairing methodology is applied
+    to mouse_only vs human_only, so each record also carries the mouse-only
+    mean, paired difference and p-value.
 
-    Returns list of dicts with: model, encoding, delta_mean, p_value.
+    Returns list of dicts with: model, encoding, delta_mean, p_value,
+    mouse_mean, mouse_delta_mean, mouse_p_value.
     """
     records = []
     for (model, enc), grp in df.groupby(["model", "encoding"]):
         human_vals = grp[grp["condition"] == "human_only"]["macro_f1"].values
         mixed_vals = grp[grp["condition"] == "mixed"]["macro_f1"].values
+        mouse_vals = grp[grp["condition"] == "mouse_only"]["macro_f1"].values
         if len(human_vals) == 0 or len(mixed_vals) == 0:
             continue
         # Ensure equal length (should be 50 each)
@@ -1253,73 +1301,359 @@ def compute_wilcoxon(df: pd.DataFrame) -> list:
             # All differences are zero
             stat, p = 0.0, 1.0
 
+        # Mouse-only vs human-only, using the same pairing methodology as mixed.
+        mouse_mean = float("nan")
+        mouse_delta_mean = float("nan")
+        mouse_p = float("nan")
+        mouse_deltas = np.array([], dtype=float)
+        if len(mouse_vals) > 0:
+            nm = min(len(human_vals), len(mouse_vals))
+            human_m = human_vals[:nm]
+            mouse_m = mouse_vals[:nm]
+            mouse_deltas = mouse_m - human_m
+            mouse_mean = float(mouse_m.mean())
+            mouse_delta_mean = float(mouse_deltas.mean())
+            try:
+                _, mouse_p = wilcoxon(mouse_deltas, alternative="two-sided")
+            except ValueError:
+                # All differences are zero
+                mouse_p = 1.0
+
         records.append({
             "model": model,
             "encoding": enc,
             "delta_mean": delta_mean,
+            "human_mean": float(human_vals.mean()),
+            "mixed_mean": float(mixed_vals.mean()),
+            "mouse_mean": mouse_mean,
             "p_value": p,
+            "mouse_delta_mean": mouse_delta_mean,
+            "mouse_p_value": mouse_p,
+            # Raw paired differences (mixed - human) retained so that the
+            # summary rows can aggregate the same paired data across all
+            # model--encoding configurations.
+            "deltas": delta,
+            "mouse_deltas": mouse_deltas,
         })
     return records
 
 
-def generate_wilcoxon_table(records: list, output_path: Path):
-    """Generate wilcoxon.tex."""
-    # Build lookup: model -> encoding -> {delta, p}
+def compute_summary_row_deltas(df: pd.DataFrame) -> dict:
+    """
+    Pooled, identity-paired differences (mixed - human_only) per encoding.
+
+    Unlike :func:`compute_wilcoxon` (which pairs the seed-averaged per-model
+    means, giving ``n = number of models``), this pools *all runs* for a given
+    encoding and pairs each ``human_only`` run with the ``mixed`` run that has
+    the same **run identity**.
+
+    Run identity
+    ------------
+    The v3 runner encodes the condition and fold into the random-seed column::
+
+        human_only seed = base_seed * 1000 + fold
+        mouse_only seed = base_seed * 1000 + fold + 100
+        mixed      seed = base_seed * 1000 + fold + 200
+
+    (see ``vep/training/v3/cross_validation.py``).  The raw ``seed`` values
+    therefore differ between conditions, so pairing must be done on the
+    **base seed** (``seed // 1000``), not on the raw ``seed``.  We pair on
+    ``(model, base_seed, fold)`` with an explicit index join so each
+    human_only run is matched to its corresponding mixed run.
+
+    Returns
+    -------
+    dict
+        ``encoding -> {"mixed": np.ndarray, "mouse": np.ndarray}`` of paired
+        differences vs ``human_only`` (``mixed - human_only`` and
+        ``mouse_only - human_only`` respectively).
+    """
+    work = df.copy()
+    # Recover the run identity from the condition/fold-encoded seed value.
+    work["base_seed"] = work["seed"] // 1000
+    key_cols = ["model", "base_seed", "fold"]
+
+    pooled = {}
+    for enc, grp in work.groupby("encoding"):
+        human = grp[grp["condition"] == "human_only"]
+        mixed = grp[grp["condition"] == "mixed"]
+        mouse = grp[grp["condition"] == "mouse_only"]
+        if human.empty or mixed.empty:
+            continue
+        # Average duplicate runs defensively, then pair by explicit identity
+        # (never rely on positional row order).
+        h = human.groupby(key_cols)["macro_f1"].mean()
+        m = mixed.groupby(key_cols)["macro_f1"].mean()
+        joined = pd.concat(
+            [h.rename("human"), m.rename("mixed")], axis=1, join="inner"
+        )
+        # Guard against silently dropping unmatched runs.
+        if len(h) != len(m) or len(joined) != len(h):
+            print(
+                f"[WARN] Pairing mismatch for encoding={enc}: "
+                f"human={len(h)} mixed={len(m)} paired={len(joined)}"
+            )
+        mixed_diffs = (joined["mixed"] - joined["human"]).to_numpy(dtype=float)
+
+        # Mouse-only vs human-only, paired by the same run identity.
+        mouse_diffs = np.array([], dtype=float)
+        if not mouse.empty:
+            mo = mouse.groupby(key_cols)["macro_f1"].mean()
+            joined_m = pd.concat(
+                [h.rename("human"), mo.rename("mouse")], axis=1, join="inner"
+            )
+            if len(h) != len(mo) or len(joined_m) != len(h):
+                print(
+                    f"[WARN] Mouse pairing mismatch for encoding={enc}: "
+                    f"human={len(h)} mouse={len(mo)} paired={len(joined_m)}"
+                )
+            mouse_diffs = (joined_m["mouse"] - joined_m["human"]).to_numpy(dtype=float)
+
+        pooled[enc] = {"mixed": mixed_diffs, "mouse": mouse_diffs}
+        print(
+            f"  [wilcoxon summary] {enc}: mixed paired n={len(mixed_diffs)}, "
+            f"mouse paired n={len(mouse_diffs)} "
+            f"(models={joined.index.get_level_values('model').nunique()}, "
+            f"base_seeds={joined.index.get_level_values('base_seed').nunique()})"
+        )
+    return pooled
+
+
+def generate_wilcoxon_table(
+    records: list, output_path: Path, summary_deltas: Optional[dict] = None
+):
+    """Generate wilcoxon.tex with two human / mouse / mixed tables.
+
+    Table 1 (``tab:wilcoxon``) reports the mean macro F1 under human-only
+    (human), mouse-only (mouse) and mixed (mixed) training for every
+    model--encoding combination, with significant improvements in bold and
+    significant degradations in italics.  Table 2 (``tab:wilcoxon_sig``) is
+    identical except that mouse and mixed values that are *not* significantly
+    different from human are replaced by a dash.  Both tables end with Mean and
+    Median summary rows, whose mouse and mixed cells carry the significance
+    formatting (bold/italic); the dash rule does *not* apply to these summary
+    rows, which always show their numeric values in both tables.
+
+    The summary rows are *per encoding column* (one Mean/Median per encoding
+    group).  Their significance is therefore assessed **per column**, using a
+    single two-sided Wilcoxon signed-rank test per encoding on the pooled
+    paired differences (``mouse_only - human_only`` and ``mixed - human_only``)
+    computed over *all runs* (all models, all seeds, all folds) for that
+    encoding.  Each ``human_only`` run is paired with the ``mouse_only`` /
+    ``mixed`` run sharing the same run identity ``(model, base_seed, fold)``
+    (``summary_deltas``).  The ``\\aha`` text-colouring macro is no longer used.
+    """
+    # Build lookup: model -> encoding -> record
     lookup = {}
     for rec in records:
         lookup.setdefault(rec["model"], {})[rec["encoding"]] = rec
 
-    lines = [
-        "\\begin{table*}[htb]",
-        "  \\centering",
-        "  \\small",
-        "  \\caption{\\aha{Mixed vs.\\ human-only training: mean change in macro \\fone{}"
-        " ($\\Delta \\bar{F}_1$) and two-sided Wilcoxon signed-rank $p$-value"
-        " for each model--encoding combination ($n=10$ seed-averaged pairs per condition; $\\alpha=0.05$)."
-        " Significant improvements ($p<0.05$, $\\Delta \\bar{F}_1>0$) are shown in bold;"
-        " significant degradations are italicised.}}",
-        "  \\label{tab:wilcoxon}",
-        "  \\resizebox{\\textwidth}{!}{%",
-        "  \\begin{tabular}{lrrrrrrrrrr}",
-        "    \\toprule",
-        "    & \\multicolumn{2}{c}{Ordinal} & \\multicolumn{2}{c}{One-hot}"
-        " & \\multicolumn{2}{c}{Full-seq} & \\multicolumn{2}{c}{Features}"
-        " & \\multicolumn{2}{c}{No-Physchem} \\\\",
-        "    \\cmidrule(lr){2-3}\\cmidrule(lr){4-5}\\cmidrule(lr){6-7}"
-        "\\cmidrule(lr){8-9}\\cmidrule(lr){10-11}",
-        "    Model & $\\Delta\\bar{F}_1$ & $p$ & $\\Delta\\bar{F}_1$ & $p$"
-        " & $\\Delta\\bar{F}_1$ & $p$ & $\\Delta\\bar{F}_1$ & $p$"
-        " & $\\Delta\\bar{F}_1$ & $p$ \\\\",
-        "    \\midrule",
-    ]
-
-    n_sig_improve = 0
-    n_sig_degrade = 0
-    best_sig_delta = 0
-    best_sig_model = ""
-    best_sig_enc = ""
-    best_sig_p = 1.0
-
+    # Per-encoding column values (across models) for the summary rows.
+    human_cols = {enc: [] for enc in ENCODINGS}
+    mouse_cols = {enc: [] for enc in ENCODINGS}
+    mixed_cols = {enc: [] for enc in ENCODINGS}
     for model in MODELS_ORDERED:
-        model_short = MODEL_NAMES_SHORT.get(model, model)
         if model not in lookup:
             continue
-        cells = [f"    {model_short}"]
         for enc in ENCODINGS:
-            if enc in lookup[model]:
-                rec = lookup[model][enc]
+            rec = lookup[model].get(enc)
+            if rec is None:
+                continue
+            human_cols[enc].append(rec["human_mean"])
+            mouse_cols[enc].append(rec["mouse_mean"])
+            mixed_cols[enc].append(rec["mixed_mean"])
+
+    # Significance of the summary rows, assessed PER ENCODING COLUMN.
+    #
+    # The summary rows are per-column (one Mean/Median per encoding group), so
+    # each column is tested independently.  For each encoding we pool ALL runs
+    # (all models x all seeds x all folds), pairing each human_only run with
+    # the mixed run of the same identity (model, base_seed, fold), and run a
+    # single two-sided Wilcoxon signed-rank test on that pooled set of paired
+    # differences mixed - human_only.  Sample size is therefore the number of
+    # matched runs per encoding (e.g. 10 models x 10 seeds x 5 folds = 500 for
+    # the four main encodings; fewer for no-physchem if fewer models ran).
+    #
+    # ``summary_deltas`` is produced by :func:`compute_summary_row_deltas`.
+    # If it is not supplied (legacy callers), we fall back to the previous
+    # per-model-mean test (n = number of models).
+    def _sig_from_diffs(diffs, fallback_deltas):
+        """Two-sided Wilcoxon on pooled paired diffs, with legacy fallback."""
+        if diffs is not None and len(diffs):
+            diffs = np.asarray(diffs, dtype=float)
+            try:
+                _, p = wilcoxon(diffs, alternative="two-sided")
+            except ValueError:
+                # All differences are zero.
+                p = 1.0
+            delta = float(diffs.mean())
+        else:
+            # Legacy fallback: per-model mean differences (n = #models).
+            model_deltas = np.asarray(fallback_deltas, dtype=float)
+            if model_deltas.size:
+                try:
+                    _, p = wilcoxon(model_deltas, alternative="two-sided")
+                except ValueError:
+                    p = 1.0
+                delta = float(model_deltas.mean())
+            else:
+                p = 1.0
+                delta = 0.0
+        return {
+            "is_sig": p < 0.05,
+            "is_improve": delta > 0,
+            "is_degrade": delta < 0,
+            "p_value": p,
+            "delta": delta,
+        }
+
+    summary_sig = {}
+    for enc in ENCODINGS:
+        entry = summary_deltas.get(enc) if summary_deltas is not None else None
+        if isinstance(entry, dict):
+            mixed_diffs = entry.get("mixed")
+            mouse_diffs = entry.get("mouse")
+        else:
+            # Legacy: entry is the mixed diffs array (or None).
+            mixed_diffs = entry
+            mouse_diffs = None
+
+        mixed_fallback = [
+            lookup[m][enc]["delta_mean"]
+            for m in MODELS_ORDERED
+            if m in lookup and enc in lookup[m]
+        ]
+        mouse_fallback = [
+            lookup[m][enc]["mouse_delta_mean"]
+            for m in MODELS_ORDERED
+            if m in lookup and enc in lookup[m]
+        ]
+
+        summary_sig[enc] = {
+            "mixed": _sig_from_diffs(mixed_diffs, mixed_fallback),
+            "mouse": _sig_from_diffs(mouse_diffs, mouse_fallback),
+        }
+        for cond in ("mouse", "mixed"):
+            s = summary_sig[enc][cond]
+            print(
+                f"  [wilcoxon summary] {enc} ({cond} vs human): "
+                f"p={s['p_value']:.3e} delta={s['delta']:+.4f} "
+                f"sig={'improve' if s['is_sig'] and s['is_improve'] else ('degrade' if s['is_sig'] and s['is_degrade'] else 'n.s.')}"
+            )
+
+    def _fmt(value: float) -> str:
+        return f"{value:.2f}"
+
+    def _summary_row(label: str, stat_fn) -> str:
+        cells = [f"    {label}"]
+        for enc in ENCODINGS:
+            h = stat_fn(human_cols[enc]) if human_cols[enc] else float("nan")
+            mo = stat_fn(mouse_cols[enc]) if mouse_cols[enc] else float("nan")
+            m = stat_fn(mixed_cols[enc]) if mixed_cols[enc] else float("nan")
+            human_str = _fmt(h)
+            mouse_str = _fmt(mo)
+            mixed_str = _fmt(m)
+            # Per-column significance (same convention as the per-cell values):
+            # bold for significant improvement, italics for significant
+            # degradation, plain otherwise.
+            #
+            # NOTE: the dash rule that hides non-significant values in Table 2
+            # (``tab:wilcoxon_sig``) is deliberately NOT applied here.  The Mean
+            # and Median summary rows always show their numeric values in both
+            # tables, retaining only the bold/italic significance formatting.
+            sig_mo = summary_sig[enc]["mouse"]
+            if sig_mo["is_sig"] and sig_mo["is_improve"]:
+                mouse_str = f"\\textbf{{{mouse_str}}}"
+            elif sig_mo["is_sig"] and sig_mo["is_degrade"]:
+                mouse_str = f"\\textit{{{mouse_str}}}"
+            sig = summary_sig[enc]["mixed"]
+            if sig["is_sig"] and sig["is_improve"]:
+                mixed_str = f"\\textbf{{{mixed_str}}}"
+            elif sig["is_sig"] and sig["is_degrade"]:
+                mixed_str = f"\\textit{{{mixed_str}}}"
+            cells.append(f" & {human_str} & {mouse_str} & {mixed_str}")
+        cells.append(" \\\\")
+        return "".join(cells)
+
+    def _build_table(label: str, caption: str, dash_nonsig: bool):
+        lines = [
+            "\\begin{table*}[htb]",
+            "  \\centering",
+            "  \\small",
+            f"  \\caption{{{caption}}}",
+            f"  \\label{{{label}}}",
+            "  \\resizebox{\\textwidth}{!}{%",
+            "  \\begin{tabular}{l" + "rrr" * len(ENCODINGS) + "}",
+            "    \\toprule",
+        ]
+
+        # Encoding group header.
+        header = ["    "]
+        for enc in ENCODINGS:
+            header.append(f"& \\multicolumn{{3}}{{c}}{{{ENCODING_NAMES[enc]}}}")
+        lines.append(" ".join(header) + " \\\\")
+
+        # cmidrule under each encoding group.
+        cmid = "    "
+        for i in range(len(ENCODINGS)):
+            lo = 2 + 3 * i
+            hi = lo + 2
+            cmid += f"\\cmidrule(lr){{{lo}-{hi}}}"
+        lines.append(cmid)
+
+        # Sub-header: human / mouse / mixed per encoding.
+        sub = ["    Model"]
+        for _ in ENCODINGS:
+            sub.append("& human & mouse & mixed")
+        lines.append(" ".join(sub) + " \\\\")
+        lines.append("    \\midrule")
+
+        n_sig_improve = 0
+        n_sig_degrade = 0
+        best_sig_delta = 0.0
+        best_sig_model = ""
+        best_sig_enc = ""
+        best_sig_p = 1.0
+
+        for model in MODELS_ORDERED:
+            model_short = MODEL_NAMES_SHORT.get(model, model)
+            if model not in lookup:
+                continue
+            cells = [f"    {model_short}"]
+            for enc in ENCODINGS:
+                rec = lookup[model].get(enc)
+                if rec is None:
+                    cells.append(" & --- & --- & ---")
+                    continue
+
+                human = rec["human_mean"]
+                mouse = rec.get("mouse_mean", float("nan"))
+                mixed = rec["mixed_mean"]
                 delta = rec["delta_mean"]
                 p = rec["p_value"]
-                delta_str = f"{delta:+.3f}"
-                p_str = f"{p:.3f}"
+                mouse_delta = rec.get("mouse_delta_mean", float("nan"))
+                mouse_p = rec.get("mouse_p_value", float("nan"))
 
                 is_sig = p < 0.05
                 is_improve = delta > 0
                 is_degrade = delta < 0
 
+                mouse_is_sig = mouse_p < 0.05
+                mouse_is_improve = mouse_delta > 0
+                mouse_is_degrade = mouse_delta < 0
+
+                human_str = _fmt(human)
+                mouse_str = _fmt(mouse)
+                mixed_str = _fmt(mixed)
+
+                # Mouse-only vs human-only significance (same convention).
+                if mouse_is_sig and mouse_is_improve:
+                    mouse_str = f"\\textbf{{{mouse_str}}}"
+                elif mouse_is_sig and mouse_is_degrade:
+                    mouse_str = f"\\textit{{{mouse_str}}}"
+
                 if is_sig and is_improve:
-                    delta_str = f"\\textbf{{{delta_str}}}"
-                    p_str = f"\\textbf{{{p_str}}}"
+                    mixed_str = f"\\textbf{{{mixed_str}}}"
                     n_sig_improve += 1
                     if abs(delta) > abs(best_sig_delta):
                         best_sig_delta = delta
@@ -1327,40 +1661,77 @@ def generate_wilcoxon_table(records: list, output_path: Path):
                         best_sig_enc = ENCODING_NAMES.get(enc, enc)
                         best_sig_p = p
                 elif is_sig and is_degrade:
-                    delta_str = f"\\textit{{{delta_str}}}"
-                    p_str = f"\\textit{{{p_str}}}"
+                    mixed_str = f"\\textit{{{mixed_str}}}"
                     n_sig_degrade += 1
-                elif is_sig:
-                    # Rare case of exactly zero delta but significant? Just bold p
-                    p_str = f"\\textbf{{{p_str}}}"
 
-                cells.append(f" & {delta_str} & {p_str}")
-            else:
-                cells.append(" & --- & ---")
-        cells.append(" \\\\")
-        lines.append("".join(cells))
+                # Table 2: hide non-significant values behind a dash.
+                if dash_nonsig and not mouse_is_sig:
+                    mouse_str = "-"
+                if dash_nonsig and not is_sig:
+                    mixed_str = "-"
 
-    lines.extend([
-        "    \\bottomrule",
-        "  \\end{tabular}%",
-        "  }",
-        "\\end{table*}",
-        "",
-    ])
+                cells.append(f" & {human_str} & {mouse_str} & {mixed_str}")
+            cells.append(" \\\\")
+            lines.append("".join(cells))
+
+        lines.append("    \\midrule")
+        lines.append(_summary_row("Mean", np.mean))
+        lines.append(_summary_row("Median", np.median))
+        lines.extend([
+            "    \\bottomrule",
+            "  \\end{tabular}%",
+            "  }",
+            "\\end{table*}",
+            "",
+        ])
+
+        stats = {
+            "n_sig_improve": n_sig_improve,
+            "n_sig_degrade": n_sig_degrade,
+            "best_sig_delta": best_sig_delta,
+            "best_sig_model": best_sig_model,
+            "best_sig_enc": best_sig_enc,
+            "best_sig_p": best_sig_p,
+        }
+        return lines, stats
+
+    caption_full = (
+        "Mouse-only and mixed vs.\\ human-only training: mean macro \\fone{} "
+        "under human-only (human), mouse-only (mouse) and mixed (mixed) training "
+        "for each model--encoding combination ($n=10$ seed-averaged pairs per "
+        "condition; $\\alpha=0.05$). Significant improvements ($p<0.05$, "
+        "mouse/mixed $>$ human) are shown in bold; significant degradations are "
+        "italicised. The \\emph{Mean} and \\emph{Median} rows summarise each "
+        "encoding column across all models; their significance is assessed per "
+        "column with a single two-sided Wilcoxon signed-rank test on the pooled "
+        "paired differences (mouse/mixed $-$ human-only) over all runs (all "
+        "models, seeds and folds), paired by run identity."
+    )
+    caption_sig = (
+        "Mouse-only and mixed vs.\\ human-only training: mean macro \\fone{} "
+        "under human-only (human), mouse-only (mouse) and mixed (mixed) training "
+        "for each model--encoding combination ($n=10$ seed-averaged pairs per "
+        "condition; $\\alpha=0.05$). Only mouse and mixed values that differ "
+        "significantly from human ($p<0.05$) are shown; non-significant mouse and "
+        "mixed values are replaced by a dash (--). Significant improvements are "
+        "shown in bold; significant degradations are italicised. The \\emph{Mean} "
+        "and \\emph{Median} rows always report their numeric values (the dash rule "
+        "does not apply to them) and summarise each encoding column across all "
+        "models; their significance is assessed per column with a single "
+        "two-sided Wilcoxon signed-rank test on the pooled paired differences "
+        "(mouse/mixed $-$ human-only) over all runs (all models, seeds and folds), "
+        "paired by run identity."
+    )
+
+    lines_full, stats = _build_table("tab:wilcoxon", caption_full, dash_nonsig=False)
+    lines_sig, _ = _build_table("tab:wilcoxon_sig", caption_sig, dash_nonsig=True)
 
     with open(output_path / "wilcoxon.tex", "w") as f:
-        f.write("\n".join(lines))
+        f.write("\n".join(lines_full + lines_sig))
     print(f"  Wrote {output_path / 'wilcoxon.tex'}")
 
     # Return summary stats for stats.tex
-    return {
-        "n_sig_improve": n_sig_improve,
-        "n_sig_degrade": n_sig_degrade,
-        "best_sig_delta": best_sig_delta,
-        "best_sig_model": best_sig_model,
-        "best_sig_enc": best_sig_enc,
-        "best_sig_p": best_sig_p,
-    }
+    return stats
 
 
 def append_wilcoxon_macros(wilcoxon_stats: dict, output_path: Path):
@@ -1386,188 +1757,265 @@ def append_wilcoxon_macros(wilcoxon_stats: dict, output_path: Path):
 # ─── Per-Class F1 Table ─────────────────────────────────────────────────────
 
 
+def _perclass_paired_diffs(
+    df: pd.DataFrame, enc: str, metric: str, cond: str, model: Optional[str] = None
+) -> np.ndarray:
+    """Paired per-run differences (``cond - human_only``) for one class metric.
+
+    Mirrors :func:`compute_summary_row_deltas`: runs are paired by the run
+    identity ``(model, base_seed, fold)``, where ``base_seed = seed // 1000``
+    (the v3 runner encodes condition and fold into the seed).  When ``model``
+    is given, only that model's runs are used (per-cell test); otherwise all
+    models are pooled (summary-row test).
+    """
+    work = df[df["encoding"] == enc]
+    if model is not None:
+        work = work[work["model"] == model]
+    if work.empty:
+        return np.array([], dtype=float)
+    work = work.copy()
+    work["base_seed"] = work["seed"] // 1000
+    key_cols = ["model", "base_seed", "fold"]
+    human = work[work["condition"] == "human_only"]
+    other = work[work["condition"] == cond]
+    if human.empty or other.empty:
+        return np.array([], dtype=float)
+    h = human.groupby(key_cols)[metric].mean()
+    o = other.groupby(key_cols)[metric].mean()
+    joined = pd.concat([h.rename("human"), o.rename("other")], axis=1, join="inner")
+    return (joined["other"] - joined["human"]).to_numpy(dtype=float)
+
+
+def _perclass_sig(diffs: np.ndarray) -> dict:
+    """Two-sided Wilcoxon signed-rank test on paired differences (alpha=0.05)."""
+    diffs = np.asarray(diffs, dtype=float)
+    if diffs.size == 0:
+        return {
+            "is_sig": False,
+            "is_improve": False,
+            "is_degrade": False,
+            "p_value": 1.0,
+            "delta": 0.0,
+        }
+    try:
+        _, p = wilcoxon(diffs, alternative="two-sided")
+    except ValueError:
+        # All differences are zero.
+        p = 1.0
+    delta = float(diffs.mean())
+    return {
+        "is_sig": p < 0.05,
+        "is_improve": delta > 0,
+        "is_degrade": delta < 0,
+        "p_value": p,
+        "delta": delta,
+    }
+
+
+def _format_sig_cell(value: float, sig: dict, dash_nonsig: bool = True) -> str:
+    """Format a mouse/mixed cell using the ``wilcoxon.tex`` convention.
+
+    Bold = significant improvement, italic = significant degradation, and
+    ``-`` = no significant difference (when ``dash_nonsig`` is true).  Summary
+    rows pass ``dash_nonsig=False`` so they always show their numeric value.
+    """
+    s = f"{value:.2f}"
+    if sig["is_sig"] and sig["is_improve"]:
+        return f"\\textbf{{{s}}}"
+    if sig["is_sig"] and sig["is_degrade"]:
+        return f"\\textit{{{s}}}"
+    return "-" if dash_nonsig else s
+
+
 def generate_perclass_table(df: pd.DataFrame, records: list, output_path: Path):
     """
-    Generate perclass_f1.tex.
+    Generate one per-class F1 table per encoding.
 
-    Shows per-class F1 for the best model per encoding×condition.
-    For mixed-condition rows, Δ values (mixed − human-only) are shown
-    in parentheses next to each F1 score, with the best overall
-    improvement marked in \\textbf{}.
+    Each table uses the same significance convention as ``wilcoxon.tex``: rows
+    are models, column groups are the three functional classes (LoF, NnE, GoF),
+    and each group has human / mouse / mixed sub-columns, with Mean and Median
+    summary rows. Values are seed- and fold-averaged. Mouse and mixed cells are
+    compared with human-only using a two-sided Wilcoxon signed-rank test on
+    paired per-run differences (paired by run identity, ``alpha=0.05``):
+    significant improvements are bold, significant degradations are italicised,
+    and non-significant differences are shown as ``-``. The Mean/Median rows
+    always show numeric values and carry only the bold/italic formatting.
+
+    Files written (one per encoding)::
+
+        perclass_f1_ordinal.tex
+        perclass_f1_onehot.tex
+        perclass_f1_fullseq.tex
+        perclass_f1_combined.tex
+        perclass_f1_no_physchem.tex
+
+    The No-Physchem encoding is additionally written to ``perclass_f1.tex``
+    (the main-text table, label ``tab:perclass_f1``); its per-encoding copy
+    uses the distinct label ``tab:perclass_f1_no_physchem``.
     """
     grouped = df.groupby(["model", "encoding", "condition"])[
         ["macro_f1", "f1_lof", "f1_nne", "f1_gof"]
     ].mean().reset_index()
 
-    # Build lookup: (model, encoding) → human-only dict of all 4 F1 metrics
-    human_only = grouped[grouped["condition"] == "human_only"]
-    hu_lookup = {}
-    for _, row in human_only.iterrows():
-        hu_lookup[(row["model"], row["encoding"])] = {
-            "macro_f1": row["macro_f1"],
-            "f1_lof": row["f1_lof"],
-            "f1_nne": row["f1_nne"],
-            "f1_gof": row["f1_gof"],
-        }
-
-    # First pass: find the best Δ (macro_f1) across all mixed rows
-    best_delta = -1.0  # deltas are in [-1, 1]
-    best_delta_lof = -1.0
-    best_delta_nne = -1.0
-    best_delta_gof = -1.0
-    best_model_name = ""
-    best_enc_name = ""
-    for enc in ENCODINGS:
-        enc_group = grouped[grouped["encoding"] == enc]
-        for _, row in enc_group[enc_group["condition"] == "mixed"].iterrows():
-            hu_key = (row["model"], row["encoding"])
-            hu_f1 = hu_lookup.get(hu_key)
-            if hu_f1 is not None:
-                # Macro delta
-                delta = row["macro_f1"] - hu_f1["macro_f1"]
-                if delta > best_delta:
-                    best_delta = delta
-                    best_model_name = MODEL_NAMES_SHORT.get(row["model"], row["model"])
-                    best_enc_name = ENCODING_NAMES.get(row["encoding"], row["encoding"])
-                # Per-class deltas
-                d_lof = row["f1_lof"] - hu_f1["f1_lof"]
-                d_nne = row["f1_nne"] - hu_f1["f1_nne"]
-                d_gof = row["f1_gof"] - hu_f1["f1_gof"]
-                if d_lof > best_delta_lof: best_delta_lof = d_lof
-                if d_nne > best_delta_nne: best_delta_nne = d_nne
-                if d_gof > best_delta_gof: best_delta_gof = d_gof
-
-    # First pass: find best absolute F1 across all rows (for bolding in human/mouse/mixed)
-    best_f1_macro = -1.0
-    best_f1_lof = -1.0
-    best_f1_nne = -1.0
-    best_f1_gof = -1.0
-    for _, row in grouped.iterrows():
-        if row["macro_f1"] > best_f1_macro: best_f1_macro = row["macro_f1"]
-        if row["f1_lof"] > best_f1_lof: best_f1_lof = row["f1_lof"]
-        if row["f1_nne"] > best_f1_nne: best_f1_nne = row["f1_nne"]
-        if row["f1_gof"] > best_f1_gof: best_f1_gof = row["f1_gof"]
-
-    # Build table lines
-    lines = [
-        "\\begin{table*}[htb]",
-        "  \\centering",
-        "  \\small",
-        "  \\caption{\\aha{Per-class \\fone{} scores for the best model under each encoding"
-        " and training condition. Classes: LoF = loss-of-function, NnE = no-net-effect,"
-        " GoF = gain-of-function. Macro \\fone{} is the unweighted average of the three"
-        " class scores. Random baseline: macro \\fone{} $= 0.33$."
-        " The stacked values for mixed training show the F1 score (top) and the"
-        " change from human-only to mixed (bottom, mixed $-$ human-only) for the"
-        " same model and encoding. Bold values mark the best score in each column.}}",
-        "  \\label{tab:perclass_f1}",
-        "  \\begin{tabular}{lllrrrr}",
-        "    \\toprule",
-        "    Encoding & Condition & Model & Macro $F_1$"
-        " & $F_1$(LoF) & $F_1$(NnE) & $F_1$(GoF) \\\\",
-        "    \\midrule",
+    class_cols = [("f1_lof", "LoF"), ("f1_nne", "NnE"), ("f1_gof", "GoF")]
+    cond_cols = [
+        ("human_only", "human"),
+        ("mouse_only", "mouse"),
+        ("mixed", "mixed"),
     ]
 
-    for enc in ENCODINGS:
+    # Clean, lowercase, underscore-safe slug per encoding.
+    encoding_slugs = {
+        "ordinal": "ordinal",
+        "onehot": "onehot",
+        "fullseq": "fullseq",
+        "combined": "combined",
+        "combined_no_physchem": "no_physchem",
+    }
+
+    def _build(enc: str, label: str, caption: str) -> list:
+        """Build the LaTeX lines for one encoding's per-class table."""
         enc_group = grouped[grouped["encoding"] == enc]
-        for cond in CONDITIONS:
-            cond_group = enc_group[enc_group["condition"] == cond]
-            if cond_group.empty:
-                continue
-            if cond == "mixed":
-                # For mixed, pick the model with the largest Δ (improvement over human-only)
-                best_delta_enc = -1.0
-                best_idx = cond_group.index[0]
-                for idx in cond_group.index:
-                    row = cond_group.loc[idx]
-                    hu_key = (row["model"], row["encoding"])
-                    hu_f1 = hu_lookup.get(hu_key)
-                    if hu_f1 is not None:
-                        d = row["macro_f1"] - hu_f1["macro_f1"]
-                        if d > best_delta_enc:
-                            best_delta_enc = d
-                            best_idx = idx
-                best = cond_group.loc[best_idx]
-            else:
-                best_idx = cond_group["macro_f1"].idxmax()
-                best = cond_group.loc[best_idx]
-            model_short = MODEL_NAMES_SHORT.get(best["model"], best["model"])
-            enc_name = ENCODING_NAMES.get(best["encoding"], best["encoding"])
-            cond_name = CONDITION_NAMES.get(best["condition"], best["condition"])
+        lookup = {
+            (row["model"], row["condition"]): row
+            for _, row in enc_group.iterrows()
+        }
 
-            if cond == "mixed":
-                hu_key = (best["model"], best["encoding"])
-                hu_f1 = hu_lookup.get(hu_key)
-                if hu_f1 is not None:
-                    # Compute Δ for all 4 metrics
-                    delta_macro = best["macro_f1"] - hu_f1["macro_f1"]
-                    delta_lof = best["f1_lof"] - hu_f1["f1_lof"]
-                    delta_nne = best["f1_nne"] - hu_f1["f1_nne"]
-                    delta_gof = best["f1_gof"] - hu_f1["f1_gof"]
+        # Per-cell significance (mouse/mixed vs human-only), per model and
+        # class, using the same two-sided Wilcoxon signed-rank test and
+        # run-identity pairing as wilcoxon.tex.
+        cell_sig = {}
+        for model in MODELS_ORDERED:
+            for metric, _ in class_cols:
+                for cond, _ in cond_cols:
+                    if cond == "human_only":
+                        continue
+                    diffs = _perclass_paired_diffs(
+                        df, enc, metric, cond, model=model
+                    )
+                    cell_sig[(model, metric, cond)] = _perclass_sig(diffs)
 
-                    # Format each value with Δ on the next line via \shortstack
-                    # \shortstack[r] right-aligns the stack; \vspace{0pt} sets the
-                    # baseline to the top line so that encoding/condition/model align
-                    # with the F1 value, not the middle of the cell.
-                    def _bold_if_best(val, best_val):
-                        return f"\\textbf{{{val:.3f}}}" if abs(val - best_val) < 1e-6 else f"{val:.3f}"
+        # Summary-row significance: pooled across all models, per class column,
+        # exactly as the Mean/Median rows in wilcoxon.tex.
+        summary_sig = {}
+        for metric, _ in class_cols:
+            for cond, _ in cond_cols:
+                if cond == "human_only":
+                    continue
+                diffs = _perclass_paired_diffs(df, enc, metric, cond, model=None)
+                summary_sig[(metric, cond)] = _perclass_sig(diffs)
 
-                    def fmt_f1_with_delta(val, d, metric="macro"):
-                        s = f"{d:+.3f}"
-                        is_best_delta = False
-                        if metric == "macro" and abs(d - best_delta) < 1e-6:
-                            is_best_delta = True
-                        elif metric == "lof" and abs(d - best_delta_lof) < 1e-6:
-                            is_best_delta = True
-                        elif metric == "nne" and abs(d - best_delta_nne) < 1e-6:
-                            is_best_delta = True
-                        elif metric == "gof" and abs(d - best_delta_gof) < 1e-6:
-                            is_best_delta = True
-                        if is_best_delta:
-                            s = f"\\textbf{{{s}}}"
-                        # Bold the F1 value if it's the best absolute score
-                        best_map = {"macro": best_f1_macro, "lof": best_f1_lof, "nne": best_f1_nne, "gof": best_f1_gof}
-                        val_str = _bold_if_best(val, best_map.get(metric, best_f1_macro))
-                        return f"\\begin{{array}}[t]{{@{{}}r@{{}}}} {val_str} \\\\ ({s}) \\end{{array}}"
+        lines = [
+            "\\begin{table*}[htb]",
+            "  \\centering",
+            "  \\small",
+            f"  \\caption{{{caption}}}",
+            f"  \\label{{{label}}}",
+            "  \\resizebox{\\textwidth}{!}{%",
+            "  \\begin{tabular}{lrrrrrrrrr}",
+            "    \\toprule",
+            "     & \\multicolumn{3}{c}{LoF} & \\multicolumn{3}{c}{NnE}"
+            " & \\multicolumn{3}{c}{GoF} \\\\",
+            "    \\cmidrule(lr){2-4}\\cmidrule(lr){5-7}\\cmidrule(lr){8-10}",
+            "    Model & human & mouse & mixed & human & mouse & mixed"
+            " & human & mouse & mixed \\\\",
+            "    \\midrule",
+        ]
 
-                    macro_str = fmt_f1_with_delta(best["macro_f1"], delta_macro, "macro")
-                    lof_str = fmt_f1_with_delta(best["f1_lof"], delta_lof, "lof")
-                    nne_str = fmt_f1_with_delta(best["f1_nne"], delta_nne, "nne")
-                    gof_str = fmt_f1_with_delta(best["f1_gof"], delta_gof, "gof")
-                else:
-                    macro_str = f"${best['macro_f1']:.3f}$"
-                    lof_str = f"${best['f1_lof']:.3f}$"
-                    nne_str = f"${best['f1_nne']:.3f}$"
-                    gof_str = f"${best['f1_gof']:.3f}$"
-            else:
-                # Human-only and mouse-only: plain F1 values, no Δ
-                def _fmt_f1(val, best_val):
-                    return f"$\\textbf{{{val:.3f}}}$" if abs(val - best_val) < 1e-6 else f"${val:.3f}$"
-                macro_str = _fmt_f1(best["macro_f1"], best_f1_macro)
-                lof_str = _fmt_f1(best["f1_lof"], best_f1_lof)
-                nne_str = _fmt_f1(best["f1_nne"], best_f1_nne)
-                gof_str = _fmt_f1(best["f1_gof"], best_f1_gof)
+        for model in MODELS_ORDERED:
+            cells = [MODEL_NAMES_SHORT.get(model, model)]
+            for metric, _ in class_cols:
+                for cond, _ in cond_cols:
+                    row = lookup.get((model, cond))
+                    if row is None:
+                        cells.append("--")
+                    elif cond == "human_only":
+                        # Human-only is the reference: always plain numeric.
+                        cells.append(f"{row[metric]:.2f}")
+                    else:
+                        cells.append(
+                            _format_sig_cell(
+                                row[metric], cell_sig[(model, metric, cond)]
+                            )
+                        )
+            lines.append("    " + " & ".join(cells) + " \\\\")
 
-            lines.append(
-                f"    {enc_name:<12s} & {cond_name:<12s} & {model_short:<12s}"
-                f" & {macro_str} & {lof_str} & {nne_str} & {gof_str} \\\\"
-            )
         lines.append("    \\midrule")
+        for row_label, agg in [("Mean", "mean"), ("Median", "median")]:
+            cells = [row_label]
+            for metric, _ in class_cols:
+                for cond, _ in cond_cols:
+                    vals = [
+                        lookup[(m, cond)][metric]
+                        for m in MODELS_ORDERED
+                        if (m, cond) in lookup
+                    ]
+                    if not vals:
+                        cells.append("--")
+                        continue
+                    val = (
+                        float(np.mean(vals))
+                        if agg == "mean"
+                        else float(np.median(vals))
+                    )
+                    if cond == "human_only":
+                        cells.append(f"{val:.2f}")
+                    else:
+                        # Summary rows always show numeric values; only the
+                        # bold/italic significance formatting applies (no dash).
+                        cells.append(
+                            _format_sig_cell(
+                                val,
+                                summary_sig[(metric, cond)],
+                                dash_nonsig=False,
+                            )
+                        )
+            lines.append("    " + " & ".join(cells) + " \\\\")
 
-    # (Best Δ per class is now in a separate table: best_delta.tex)
-    lines.extend([
-        "    \\bottomrule",
-        "  \\end{tabular}",
-        "\\end{table*}",
-        "",
-    ])
+        lines.extend([
+            "    \\bottomrule",
+            "  \\end{tabular}%",
+            "  }",
+            "\\end{table*}",
+            "",
+        ])
+        return lines
 
-    # Log best improvement info
-    print(f"  Best Δ improvement: {best_model_name} / {best_enc_name} (Δ = {best_delta:+.3f})")
+    def _caption(enc_name: str) -> str:
+        return (
+            f"Per-class \\fone{{}} for each model under human-only (human),"
+            f" mouse-only (mouse) and mixed (mixed) training with the"
+            f" {enc_name} encoding. Classes: LoF = loss-of-function,"
+            f" NnE = no-net-effect, GoF = gain-of-function. Values are seed- and"
+            f" fold-averaged. Mouse and mixed values are compared with human-only"
+            f" using a two-sided Wilcoxon signed-rank test on paired per-run"
+            f" differences ($\\alpha=0.05$); significant improvements"
+            f" (mouse/mixed $>$ human) are shown in bold, significant"
+            f" degradations are italicised, and non-significant differences are"
+            f" replaced by a dash (-). The \\emph{{Mean}} and \\emph{{Median}} rows"
+            f" always report their numeric values (the dash rule does not apply"
+            f" to them) and summarise each class column across all models; their"
+            f" significance is assessed per column with a single two-sided"
+            f" Wilcoxon signed-rank test on the pooled paired differences over"
+            f" all runs (all models, seeds and folds), paired by run identity."
+        )
 
-    with open(output_path / "perclass_f1.tex", "w") as f:
-        f.write("\n".join(lines))
-    print(f"  Wrote {output_path / 'perclass_f1.tex'}")
+    for enc in ENCODINGS:
+        enc_name = ENCODING_NAMES.get(enc, enc)
+        slug = encoding_slugs.get(enc, enc)
+        label = f"tab:perclass_f1_{slug}"
+        lines = _build(enc, label, _caption(enc_name))
+        out_name = f"perclass_f1_{slug}.tex"
+        with open(output_path / out_name, "w") as f:
+            f.write("\n".join(lines))
+        print(f"  Wrote {output_path / out_name}")
+
+        # The main-text No-Physchem table keeps the canonical file and label.
+        if enc == "combined_no_physchem":
+            main_lines = _build(enc, "tab:perclass_f1", _caption("NoPhysChem"))
+            with open(output_path / "perclass_f1.tex", "w") as f:
+                f.write("\n".join(main_lines))
+            print(f"  Wrote {output_path / 'perclass_f1.tex'}")
 
 
 # ─── Best Δ Per Class Table ─────────────────────────────────────────────────
@@ -1731,9 +2179,13 @@ def generate_ablation_table(df: pd.DataFrame, output_path: Path):
         "    training conditions (human-only, mouse-only, mixed).}}",
         "  \\label{tab:ablation}",
         "  \\sisetup{round-mode=places, round-precision=3}",
-        ("  \\begin{tabular}{l S[table-format=1.3] S[table-format=1.3]"
-         " S[table-format=+2.1] S[table-format=1.3] S[table-format=+2.1]"
-         " S[table-format=1.3] S[table-format=+2.1]}"),
+        ("  \\begin{tabular}{l S[table-format=1.3,round-mode=places,round-precision=3]"
+         " S[table-format=1.3,round-mode=places,round-precision=3]"
+         " S[table-format=+2.1,round-mode=places,round-precision=1]"
+         " S[table-format=1.3,round-mode=places,round-precision=3]"
+         " S[table-format=+2.1,round-mode=places,round-precision=1]"
+         " S[table-format=1.3,round-mode=places,round-precision=3]"
+         " S[table-format=+2.1,round-mode=places,round-precision=1]}"),
         "    \\toprule",
         ("    & {Full} & {$-$Physchem} & {$\\Delta$\\%}"
          " & {$-$Struct} & {$\\Delta$\\%}"
@@ -1847,18 +2299,24 @@ def compute_ablation_macros(df: pd.DataFrame) -> dict:
                 delta_pct = (fg_mean - full_mean) / full_mean * 100
                 macros[f"abl{label}{cond_suffix}"] = delta_pct
 
-    # Best absolute F1 after removing physicochemical (per-condition)
-    for cond in ["human_only", "mouse_only", "mixed"]:
-        no_phys = grouped[(grouped["feature_group"] == "drop_physicochemical") & (grouped["condition"] == cond)]
-        if not no_phys.empty:
-            best_idx = no_phys["macro_f1"].idxmax()
-            best = no_phys.loc[best_idx]
-            macros["ablBestAbsModel"] = MODEL_NAMES_SHORT.get(best["model"], best["model"])
-            macros["ablBestAbsCond"] = cond
-            macros["ablBestAbsF"] = best["macro_f1"]
-            full_f1_arr = grouped[(grouped["feature_group"] == "full") & (grouped["model"] == best["model"]) & (grouped["condition"] == cond)]["macro_f1"].values
-            if len(full_f1_arr) > 0 and full_f1_arr[0] > 0:
-                macros["ablBestAbsDeltaPct"] = (best["macro_f1"] - full_f1_arr[0]) / full_f1_arr[0] * 100
+    # Best absolute F1 after removing physicochemical, averaged across all
+    # three training conditions (human-only, mouse-only, mixed) so that this
+    # macro agrees with the 3-condition mean reported in the ablation table
+    # (Tab.~\ref{tab:ablation}).
+    grouped_all = df.groupby(["model", "feature_group"])["macro_f1"].mean().reset_index()
+    no_phys = grouped_all[grouped_all["feature_group"] == "drop_physicochemical"]
+    if not no_phys.empty:
+        best_idx = no_phys["macro_f1"].idxmax()
+        best = no_phys.loc[best_idx]
+        macros["ablBestAbsModel"] = MODEL_NAMES_SHORT.get(best["model"], best["model"])
+        macros["ablBestAbsCond"] = "all"
+        macros["ablBestAbsF"] = best["macro_f1"]
+        full_f1_arr = grouped_all[
+            (grouped_all["feature_group"] == "full")
+            & (grouped_all["model"] == best["model"])
+        ]["macro_f1"].values
+        if len(full_f1_arr) > 0 and full_f1_arr[0] > 0:
+            macros["ablBestAbsDeltaPct"] = (best["macro_f1"] - full_f1_arr[0]) / full_f1_arr[0] * 100
 
     # Number of models whose macro F1 degrades when structural features are
     # removed (relative to the full feature set), per training condition.
@@ -2011,8 +2469,9 @@ def generate_reduced_features_table(df: pd.DataFrame, output_path: Path):
         ("  \\caption{\\aha{Full (50~features) vs.\\ reduced (17~features: structural"
          " $+$ sequential/evolutionary) macro \\fone{} for all ten models."
          " The reduced set is obtained by removing the 33~physicochemical"
-         " features. $\\Delta$\\% is the relative change. Results are shown"
-         " for mixed training.}}"),
+         " features. $\\Delta$\\% is the relative change. Results are averaged"
+         " across all three training conditions (human-only, mouse-only,"
+         " mixed).}}"),
         "  \\label{tab:reduced_features}",
         ("  \\begin{tabular}{l S[table-format=1.3,round-mode=places,round-precision=3]"
          " S[table-format=1.3,round-mode=places,round-precision=3]"
@@ -2115,6 +2574,9 @@ def main():
     print("Loading species transfer data...")
     st_df = load_species_transfer_data(args.pdb, args.species_transfer_dir, args.tag)
     print(f"  {len(st_df)} rows loaded")
+    # Number of outer-CV seeds in the campaign (the per-run seed encodes the
+    # seed index as seed // 1000); reported as \nSeeds in stats.tex.
+    n_seeds = int((st_df["seed"] // 1000).nunique()) if "seed" in st_df.columns else 0
 
     print("Loading no-physicochem species transfer data...")
     st_no_physchem_df = load_species_transfer_data_no_physchem(args.pdb, args.species_transfer_dir)
@@ -2133,7 +2595,11 @@ def main():
     print("Generating stats.tex...")
     generate_summary_stats(st_df, args.output_dir)
     append_dataset_stats(args.output_dir)
-    append_additional_macros(load_dataset_stats(), args.output_dir)
+    append_additional_macros(
+        load_dataset_stats(),
+        args.output_dir,
+        n_seeds=n_seeds,
+    )
 
     print("Generating class_distribution.tex...")
     generate_class_distribution_table(args.output_dir)
@@ -2150,13 +2616,18 @@ def main():
     records = compute_wilcoxon(st_df)
     print(f"  Computed for {len(records)} model-encoding combinations")
 
+    # Pooled, identity-paired run-level differences for the summary rows
+    # (pair human_only and mixed runs by [model, base_seed, fold]).
+    print("Computing pooled summary-row paired differences...")
+    summary_deltas = compute_summary_row_deltas(st_df)
+
     print("Generating wilcoxon.tex...")
-    wilcoxon_stats = generate_wilcoxon_table(records, args.output_dir)
+    wilcoxon_stats = generate_wilcoxon_table(records, args.output_dir, summary_deltas)
 
     print("Appending Wilcoxon macros to stats.tex...")
     append_wilcoxon_macros(wilcoxon_stats, args.output_dir)
 
-    print("Generating perclass_f1.tex...")
+    print("Generating per-class F1 tables (one per encoding)...")
     generate_perclass_table(st_df, records, args.output_dir)
 
     print("Generating best_delta.tex...")
@@ -2181,6 +2652,8 @@ def main():
     print(f"  Output: {args.output_dir / 'full_results.tex'}")
     print(f"  Output: {args.output_dir / 'wilcoxon.tex'}")
     print(f"  Output: {args.output_dir / 'perclass_f1.tex'}")
+    for _slug in ("ordinal", "onehot", "fullseq", "combined", "no_physchem"):
+        print(f"  Output: {args.output_dir / f'perclass_f1_{_slug}.tex'}")
     print(f"  Output: {args.output_dir / 'best_delta.tex'}")
     print(f"  Output: {args.output_dir / 'ablation.tex'}")
     print(f"  Output: {args.output_dir / 'reduced_features.tex'}")

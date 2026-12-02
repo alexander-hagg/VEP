@@ -8,6 +8,10 @@ Reproduces the conclusion figure from
 with publication-ready styling and PDF output.
 
 Output: paper/figures/v3/structure_coverage.{pdf,png}
+
+Variant source: curated revision data/2026-07-14_VEP_Revised_Data_KL.csv with
+use_flag == 'Y' (n=296), i.e. the same set the final experiments and the paper
+text use. Mouse positions are remapped to human with BLOSUM62 (in-figure).
 """
 
 import sys, importlib
@@ -54,7 +58,7 @@ PDB_IDS          = ["6BQN", "6WTH", "6WTH_6BQN"]
 SUBUNITS         = ["alpha", "beta", "gamma"]
 SPECIES          = ["human", "mouse"]
 CHAIN_TO_SUBUNIT = {"A": "alpha", "B": "beta", "C": "gamma"}
-RESOLUTION       = {"6BQN": 3.90, "6WTH": 3.09}
+RESOLUTION       = {"6BQN": 3.90, "6WTH": 3.06}
 REF              = "6WTH_6BQN"
 
 # Figure colours
@@ -64,10 +68,10 @@ PSEUDO_ALPHA     = 0.18
 RUG_HUMAN_COLOR  = "#E9824A"
 RUG_MOUSE_COLOR  = "#5E81AC"
 
-# Discrete colormap: 0=absent (white), 1=3.09 Å (dark blue), 2=3.90 Å (lighter blue)
+# Discrete colormap: 0=absent (white), 1=3.06 Å (dark blue), 2=3.90 Å (lighter blue)
 CMAP_RES = ListedColormap(["#f7f7f7", "#08519c", "#9ecae1"])
 NORM_RES = BoundaryNorm([-0.5, 0.5, 1.5, 2.5], CMAP_RES.N)
-CLR_HIGH = "#08519c"   # 3.09 Å
+CLR_HIGH = "#08519c"   # 3.06 Å
 CLR_LOW  = "#9ecae1"   # 3.90 Å
 
 
@@ -78,12 +82,12 @@ print("Loading data...")
 uniprot_seqs = load_uniprot_sequences()
 print(f"  UniProt sequences loaded: {sorted(uniprot_seqs.keys())}")
 
-df = load_mutation_data(source="cleaned_noconflict")
+df = load_mutation_data(source="curated", use_flag_filter=True)
 df["mutation_position"] = pd.to_numeric(df["mutation_position"], errors="coerce")
 df = df.dropna(subset=["mutation_position"]).copy()
 df["mutation_position"] = df["mutation_position"].astype(int)
 df = df.reset_index(drop=True)
-print(f"  Dataset (cleaned_noconflict): {len(df)} variants")
+print(f"  Dataset (curated, use_flag=Y): {len(df)} variants")
 print(f"  Subunits: {df['protein_subunit'].value_counts().to_dict()}")
 print(f"  Effects : {df['effect'].value_counts().to_dict()}")
 
@@ -172,7 +176,7 @@ for subunit in SUBUNITS:
         else:
             origin[rn] = 1; n_novel += 1
     combo_origin[subunit] = origin
-    print(f"  {subunit}: {n_wth} from 6WTH (3.09 Å), "
+    print(f"  {subunit}: {n_wth} from 6WTH (3.06 Å), "
           f"{n_bqn} from 6BQN only (3.90 Å), {n_novel} novel")
 
 
@@ -201,7 +205,7 @@ for sub in SUBUNITS:
 
 
 def _mat_value(pdb_id: str, subunit: str, rn: int) -> int:
-    """Return 0/1/2 for absent/high-res(3.09Å)/low-res(3.90Å)."""
+    """Return 0/1/2 for absent/high-res(3.06Å)/low-res(3.90Å)."""
     if pdb_id == "6WTH":
         return 1
     if pdb_id == "6BQN":
@@ -364,7 +368,7 @@ for c, subunit in enumerate(SUBUNITS):
 # ── Legend ────────────────────────────────────────────────────────────────────
 legend_handles = [
     mpatches.Patch(facecolor=CLR_HIGH,
-                   label="Resolved — 3.09 Å (6WTH-origin)"),
+                   label="Resolved — 3.06 Å (6WTH-origin)"),
     mpatches.Patch(facecolor=CLR_LOW,
                    label="Resolved — 3.90 Å (6BQN-origin)"),
     mpatches.Patch(facecolor="#f7f7f7", edgecolor="#ccc",

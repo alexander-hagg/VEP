@@ -63,3 +63,6 @@ archive/
 .DS_Store
 Thumbs.db
 paper/acs-paper.bib
+
+# Internal model-explainer renders
+scripts/figures/ml_explainers/

@@ -47,7 +47,7 @@ if str(_PROJECT_ROOT) not in sys.path:
 def parse_args() -> argparse.Namespace:
     """Parse the v3 CLI arguments."""
     p = argparse.ArgumentParser(
-        description="v3 species-transfer driver — see plans/v3_class_imbalance.md"
+        description="v3 species-transfer driver — see docs/v3_class_imbalance.md"
     )
     p.add_argument(
         "--models",

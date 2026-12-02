@@ -7,9 +7,9 @@ each encoding strategy represents the data.  The four panels are stacked
 vertically so each encoding gets the full figure width:
 
   1. Ordinal       —  4 scalar values (position, WT AA, variant AA, species)
-  2. One-hot       —  45 features with a clear sparse / block structure
-  3. Full sequence  —  the entire mutant sequence as integer-coded AAs
-  4. Descriptor     —  50 curated descriptors, with one *visually explained*
+  2. Onehot        —  45 features with a clear sparse / block structure
+  3. FullSeq       —  the entire mutant sequence as integer-coded AAs
+  4. Features      —  50 curated descriptors, with one *visually explained*
                        example from each group (physicochemical, structural,
                        seq/evo)
 
@@ -114,7 +114,7 @@ def encode_ordinal(df: pd.DataFrame) -> tuple[np.ndarray, list[str]]:
 
 
 def encode_onehot(df: pd.DataFrame) -> tuple[np.ndarray, list[str]]:
-    """One-hot encoding → 45 features."""
+    """Onehot encoding → 45 features."""
     enc = OneHotEncoder(scale=False, include_unknown_aa=True)
     enc.fit(df)
     X = enc.transform(df)
@@ -130,7 +130,7 @@ def encode_onehot(df: pd.DataFrame) -> tuple[np.ndarray, list[str]]:
 
 
 def encode_fullseq(df: pd.DataFrame) -> tuple[np.ndarray, list[str], str, str]:
-    """Full-sequence encoding → ~640-700 features."""
+    """FullSeq encoding → ~640-700 features."""
     enc = FullSequenceEncoder(scale=False)
     enc.fit(df, WILDTYPE_SEQUENCES)
     X = enc.transform(df, WILDTYPE_SEQUENCES)
@@ -147,7 +147,7 @@ def encode_fullseq(df: pd.DataFrame) -> tuple[np.ndarray, list[str], str, str]:
 
 
 def encode_descriptor(df: pd.DataFrame) -> tuple[np.ndarray, list[str]]:
-    """Descriptor (combined) encoding → 50 features."""
+    """Features (combined) encoding → 50 features."""
     enc = CombinedFeatureEncoder()
     enc.fit(df)
     X = enc.transform(df)
@@ -236,7 +236,7 @@ def _panel_ordinal(ax: plt.Axes, X: np.ndarray, names: list[str]) -> None:
 # =========================================================================
 
 def _panel_onehot(ax: plt.Axes, X: np.ndarray, names: list[str]) -> None:
-    ax.set_title(f"B · One-hot Encoding — {X.shape[1]} features", fontweight="bold", pad=12)
+    ax.set_title(f"B · Onehot Encoding — {X.shape[1]} features", fontweight="bold", pad=12)
 
     vals = X[0]
 
@@ -273,7 +273,7 @@ def _panel_fullseq(
     wt_seq: str,
     mutant_seq: str,
 ) -> None:
-    ax.set_title(f"C · Full-sequence Encoding — {X.shape[1]} features", fontweight="bold", pad=12)
+    ax.set_title(f"C · FullSeq Encoding — {X.shape[1]} features", fontweight="bold", pad=12)
 
     vals = X[0]
     pos = EXAMPLE["mutation_position"]
@@ -673,7 +673,7 @@ def main():
     ax_d_title.axis("off")
     ax_d_title.text(
         0.5, 0.5,
-        f"D · Descriptor Encoding — {X_desc.shape[1]} features",
+        f"D · Features Encoding — {X_desc.shape[1]} features",
         ha="center", va="center", fontweight="bold", fontsize=13,
         transform=ax_d_title.transAxes,
     )
@@ -694,9 +694,9 @@ def main():
 
     summary_data = [
         ("Ordinal", 4, "4 scalar values"),
-        ("One-hot", 45, "sparse binary vector"),
-        ("Full-seq", X_seq.shape[1], "sequence-length vector"),
-        ("Descriptor", 50, "curated descriptors"),
+        ("Onehot", 45, "sparse binary vector"),
+        ("FullSeq", X_seq.shape[1], "sequence-length vector"),
+        ("Features", 50, "curated descriptors"),
     ]
 
     col_labels = ["Encoding", "Dim.", "Description"]

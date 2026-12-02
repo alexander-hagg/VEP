@@ -25,6 +25,10 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
+# Make the sibling encoding_display module importable regardless of CWD.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from encoding_display import ENCODING_DISPLAY  # noqa: E402
+
 # ── Paths ─────────────────────────────────────────────────────────────
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 OUTPUT_DIR = PROJECT_ROOT / "paper" / "figures" / "v3"
@@ -86,18 +90,17 @@ def load_per_class_summary(path: Path) -> dict:
         return json.load(f)
 
 
-def build_data(summary: dict) -> tuple:
+def build_data(summary: dict, encoding: str = "combined") -> tuple:
     """Dynamically select top-3 models by average ΔF1 across all 3 classes.
 
-    Reads all models from the summary, using only the full ``combined``
-    (Features) encoding.  Ranks by mean ΔF1 across LoF, NnE, and GoF,
-    and returns:
+    Reads all models from the summary, using only the requested ``encoding``.
+    Ranks by mean ΔF1 across LoF, NnE, and GoF, and returns:
         ``(data_dict, model_order_list)``
     """
-    # Collect all models — only the full combined (Features) encoding
+    # Collect all models — only the requested encoding
     model_entries = {}  # model -> (encoding, entry)
     for key, entry in summary.items():
-        if not key.endswith("/combined"):
+        if not key.endswith(f"/{encoding}"):
             continue
         model = key.split("/")[0]
         enc = key.split("/")[1]
@@ -147,8 +150,9 @@ def _draw_significance_bracket(ax, x1, x2, y_top, stars, bracket_height=0.008, f
             ha="center", va="bottom", fontsize=fontsize, color=color)
 
 
-def generate_figure(data: dict, model_order: list, output_dir: Path):
-    """Generate the per-class ΔF1 grouped bar chart."""
+def generate_figure(data: dict, model_order: list, output_dir: Path,
+                    encoding: str = "combined"):
+    """Generate the per-class ΔF1 grouped bar chart for one encoding."""
     n_models = len(model_order)
     n_classes = len(CLASS_LABELS)
 
@@ -236,8 +240,9 @@ def generate_figure(data: dict, model_order: list, output_dir: Path):
     ax.set_xticklabels([MODEL_LABELS.get(m, m) for m in model_order], fontsize=12)
     ax.set_ylabel("Δ Macro F1 (Mixed − Human-only)", fontsize=12)
     pdb_display = PDB_ID.replace("_", "+")
+    display_name = ENCODING_DISPLAY.get(encoding, encoding)
     ax.set_title(
-        f"Per-Class ΔF1 — Features Encoding ({pdb_display})",
+        f"Per-Class ΔF1 — {display_name} Encoding ({pdb_display})",
         fontsize=13, fontweight="bold",
     )
     ax.axhline(y=0, color="gray", linestyle="--", linewidth=0.8, zorder=0)
@@ -257,12 +262,11 @@ def generate_figure(data: dict, model_order: list, output_dir: Path):
 
     fig.tight_layout()
 
-    # Save
+    # Save (PDF only — one figure per encoding)
     output_dir.mkdir(parents=True, exist_ok=True)
-    fname = f"per_class_delta_bar_{PDB_ID}"
+    fname = f"per_class_delta_bar_{PDB_ID}_{encoding}"
     fig.savefig(output_dir / f"{fname}.pdf")
-    fig.savefig(output_dir / f"{fname}.png", dpi=300)
-    print(f"  → Saved {output_dir / fname}.{{pdf,png}}")
+    print(f"  → Saved {output_dir / fname}.pdf")
     plt.close(fig)
 
 
@@ -293,7 +297,12 @@ def _load_model_summaries(pdb_dir, tag, encodings=None):
     grouped = {}
 
     for enc in encodings:
-        model_dirs = sorted(pdb_dir.glob(f"{tag}_{enc}_*"))
+        if enc == "combined_no_physchem":
+            # NoPhysChem results live in a single per-seed-group layout
+            # (``v3_hpc_no_physchem_seeds*``) without a model in the dir name.
+            model_dirs = sorted(pdb_dir.glob("v3_hpc_no_physchem_seeds*"))
+        else:
+            model_dirs = sorted(pdb_dir.glob(f"{tag}_{enc}_*"))
         for md in model_dirs:
             # Infer model name: strip "{tag}_{enc}_" prefix, then strip _seeds* suffix
             dir_suffix = md.name[len(tag) + len(enc) + 2:]
@@ -308,7 +317,10 @@ def _load_model_summaries(pdb_dir, tag, encodings=None):
                     data = json.load(f)
                 for cs in data.get("cell_summaries", []):
                     if cs.get("encoding") == enc:
-                        key = (model_name, enc)
+                        # Prefer the model recorded in the cell summary; the
+                        # directory name is unreliable for the NoPhysChem layout.
+                        cs_model = cs.get("model", model_name)
+                        key = (cs_model, enc)
                         if key not in grouped:
                             grouped[key] = []
                         grouped[key].append(cs)
@@ -405,32 +417,39 @@ def main():
     print(f"PDB: {PDB_ID}")
     print(f"Results dir: {species_base}")
 
-    # ---- Try per-encoding layout first (old layout) ----
-    results_dir = species_base / "v3_hpc_species_ssp_combined"
-    summary_path = results_dir / "per_class_summary.json"
-    if summary_path.exists():
-        print("Loading per-class summary (per-encoding layout)...")
-        summary = load_per_class_summary(summary_path)
-        data, model_order = build_data(summary)
-    else:
-        # ---- Fall back to per-model layout (new layout) ----
-        print("Loading per-class summary from per-model directories...")
-        summary = _load_model_summaries(species_base, "v3_hpc_species_ssp")
-        data, model_order = build_data(summary)
+    encodings = ["ordinal", "onehot", "fullseq", "combined", "combined_no_physchem"]
 
-    if not data:
-        print(f"ERROR: No model data found for combined encoding")
-        print(f"  (looked in {species_base} for v3_hpc_species_ssp_combined*")
+    generated = []
+    for enc in encodings:
+        display = ENCODING_DISPLAY.get(enc, enc)
+        print(f"\n=== Encoding: {enc} ({display}) ===")
+        summary = _load_model_summaries(
+            species_base, "v3_hpc_species_ssp", encodings=[enc]
+        )
+        data, model_order = build_data(summary, enc)
+
+        if not data:
+            print(f"WARNING: No model data found for encoding {enc}; skipping")
+            continue
+
+        print("Top-3 models by avg ΔF1 across all classes:")
+        for model, d in data.items():
+            print(f"  {model}:")
+            for ci, cls in enumerate(CLASS_LABELS):
+                print(
+                    f"    {cls}: Δ={d['deltas'][ci]:+.3f}, "
+                    f"p={d['p_values'][ci]:.4f} "
+                    f"{wilcoxon_stars(d['p_values'][ci])}"
+                )
+
+        generate_figure(data, model_order, OUTPUT_DIR, enc)
+        generated.append(enc)
+
+    if not generated:
+        print("ERROR: No figures generated (no model data found)")
         sys.exit(1)
 
-    print(f"\nTop-3 models by avg ΔF1 across all classes:")
-    for model, d in data.items():
-        print(f"  {model}:")
-        for ci, cls in enumerate(CLASS_LABELS):
-            print(f"    {cls}: Δ={d['deltas'][ci]:+.3f}, p={d['p_values'][ci]:.4f} {wilcoxon_stars(d['p_values'][ci])}")
-
-    print("\nGenerating figure...")
-    generate_figure(data, model_order, OUTPUT_DIR)
+    print(f"\nGenerated {len(generated)} figures: {', '.join(generated)}")
     print("Done.")
 
 

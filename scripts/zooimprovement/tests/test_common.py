@@ -40,9 +40,9 @@ def curated_df():
 
 @pytest.fixture(scope="module")
 def full_curated_df():
-    """Load the *unfiltered* curated dataframe (no filter applied)."""
+    """Load the *unfiltered* curated dataframe (306 rows, use_flag ignored)."""
     from vep.data.loader import load_mutation_data
-    return load_mutation_data(source="curated")
+    return load_mutation_data(source="curated", use_flag_filter=False)
 
 
 # ---------------------------------------------------------------------------
@@ -59,10 +59,16 @@ class TestFilterCurated:
         h2 = hashlib.md5(df2.to_csv(index=False).encode()).hexdigest()
         assert h1 == h2
 
-    def test_default_drops_no_rows(self, curated_df, full_curated_df):
-        """Default config (use_y only) keeps all 306 rows of the curated CSV."""
-        assert len(curated_df) == len(full_curated_df)
-        assert len(curated_df) == 306
+    def test_loader_default_applies_use_flag_filter(self):
+        """loader default: curated + use_flag_filter=True -> the 296-row analysis set."""
+        from vep.data.loader import load_mutation_data
+        assert len(load_mutation_data(source="curated")) == 296
+        assert len(load_mutation_data(source="curated", use_flag_filter=False)) == 306
+
+    def test_default_config_keeps_use_y_rows(self, curated_df, full_curated_df):
+        """Default filter config (use_y only) keeps the 296 'Y' rows of 306."""
+        assert len(curated_df) == 296
+        assert len(full_curated_df) == 306
 
     def test_strict_config_drops_use_only_y(self, full_curated_df):
         """require_correct_y=True + require_used_in_paper=True drops more rows."""
@@ -80,11 +86,13 @@ class TestFilterCurated:
         assert len(out) >= 270
         assert len(out) <= 280
 
-    def test_substitution_only_drops_six_rows(self, full_curated_df):
-        """require_substitution_only=True drops the 6 non-substitution rows."""
+    def test_substitution_only_drops_nothing_extra(self, full_curated_df):
+        """require_substitution_only adds no drops: the 6 non-substitution rows
+        are all Use='N', so the use_y rule has already removed them (306-10=296)."""
         cfg = C.CuratedFilterConfig(require_substitution_only=True)
         out = C.filter_curated(full_curated_df, cfg)
-        assert len(out) == 300  # 306 - 6 non-substitutions
+        assert len(out) == 296
+        assert (out["modification_type"] == "substitution").all()
 
     def test_filter_preserves_columns(self, curated_df):
         """The filter must not add or drop columns."""

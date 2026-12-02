@@ -1,0 +1,33 @@
+cff-version: 1.2.0
+message: "If you use this code or the curated dataset, please cite the manuscript below."
+title: "The Potential for Cross-Species Augmentation to Improve Class-Specific Variant Effect Prediction for Human Epithelial Sodium Channels"
+type: software
+license: MIT
+repository-code: "https://github.com/alexander-hagg/VEP"
+version: "1.0.0"
+date-released: "2026-12-02"
+keywords:
+  - variant effect prediction
+  - epithelial sodium channel
+  - cross-species transfer
+  - machine learning
+  - class imbalance
+  - feature ablation
+authors:
+  - family-names: Hagg
+    given-names: Alexander
+    affiliation: "Institute of Technology, Resource and Energy-efficient Engineering (TREE), Bonn-Rhein-Sieg University of Applied Sciences"
+    email: alexander.hagg@h-brs.de
+  - family-names: Plingen
+    given-names: Noah
+    affiliation: "Department of Computer Science, Bonn-Rhein-Sieg University of Applied Sciences"
+  - family-names: Luján López
+    given-names: Karen Lizet
+    affiliation: "Institute for Functional Gene Analytics, Bonn-Rhein-Sieg University of Applied Sciences"
+  - family-names: Althaus
+    given-names: Mike
+    affiliation: "Institute for Functional Gene Analytics, Bonn-Rhein-Sieg University of Applied Sciences"
+  - family-names: Kirschner
+    given-names: Karl N.
+    affiliation: "Institute of Technology, Resource and Energy-efficient Engineering (TREE), Bonn-Rhein-Sieg University of Applied Sciences"
+    email: karl.kirschner@h-brs.de
