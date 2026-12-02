@@ -1,33 +1,24 @@
 """
-Noah's Original Feature Extractor (33 Features)
-================================================
+Noah's original feature extractor (31 features).
 
-This module provides Noah's exact feature extraction methodology from his thesis.
-Uses sequence alignment (BLOSUM62) to map mouse sequences to human PDB structure (6BQN).
+Wraps :class:`vep.features.noah_features.NoahFeatureExtractor`, which aligns the
+mouse sequences onto the human template with BLOSUM62 and reads the structural
+columns from the selected PDB/mmCIF. ``NoahOriginalFeatureEncoder`` is the
+scikit-learn interface; ``CombinedFeatureEncoder`` adds the engineered features
+and drops the duplicates.
 
-Feature Breakdown (33 total):
+Feature breakdown (31 total):
 -----------------------------
-1. **Amino Acid Properties** (16 features):
-   - wildtype_aa_{hydrophobicity, net_charge, molecular_weight, polarity,
-                  bulkiness, flexibility, alpha_helix_propensity, beta_sheet_propensity}
-   - variant_aa_{same 8 properties}
+1. Amino acid properties (16): wildtype and variant values for hydrophobicity,
+   net charge, molecular weight, polarity, bulkiness, flexibility, alpha-helix
+   and beta-sheet propensity.
+2. Property changes (8): variant minus wildtype for each of the eight above.
+3. Evolutionary conservation (1): blosum62_score.
+4. Positional (1): aligned_position in the MSA.
+5. Structural (5): ss_dssp, rsa, cbeta_density, b_factor, is_unmappable.
 
-2. **Amino Acid Property Changes** (8 features):
-   - aa_{property}_change for each of the 8 properties above
-
-3. **Evolutionary Conservation** (1 feature):
-   - blosum62_score: Substitution score from BLOSUM62 matrix
-
-4. **Positional** (1 feature):
-   - aligned_position: Position in multiple sequence alignment
-
-5. **Structural from PDB 6BQN** (7 features):
-   - ss_dssp: Secondary structure from DSSP
-   - rsa: Relative Solvent Accessibility (#2 most important feature)
-   - cbeta_density: C-beta atoms within 10Å (#1 most important feature)
-   - b_factor: Temperature factor/atomic mobility (#7 most important)
-   - is_unmappable: Binary indicator (1=not in PDB)
-   - ss_mmcif, ss_mmcif_sheet: Secondary structure from mmCIF (excluded as metadata)
+Two further mmCIF columns (ss_mmcif, ss_mmcif_sheet) are extracted but dropped:
+they duplicate ``ss_dssp`` and cover 65-88% of rows at best.
 
 Sequence Alignment Methodology:
 -------------------------------

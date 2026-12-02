@@ -193,6 +193,7 @@ needs a TeX Live installation with the ACS `achemso` class
 | Stage | Command | Expected |
 |---|---|---|
 | data | `python scripts/verify_data.py --features` | `all checks passed` |
+| features | `PDB_ID=6BQN python scripts/feature_manifest.py --check` | `feature definitions match the manifest` |
 | unit tests | `pytest` | 37 passed |
 | driver smoke test | `run_comparison.py --quick` | one summary row per condition |
 | assets | `bash scripts/make_paper_assets.sh` | all figures/tables rewritten |
@@ -208,7 +209,24 @@ The four provenance files that back the paper's cleaning counts are in
 `data/provenance/`; the structures and wildtype sequences are in `data/raw/`.
 
 Full inventory, including which script reads which file:
-**[`data/README.md`](data/README.md)**. Dataset deposited at Zenodo — the DOI is
+**[`data/README.md`](data/README.md)**.
+
+### Feature definitions
+
+The feature encodings are pinned by `data/feature_manifest.json`: for each
+encoding it records the ordered column names, a digest of the matrix computed
+from the 296 curated variants, and the group split the ablation relies on
+(physicochemical 33, structural 8, sequential/evolutionary 9 — the numbers the
+manuscript reports). `PDB_ID=6BQN python scripts/feature_manifest.py --check`
+recomputes all of it and fails on any difference, so an AA-index update, a
+Biopython BLOSUM change or a different mmCIF parse cannot slip through. The
+structural columns depend on the template, and the manifest records which one it
+was built for.
+
+The archived HPC runs allow a stronger check: `scripts/verify_features_against_runs.py`
+feeds today's features to the ~3 300 saved models and requires the confusion
+matrices those runs recorded. It needs `results/`; without it, the manifest is
+the gate. Dataset deposited at Zenodo — the DOI is
 given in the paper's Data and Code Availability section.
 
 ## Repository map

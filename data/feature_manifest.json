@@ -1,0 +1,49 @@
+{
+  "encodings": {
+    "combined": {
+      "groups": {
+        "physicochemical": 33,
+        "sequential_evolutionary": 9,
+        "structural": 8
+      },
+      "n_features": 50,
+      "n_rows": 296,
+      "names_sha256": "c108d7b1d165b48b5c41a884c05b9577c8e8776078446554d53a73c2a77ff03a",
+      "values_sha256": "e4c3e1bcb5edb05df5535144860c9b6ab8ad50c5e711d65c29e7a458ab569f5b"
+    },
+    "fullseq": {
+      "n_features": 699,
+      "n_rows": 296,
+      "names_sha256": "f9e1b6f2de3e37b89423944e87d395820ba1e9a7e9ec3e9fd74e757b5a634e50",
+      "values_sha256": "5e85cbafda18c2ec911472a3c9e06748827b6e1b97eb7befac4abdbeb8ece2cf"
+    },
+    "onehot": {
+      "n_features": 45,
+      "n_rows": 296,
+      "names_sha256": "5a6a9a462194e36434a7ca44e23321f5f0b35d25967d75c692ae8e93e297f957",
+      "values_sha256": "5c4302a35189f01ca036749491c3eac92a461117962559d0843c8d3de4f380fc"
+    },
+    "ordinal": {
+      "n_features": 4,
+      "n_rows": 296,
+      "names_sha256": "e30ea7bf36f2ebce5c2b26c7e5668e9c6979f12c088f3062bdd96841db4826ef",
+      "values_sha256": "8b9ff45956d7c22416bb0f61e18b10aa8bdda50e404eb67d214e91b72fda57da"
+    }
+  },
+  "environment": {
+    "aaindex": "1.1.2",
+    "biopython": "1.85",
+    "numpy": "2.3.5",
+    "python": "3.12.12"
+  },
+  "paper": {
+    "encoding": "combined",
+    "groups": {
+      "physicochemical": 33,
+      "sequential_evolutionary": 9,
+      "structural": 8
+    },
+    "n_features": 50
+  },
+  "template": "6BQN"
+}
