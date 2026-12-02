@@ -8,7 +8,7 @@ It extracts 31 features combining:
 - Property changes (variant - wildtype)
 - BLOSUM62 evolutionary scores
 - Aligned positions from MSA
-- Structural features from PDB 6BQN
+- Structural features from the template selected by PDB_ID
 
 The package is self-contained and does not depend on external code paths.
 """

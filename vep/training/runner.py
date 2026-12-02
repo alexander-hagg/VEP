@@ -212,8 +212,9 @@ ABLATION_GROUP_NAMES = ["physicochemical", "structural", "sequential_evolutionar
 def _build_feature_groups(feature_names: list[str]) -> dict[str, list[int]]:
     """Map ablation group names to column indices for the ``combined`` encoding.
 
-    Uses keyword patterns to assign each feature name to one of three groups:
-    ``physicochemical``, ``structural``, or ``sequential_evolutionary``.
+    The partition itself lives in :mod:`vep.features.groups`, so the ablation,
+    the encoder's ``get_feature_info`` and the documented counts cannot drift
+    apart.
 
     Parameters
     ----------
@@ -225,49 +226,14 @@ def _build_feature_groups(feature_names: list[str]) -> dict[str, list[int]]:
     dict[str, list[int]]
         Mapping from group name to list of column indices.
     """
-    groups: dict[str, list[int]] = {}
+    from vep.features.groups import group_indices, unassigned
 
-    # Physicochemical: any feature mentioning an amino-acid property.
-    _PHYSIO_PATTERNS = [
-        "hydrophob", "polarity", "volume", "molecular_weight",
-        "charge", "isoelectric", "aromaticity", "secondary_structure",
-        "bulkiness", "flexibility", "net_charge",
-        "helix_propensity", "sheet_propensity",
-    ]
-    groups["physicochemical"] = [
-        i for i, n in enumerate(feature_names)
-        if any(p in n.lower() for p in _PHYSIO_PATTERNS)
-    ]
-
-    # Structural: features derived from the 3-D PDB structure.
-    _STRUCT_PATTERNS = [
-        "rsa", "bfactor", "b_factor", "dssp", "cbeta",
-        "ss_dssp", "is_unmappable",
-    ]
-    groups["structural"] = [
-        i for i, n in enumerate(feature_names)
-        if any(p in n.lower() for p in _STRUCT_PATTERNS)
-    ]
-
-    # Sequential / evolutionary: sequence context, conservation, metadata.
-    _SEQ_PATTERNS = [
-        "blosum", "aligned_position", "position_normalized",
-        "subunit_", "species_",
-    ]
-    groups["sequential_evolutionary"] = [
-        i for i, n in enumerate(feature_names)
-        if any(p in n.lower() for p in _SEQ_PATTERNS)
-    ]
-
-    # Warn about unassigned features.
-    assigned = set()
-    for idxs in groups.values():
-        assigned.update(idxs)
-    unassigned = [n for i, n in enumerate(feature_names) if i not in assigned]
-    if unassigned:
+    groups = group_indices(feature_names)
+    missing = unassigned(feature_names)
+    if missing:
         warnings.warn(
-            f"{len(unassigned)} features could not be assigned to any ablation group: "
-            f"{unassigned[:10]}{'...' if len(unassigned) > 10 else ''}"
+            f"{len(missing)} features could not be assigned to any ablation group: "
+            f"{missing[:10]}{'...' if len(missing) > 10 else ''}"
         )
 
     return groups

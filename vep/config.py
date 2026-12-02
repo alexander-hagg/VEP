@@ -185,7 +185,7 @@ ENCODING_STRATEGIES = {
     'onehot': 'One-hot encoding (position + one-hot AAs + species)',
     'fullseq': 'Full sequence encoding (complete mutant sequence)',
     'engineered': 'Engineered features (8 AAIndex properties, 37 features)',
-    'engineered_original': 'Original thesis features (5 AA properties, 31 features)',
+    'engineered_original': 'Original thesis features (8 AA properties and their changes, 31 features)',
     'combined': 'Deduplicated concatenation of engineered + engineered_original (50 features)',
 }
 

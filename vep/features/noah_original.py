@@ -315,7 +315,7 @@ class NoahOriginalFeatureEncoder(BaseEstimator, TransformerMixin):
         --------
         >>> info = encoder.get_feature_info()
         >>> print(info['total_features'])
-        33
+        31
         >>> print(info['groups']['structural']['count'])
         5
         """
@@ -354,32 +354,48 @@ class CombinedFeatureEncoder(BaseEstimator, TransformerMixin):
     - EngineeredFeatureEncoder (37 features): Our domain-driven features
     - NoahOriginalFeatureEncoder (31 features): Noah's exact thesis features
 
-    After concatenation, 18 duplicate ``eng_`` features are dropped.
-    The duplicates arise because six amino-acid scales (hydrophobicity,
-    polarity, molecular_weight, charge, and secondary_structure_preference /
-    alpha_helix_propensity — all sharing AAIndex accessions with the noah set)
-    plus RSA, B-factor, and raw BLOSUM62 are computed by both pipelines.
-    We keep the ``noah_`` (raw-value) variant of each duplicate.
+    Eighteen ``eng_`` columns duplicate a ``noah_`` column and are dropped:
+    both pipelines compute RSA, B-factor, raw BLOSUM62, and five amino-acid
+    scales (hydrophobicity, polarity, molecular weight, charge, secondary
+    structure preference) for wildtype, variant and the difference. The
+    ``noah_`` column wins in every pair, because it is the raw value rather than
+    a rescaled one. :data:`DUPLICATE_OF` names both sides of each pair, and
+    :meth:`fit` fails if a name on either side disappears — a silent change of
+    the column count is exactly the kind of drift the manuscript numbers cannot
+    survive.
 
-    Final: 50 features (19 eng_ + 31 noah_)
-        - Physicochemical: 33
-        - Structural: 8
-        - Sequential / evolutionary: 9
+    Final: 50 features (19 eng_ + 31 noah_), partitioned by
+    :mod:`vep.features.groups` into 33 physicochemical, 8 structural and 9
+    sequential/evolutionary columns.
     """
 
-    # 18 eng_ features to drop (duplicated by noah_ equivalents)
-    _DUPLICATE_ENG_FEATURES: list[str] = [
-        # RSA, B-factor, BLOSUM62 raw
-        "eng_rsa",
-        "eng_bfactor",
-        "eng_blosum_score",
-        # 5 shared AA scales × {wt, mt, diff} = 15
-        *[f"eng_{prefix}_{prop}"
-          for prefix in ("wt", "mt", "diff")
-          for prop in ("hydrophobicity", "polarity", "molecular_weight",
-                       "charge", "secondary_structure_preference")],
-    ]
-
+    # eng_ column -> the noah_ column that supersedes it.
+    DUPLICATE_OF: dict[str, str] = {
+        "eng_rsa": "noah_rsa",
+        "eng_bfactor": "noah_b_factor",
+        "eng_blosum_score": "noah_blosum62_score",
+        **{
+            f"eng_{prefix}_{prop}": f"noah_{noah_prefix}_{scale}"
+            for prefix, noah_prefix in (("wt", "wildtype_aa"), ("mt", "variant_aa"))
+            for prop, scale in (
+                ("hydrophobicity", "hydrophobicity"),
+                ("polarity", "polarity"),
+                ("molecular_weight", "molecular_weight"),
+                ("charge", "net_charge"),
+                ("secondary_structure_preference", "alpha_helix_propensity"),
+            )
+        },
+        **{
+            f"eng_diff_{prop}": f"noah_aa_{scale}_change"
+            for prop, scale in (
+                ("hydrophobicity", "hydrophobicity"),
+                ("polarity", "polarity"),
+                ("molecular_weight", "molecular_weight"),
+                ("charge", "net_charge"),
+                ("secondary_structure_preference", "alpha_helix_propensity"),
+            )
+        },
+    }
     def __init__(self):
         """Initialize combined encoder."""
         from vep.features.engineered import EngineeredFeatureEncoder
@@ -418,8 +434,16 @@ class CombinedFeatureEncoder(BaseEstimator, TransformerMixin):
         noah_names = [f"noah_{name}" for name in self._noah_encoder.feature_names_]
         all_names = engineered_names + noah_names
 
-        # Drop duplicate eng_ features
-        drop_set = set(self._DUPLICATE_ENG_FEATURES)
+        # Drop the eng_ columns a noah_ column supersedes; refuse to continue if
+        # either side of a documented pair has disappeared.
+        missing_eng = sorted(set(self.DUPLICATE_OF) - set(engineered_names))
+        missing_noah = sorted(set(self.DUPLICATE_OF.values()) - set(noah_names))
+        if missing_eng or missing_noah:
+            raise ValueError(
+                "DUPLICATE_OF no longer matches the encoders: "
+                f"engineered {missing_eng}, noah {missing_noah}"
+            )
+        drop_set = set(self.DUPLICATE_OF)
         self.feature_names_ = [n for n in all_names if n not in drop_set]
 
         # Calculate total features (after dedup)
@@ -460,7 +484,7 @@ class CombinedFeatureEncoder(BaseEstimator, TransformerMixin):
         noah_names = [f"noah_{name}" for name in self._noah_encoder.feature_names_]
         all_names = engineered_names + noah_names
 
-        drop_set = set(self._DUPLICATE_ENG_FEATURES)
+        drop_set = set(self.DUPLICATE_OF)
         keep_idx = [i for i, n in enumerate(all_names) if n not in drop_set]
         return X_combined[:, keep_idx]
 
@@ -497,15 +521,15 @@ class CombinedFeatureEncoder(BaseEstimator, TransformerMixin):
                 'message': 'Encoder not fitted yet. Call fit() first.'
             }
 
+        from vep.features.groups import group_indices
+
+        names = list(self.feature_names_ or [])
+        groups = group_indices(names)
         return {
             'total_features': self.n_features_,
             'deduplicated': True,
-            'dropped_duplicates': len(self._DUPLICATE_ENG_FEATURES),
+            'dropped_duplicates': len(self.DUPLICATE_OF),
             'engineered_features_kept': sum(1 for n in self.feature_names_ if n.startswith('eng_')),
             'noah_features': sum(1 for n in self.feature_names_ if n.startswith('noah_')),
-            'groups': {
-                'physicochemical': 33,
-                'structural': 8,
-                'sequential_evolutionary': 9,
-            },
+            'groups': {name: len(idxs) for name, idxs in groups.items()},
         }

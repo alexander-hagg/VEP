@@ -33,10 +33,7 @@ report §1, §3, and the plan ``the imbalance strategy table``:
    ``vep.training.cross_validation`` is forgotten.
 
 Run:
-    cd /home/alex/Documents/_cloud/Funded_Projects/CompChem/CYTOTRANSPORT/repositories/VEP
     python -m pytest tests/test_protocol.py -v --tb=short
-
-Version: v3.0.0  (created 2026-06-16).
 """
 
 from __future__ import annotations
@@ -1069,3 +1066,51 @@ class TestFeatureGroupAblation:
         assert len(results) == 2, (
             f"Expected 2 rows (1 model × 1 seed × 2 folds), got {len(results)}"
         )
+
+
+class TestFeatureDefinitions:
+    """The three encoders' shape and the partition the manuscript reports.
+
+    These are the numbers a reader checks against the Methods (50 = 19 + 31,
+    split 33 / 8 / 9), and the invariants the ablation depends on: every column
+    belongs to exactly one group, and every dropped engineered column has the
+    noah column that supersedes it.
+    """
+
+    @pytest.fixture(scope="class")
+    def combined(self):
+        from vep.data.loader import load_mutation_data
+        from vep.features import CombinedFeatureEncoder
+
+        encoder = CombinedFeatureEncoder()
+        encoder.fit_transform(load_mutation_data(source="curated"))
+        return encoder
+
+    def test_combined_encoding_has_fifty_columns_in_paper_groups(self, combined):
+        from vep.features.groups import PAPER_GROUP_COUNTS
+
+        assert combined.n_features_ == 50, f"expected 50 columns, got {combined.n_features_}"
+        assert combined.get_feature_info()["groups"] == dict(PAPER_GROUP_COUNTS)
+
+    def test_groups_partition_the_columns(self, combined):
+        from vep.features.groups import group_indices, unassigned
+
+        indices = group_indices(combined.feature_names_)
+        claimed = sorted(i for idxs in indices.values() for i in idxs)
+        assert unassigned(combined.feature_names_) == [], "a column matched no group pattern"
+        assert claimed == list(range(50)), "a column is claimed by two groups"
+
+    def test_every_dropped_engineered_column_has_a_noah_counterpart(self, combined):
+        from vep.features.noah_original import CombinedFeatureEncoder
+
+        duplicate_of = CombinedFeatureEncoder.DUPLICATE_OF
+        assert len(duplicate_of) == 18, f"expected 18 duplicates, got {len(duplicate_of)}"
+        present = set(combined.feature_names_)
+        assert not (set(duplicate_of) & present), "a column marked duplicate is still present"
+        assert set(duplicate_of.values()) <= present, "a kept noah column is missing"
+
+    def test_encoder_split_matches_the_docs(self, combined):
+        info = combined.get_feature_info()
+        assert info["engineered_features_kept"] == 19
+        assert info["noah_features"] == 31
+        assert info["dropped_duplicates"] == 18
