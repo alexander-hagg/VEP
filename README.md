@@ -168,12 +168,19 @@ version.
 
 ### 3. The manuscript
 
-```bash
-cd paper && latexmk -pdf paper.tex
+The manuscript source is not kept in this repository; it ships with the
+publication bundle. What this repository produces for it is the figure and table
+set that `scripts/make_paper_assets.sh` writes:
+
+```
+paper/figures/         figures included by the manuscript
+paper/figures/v3/      per-template figures
+paper/tables/          LaTeX tables and the macros stats.tex
 ```
 
-Needs a TeX Live installation with the ACS `achemso` class (`texlive-publishers`)
-and `mhchem`.
+Dropping that output next to the manuscript's `paper.tex` and compiling it there
+needs a TeX Live installation with the ACS `achemso` class
+(`texlive-publishers`) and `mhchem`.
 
 ### Checkpoints
 
@@ -217,17 +224,15 @@ scripts/
 ├── data/               duplicate audit
 ├── zooimprovement/     experiments that established the v3 protocol (+ unit tests)
 └── verify_data.py      data gate
-docs/                   v3 class-imbalance design, CV splitter review
 data/                   dataset, provenance chain, structures, wildtype sequences
-paper/                  LaTeX source, figures, tables, compiled PDF
+paper/                  LaTeX source and tables (the manuscript itself is not kept here)
 ```
 
 ## Design documents
 
-- [`docs/v3_class_imbalance.md`](docs/v3_class_imbalance.md) — why one weighting
-  mechanism per model, and the per-model strategy table the code implements.
-- [`docs/cv_splitter_review.md`](docs/cv_splitter_review.md) — why folds are grouped
-  by `(species, subunit, position)`.
+The v3 design notes (class-imbalance strategy, CV-splitter review) are working
+documents kept outside the repository, under `plans/`. The code refers to them by
+that path; they are not shipped here.
 
 ## Tests
 

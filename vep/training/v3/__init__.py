@@ -3,7 +3,7 @@ vep.training.v3 — v3 class-imbalance strategy subpackage.
 
 This subpackage is the v3 implementation of the per-model class-imbalance
 strategy recommended by the AI's report on the v2 inverse-strategy bugs
-(see ``docs/v3_class_imbalance.md`` §1 for the bug list and §2 for the
+(see ``plans/v3_class_imbalance.md`` §1 for the bug list and §2 for the
 per-model v3 strategy table).  The v3 subpackage is **completely
 separate** from the v1/v2 code in ``vep/models/registry.py``,
 ``vep/training/cross_validation.py``, and ``vep/training/runner.py`` —

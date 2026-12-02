@@ -2,7 +2,7 @@
 test_v3.py — Unit tests for the v3 class-imbalance subpackage.
 
 These tests verify the four critical v3 invariants from the AI's
-report §1, §3, and the plan ``docs/v3_class_imbalance.md``:
+report §1, §3, and the plan ``plans/v3_class_imbalance.md``:
 
 1. **TestV3ModelRegistry** — every v3 model is constructible, no v3
    model has BOTH ``class_weight='balanced'`` AND a ``sample_weight``
