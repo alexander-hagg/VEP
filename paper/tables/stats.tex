@@ -2,7 +2,7 @@
 % Do not edit manually — re-run the script instead.
 
 \newcommand{\bestMixedModel}{RF}
-\newcommand{\bestMixedEncoding}{No-Physchem}
+\newcommand{\bestMixedEncoding}{NoPhysChem}
 \newcommand{\bestMixedF}{$0.545 \pm 0.122$}
 \newcommand{\bestMixedFVal}{0.545}
 \newcommand{\bestMixedFLoF}{0.450}
@@ -10,17 +10,17 @@
 \newcommand{\bestMixedFGoF}{0.591}
 
 \newcommand{\bestHumanModel}{RF}
-\newcommand{\bestHumanEncoding}{No-Physchem}
+\newcommand{\bestHumanEncoding}{NoPhysChem}
 \newcommand{\bestHumanF}{$0.510 \pm 0.125$}
 
 \newcommand{\bestDeltaModel}{XGBoost}
-\newcommand{\bestDeltaEncoding}{No-Physchem}
+\newcommand{\bestDeltaEncoding}{NoPhysChem}
 \newcommand{\bestDeltaVal}{$+0.112$}
 \newcommand{\bestDeltaFrom}{0.368}
 \newcommand{\bestDeltaTo}{0.480}
 
 \newcommand{\bestMouseModel}{GNB}
-\newcommand{\bestMouseEncoding}{No-Physchem}
+\newcommand{\bestMouseEncoding}{NoPhysChem}
 \newcommand{\bestMouseF}{0.469}
 
 \newcommand{\worstDeltaVal}{-0.077}
@@ -32,13 +32,13 @@
 \newcommand{\worstMouseFeatModel}{LR}
 
 \newcommand{\topDeltaModelI}{XGBoost}
-\newcommand{\topDeltaEncodingI}{No-Physchem}
+\newcommand{\topDeltaEncodingI}{NoPhysChem}
 \newcommand{\topDeltaValI}{+0.112}
 \newcommand{\topDeltaModelII}{SVM-RBF}
 \newcommand{\topDeltaEncodingII}{Features}
 \newcommand{\topDeltaValII}{+0.111}
 \newcommand{\topDeltaModelIII}{KNN}
-\newcommand{\topDeltaEncodingIII}{No-Physchem}
+\newcommand{\topDeltaEncodingIII}{NoPhysChem}
 \newcommand{\topDeltaValIII}{+0.100}
 
 \newcommand{\deltaBarModelI}{KNN}
@@ -72,9 +72,9 @@
 \newcommand{\nRaw}{502}
 \newcommand{\nCleaned}{362}
 \newcommand{\nConflicting}{76}
-\newcommand{\nUniqPos}{251}
-\newcommand{\nNaSelf}{185}
-\newcommand{\nElectrophys}{167}
+\newcommand{\nUniqPos}{226}
+\newcommand{\nNaSelf}{184}
+\newcommand{\nElectrophys}{112}
 
 \newcommand{\nAlpha}{141}
 \newcommand{\nBeta}{53}
@@ -112,13 +112,13 @@
 \newcommand{\baselineMajority}{0.197}
 
 % Assay and clinical annotation counts
-\newcommand{\pctNaSelf}{62.5}
-\newcommand{\pctElectrophys}{56.4}
-\newcommand{\nClinical}{49}
-\newcommand{\nLiddle}{13}
-\newcommand{\nCF}{10}
-\newcommand{\nHypertension}{7}
-\newcommand{\nPHA}{4}
+\newcommand{\pctNaSelf}{62.2}
+\newcommand{\pctElectrophys}{37.8}
+\newcommand{\nClinical}{35}
+\newcommand{\nLiddle}{15}
+\newcommand{\nCF}{11}
+\newcommand{\nHypertension}{8}
+\newcommand{\nPHA}{1}
 
 % Experimental design constants
 \newcommand{\nSeeds}{50}
@@ -138,22 +138,22 @@
 \newcommand{\bestSigP}{0.000}
 \newcommand{\bestSigDelta}{0.112}
 \newcommand{\bestSigModel}{XGBoost}
-\newcommand{\bestSigEncoding}{No-Physchem}
+\newcommand{\bestSigEncoding}{NoPhysChem}
 
 % Best per-class deltas (mixed - human-only)
 \newcommand{\bestDeltaLoF}{+0.250}
 \newcommand{\bestDeltaLoFModel}{LR}
-\newcommand{\bestDeltaLoFEnc}{One-hot}
+\newcommand{\bestDeltaLoFEnc}{Onehot}
 \newcommand{\bestDeltaLoFFrom}{0.039}
 \newcommand{\bestDeltaLoFTo}{0.289}
 \newcommand{\bestDeltaNnE}{+0.143}
 \newcommand{\bestDeltaNnEModel}{KNN}
-\newcommand{\bestDeltaNnEEnc}{No-Physchem}
+\newcommand{\bestDeltaNnEEnc}{NoPhysChem}
 \newcommand{\bestDeltaNnEFrom}{0.438}
 \newcommand{\bestDeltaNnETo}{0.581}
 \newcommand{\bestDeltaGoF}{+0.316}
 \newcommand{\bestDeltaGoFModel}{LR}
-\newcommand{\bestDeltaGoFEnc}{One-hot}
+\newcommand{\bestDeltaGoFEnc}{Onehot}
 \newcommand{\bestDeltaGoFFrom}{0.127}
 \newcommand{\bestDeltaGoFTo}{0.443}
 
@@ -171,9 +171,9 @@
 
 % Ablation: notable absolute F1 scores (features minus physicochemical)
 \newcommand{\ablBestAbsModel}{RF}
-\newcommand{\ablBestAbsCond}{mixed}
-\newcommand{\ablBestAbsF}{0.472}
-\newcommand{\ablBestAbsDeltaPct}{+11.0}
+\newcommand{\ablBestAbsCond}{all}
+\newcommand{\ablBestAbsF}{0.477}
+\newcommand{\ablBestAbsDeltaPct}{+15.2}
 
 % Ablation: number of models degraded by removing structural features
 \newcommand{\ablStructHumanNModels}{9}

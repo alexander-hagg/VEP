@@ -1,0 +1,29 @@
+\begin{table*}[htb]
+  \centering
+  \small
+  \caption{Per-class \fone{} for each model under human-only (human), mouse-only (mouse) and mixed (mixed) training with the FullSeq encoding. Classes: LoF = loss-of-function, NnE = no-net-effect, GoF = gain-of-function. Values are seed- and fold-averaged. Mouse and mixed values are compared with human-only using a two-sided Wilcoxon signed-rank test on paired per-run differences ($\alpha=0.05$); significant improvements (mouse/mixed $>$ human) are shown in bold, significant degradations are italicised, and non-significant differences are replaced by a dash (-). The \emph{Mean} and \emph{Median} rows always report their numeric values (the dash rule does not apply to them) and summarise each class column across all models; their significance is assessed per column with a single two-sided Wilcoxon signed-rank test on the pooled paired differences over all runs (all models, seeds and folds), paired by run identity.}
+  \label{tab:perclass_f1_fullseq}
+  \resizebox{\textwidth}{!}{%
+  \begin{tabular}{lrrrrrrrrr}
+    \toprule
+     & \multicolumn{3}{c}{LoF} & \multicolumn{3}{c}{NnE} & \multicolumn{3}{c}{GoF} \\
+    \cmidrule(lr){2-4}\cmidrule(lr){5-7}\cmidrule(lr){8-10}
+    Model & human & mouse & mixed & human & mouse & mixed & human & mouse & mixed \\
+    \midrule
+    LR & 0.05 & \textit{0.02} & \textbf{0.16} & 0.32 & \textbf{0.52} & - & 0.48 & \textit{0.41} & - \\
+    SVM-Lin & 0.05 & \textit{0.00} & \textbf{0.17} & 0.31 & \textbf{0.53} & - & 0.47 & \textit{0.16} & - \\
+    SVM-RBF & 0.06 & \textit{0.00} & - & 0.42 & \textbf{0.54} & \textbf{0.51} & 0.43 & \textit{0.00} & \textit{0.39} \\
+    KNN & 0.11 & \textit{0.00} & - & 0.34 & \textbf{0.52} & - & 0.50 & \textit{0.41} & - \\
+    GNB & 0.24 & \textit{0.00} & \textbf{0.28} & 0.32 & \textit{0.04} & \textbf{0.33} & 0.24 & \textbf{0.60} & \textit{0.09} \\
+    RF & 0.00 & - & - & 0.33 & \textbf{0.42} & - & 0.52 & \textit{0.47} & - \\
+    LightGBM & 0.05 & \textbf{0.15} & \textbf{0.12} & 0.32 & \textit{0.03} & \textit{0.31} & 0.36 & - & \textbf{0.49} \\
+    XGBoost & 0.01 & - & - & 0.34 & \textit{0.01} & \textbf{0.39} & 0.48 & \textbf{0.60} & - \\
+    CatBoost & 0.04 & - & \textbf{0.07} & 0.32 & \textit{0.21} & - & 0.45 & \textbf{0.48} & \textbf{0.49} \\
+    MLP & 0.06 & \textbf{0.10} & - & 0.37 & - & - & 0.42 & \textit{0.25} & - \\
+    \midrule
+    Mean & 0.07 & \textit{0.03} & \textbf{0.10} & 0.34 & \textit{0.31} & \textbf{0.35} & 0.44 & \textit{0.38} & 0.43 \\
+    Median & 0.05 & \textit{0.01} & \textbf{0.09} & 0.33 & \textit{0.38} & \textbf{0.33} & 0.46 & \textit{0.41} & 0.48 \\
+    \bottomrule
+  \end{tabular}%
+  }
+\end{table*}

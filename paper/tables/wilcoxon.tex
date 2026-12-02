@@ -1,25 +1,30 @@
+
+
 \begin{table*}[htb]
   \centering
   \small
-  \caption{\aha{Mixed vs.\ human-only training: mean change in macro \fone{} ($\Delta \bar{F}_1$) and two-sided Wilcoxon signed-rank $p$-value for each model--encoding combination ($n=10$ seed-averaged pairs per condition; $\alpha=0.05$). Significant improvements ($p<0.05$, $\Delta \bar{F}_1>0$) are shown in bold; significant degradations are italicised.}}
-  \label{tab:wilcoxon}
+  \caption{Mouse-only and mixed vs.\ human-only training: mean macro \fone{} under human-only, mouse-only and mixed training for each model-encoding combination ($n=10$ seed-averaged pairs per condition; $\alpha=0.05$). Only mouse and mixed values that differ significantly from human ($p<0.05$) are shown; non-significant mouse and mixed values are replaced by a dash (--). Significant improvements are shown in bold; significant degradations are italicised. The \emph{Mean} and \emph{Median} rows and summarise each encoding column across all models.}
+  \label{tab:wilcoxon_sig}
   \resizebox{\textwidth}{!}{%
-  \begin{tabular}{lrrrrrrrrrr}
+  \begin{tabular}{lrrrrrrrrrrrrrrr}
     \toprule
-    & \multicolumn{2}{c}{Ordinal} & \multicolumn{2}{c}{One-hot} & \multicolumn{2}{c}{Full-seq} & \multicolumn{2}{c}{Features} & \multicolumn{2}{c}{No-Physchem} \\
-    \cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}\cmidrule(lr){8-9}\cmidrule(lr){10-11}
-    Model & $\Delta\bar{F}_1$ & $p$ & $\Delta\bar{F}_1$ & $p$ & $\Delta\bar{F}_1$ & $p$ & $\Delta\bar{F}_1$ & $p$ & $\Delta\bar{F}_1$ & $p$ \\
+     & \multicolumn{3}{c}{Ordinal} & \multicolumn{3}{c}{Onehot} & \multicolumn{3}{c}{FullSeq} & \multicolumn{3}{c}{Features} & \multicolumn{3}{c}{NoPhysChem} \\
+    \cmidrule(lr){2-4}\cmidrule(lr){5-7}\cmidrule(lr){8-10}\cmidrule(lr){11-13}\cmidrule(lr){14-16}
+    Model & human & mouse & mixed & human & mouse & mixed & human & mouse & mixed & human & mouse & mixed & human & mouse & mixed \\
     \midrule
-    LR & \textbf{+0.045} & \textbf{0.000} & \textbf{+0.066} & \textbf{0.000} & \textbf{+0.039} & \textbf{0.000} & \textit{-0.046} & \textit{0.000} & \textit{-0.029} & \textit{0.000} \\
-    SVM-Lin & \textbf{+0.070} & \textbf{0.000} & -0.019 & 0.075 & \textbf{+0.036} & \textbf{0.000} & \textbf{+0.043} & \textbf{0.000} & +0.013 & 0.361 \\
-    SVM-RBF & \textit{-0.075} & \textit{0.000} & \textit{-0.020} & \textit{0.041} & +0.014 & 0.113 & \textbf{+0.111} & \textbf{0.000} & \textbf{+0.072} & \textbf{0.000} \\
-    KNN & \textit{-0.022} & \textit{0.004} & \textit{-0.033} & \textit{0.002} & -0.008 & 0.147 & \textbf{+0.099} & \textbf{0.000} & \textbf{+0.100} & \textbf{0.000} \\
-    GNB & +0.011 & 0.210 & +0.002 & 0.886 & \textit{-0.034} & \textit{0.000} & -0.010 & 0.345 & \textit{-0.077} & \textit{0.000} \\
-    RF & \textit{-0.033} & \textit{0.000} & -0.000 & 0.554 & -0.001 & 0.439 & \textbf{+0.008} & \textbf{0.024} & \textbf{+0.035} & \textbf{0.000} \\
-    LightGBM & +0.008 & 0.237 & -0.009 & 0.440 & \textbf{+0.058} & \textbf{0.000} & +0.005 & 0.275 & \textbf{+0.031} & \textbf{0.001} \\
-    XGBoost & \textbf{+0.019} & \textbf{0.038} & \textbf{+0.056} & \textbf{0.000} & \textbf{+0.018} & \textbf{0.000} & \textbf{+0.035} & \textbf{0.000} & \textbf{+0.112} & \textbf{0.000} \\
-    CatBoost & \textbf{+0.026} & \textbf{0.000} & \textit{-0.029} & \textit{0.000} & \textbf{+0.027} & \textbf{0.000} & +0.004 & 0.510 & -0.017 & 0.060 \\
-    MLP & \textbf{+0.023} & \textbf{0.012} & +0.024 & 0.063 & -0.012 & 0.077 & \textbf{+0.036} & \textbf{0.000} & \textbf{+0.047} & \textbf{0.000} \\
+    LR & 0.26 & \textbf{0.37} & \textbf{0.31} & 0.20 & \textbf{0.35} & \textbf{0.27} & 0.28 & \textbf{0.31} & \textbf{0.32} & 0.38 & \textit{0.36} & \textit{0.34} & 0.39 & - & \textit{0.36} \\
+    SVM-Lin & 0.26 & \textbf{0.36} & \textbf{0.33} & 0.29 & \textbf{0.31} & - & 0.28 & \textit{0.23} & \textbf{0.31} & 0.32 & \textbf{0.38} & \textbf{0.37} & 0.34 & - & - \\
+    SVM-RBF & 0.42 & \textit{0.22} & \textit{0.34} & 0.36 & \textit{0.21} & \textit{0.34} & 0.30 & \textit{0.18} & - & 0.31 & \textbf{0.38} & \textbf{0.42} & 0.32 & \textbf{0.37} & \textbf{0.39} \\
+    KNN & 0.45 & \textit{0.41} & \textit{0.43} & 0.48 & \textit{0.43} & \textit{0.45} & 0.31 & - & - & 0.36 & \textbf{0.47} & \textbf{0.46} & 0.44 & - & \textbf{0.54} \\
+    GNB & 0.34 & \textbf{0.36} & - & 0.33 & - & - & 0.27 & \textit{0.21} & \textit{0.23} & 0.40 & - & - & 0.40 & \textbf{0.47} & \textit{0.32} \\
+    RF & 0.35 & - & \textit{0.32} & 0.30 & - & - & 0.28 & \textbf{0.30} & - & 0.36 & \textbf{0.38} & \textbf{0.37} & 0.51 & \textit{0.45} & \textbf{0.55} \\
+    LightGBM & 0.34 & - & - & 0.36 & \textit{0.29} & - & 0.25 & \textit{0.19} & \textbf{0.31} & 0.37 & \textbf{0.41} & - & 0.40 & \textbf{0.46} & \textbf{0.43} \\
+    XGBoost & 0.34 & \textit{0.30} & \textbf{0.36} & 0.33 & \textit{0.24} & \textbf{0.38} & 0.28 & \textit{0.21} & \textbf{0.29} & 0.36 & \textbf{0.39} & \textbf{0.39} & 0.37 & \textbf{0.45} & \textbf{0.48} \\
+    CatBoost & 0.32 & - & \textbf{0.35} & 0.33 & \textit{0.27} & \textit{0.31} & 0.27 & \textit{0.24} & \textbf{0.30} & 0.38 & \textbf{0.41} & - & 0.47 & - & - \\
+    MLP & 0.30 & - & \textbf{0.32} & 0.31 & \textit{0.28} & - & 0.28 & \textit{0.23} & - & 0.35 & - & \textbf{0.38} & 0.41 & - & \textbf{0.45} \\
+    \midrule
+    Mean & 0.34 & 0.33 & \textbf{0.35} & 0.33 & \textit{0.30} & 0.33 & 0.28 & \textit{0.24} & \textbf{0.29} & 0.36 & \textbf{0.39} & \textbf{0.39} & 0.40 & \textbf{0.43} & \textbf{0.43} \\
+    Median & 0.34 & 0.34 & \textbf{0.34} & 0.33 & \textit{0.29} & 0.33 & 0.28 & \textit{0.23} & \textbf{0.30} & 0.36 & \textbf{0.38} & \textbf{0.38} & 0.40 & \textbf{0.45} & \textbf{0.44} \\
     \bottomrule
   \end{tabular}%
   }

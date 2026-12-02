@@ -1,32 +1,29 @@
 \begin{table*}[htb]
   \centering
   \small
-  \caption{\aha{Per-class \fone{} scores for the best model under each encoding and training condition. Classes: LoF = loss-of-function, NnE = no-net-effect, GoF = gain-of-function. Macro \fone{} is the unweighted average of the three class scores. Random baseline: macro \fone{} $= 0.33$. The stacked values for mixed training show the F1 score (top) and the change from human-only to mixed (bottom, mixed $-$ human-only) for the same model and encoding. Bold values mark the best score in each column.}}
+  \caption{Per-class \fone{} for each model under human-only (human), mouse-only (mouse) and mixed (mixed) training with the NoPhysChem encoding. Classes: LoF = loss-of-function, NnE = no-net-effect, GoF = gain-of-function. Values are seed- and fold-averaged. Bold values mark the best score in each column. The \emph{Mean} and \emph{Median} rows summarise each column across all models.}
   \label{tab:perclass_f1}
-  \begin{tabular}{lllrrrr}
+  \resizebox{\textwidth}{!}{%
+  \begin{tabular}{lrrrrrrrrr}
     \toprule
-    Encoding & Condition & Model & Macro $F_1$ & $F_1$(LoF) & $F_1$(NnE) & $F_1$(GoF) \\
+     & \multicolumn{3}{c}{LoF} & \multicolumn{3}{c}{NnE} & \multicolumn{3}{c}{GoF} \\
+    \cmidrule(lr){2-4}\cmidrule(lr){5-7}\cmidrule(lr){8-10}
+    Model & human & mouse & mixed & human & mouse & mixed & human & mouse & mixed \\
     \midrule
-    Ordinal      & Human-only   & KNN          & $0.448$ & $0.224$ & $0.491$ & $0.627$ \\
-    Ordinal      & Mouse-only   & KNN          & $0.411$ & $0.204$ & $0.573$ & $0.457$ \\
-    Ordinal      & Mixed        & SVM-Lin      & \begin{array}[t]{@{}r@{}} 0.328 \\ (+0.070) \end{array} & \begin{array}[t]{@{}r@{}} 0.205 \\ (+0.043) \end{array} & \begin{array}[t]{@{}r@{}} 0.300 \\ (+0.045) \end{array} & \begin{array}[t]{@{}r@{}} 0.480 \\ (+0.123) \end{array} \\
+    LR & 0.16 & \textbf{0.37} & 0.22 & 0.41 & 0.23 & 0.26 & 0.61 & 0.61 & 0.61 \\
+    SVM-Lin & 0.18 & 0.30 & 0.27 & 0.32 & 0.23 & 0.27 & 0.52 & 0.47 & 0.52 \\
+    SVM-RBF & 0.23 & 0.13 & 0.29 & 0.36 & 0.60 & 0.47 & 0.36 & 0.38 & 0.40 \\
+    KNN & 0.34 & 0.17 & 0.40 & 0.44 & 0.63 & 0.58 & 0.54 & 0.59 & \textbf{0.64} \\
+    GNB & 0.13 & 0.28 & 0.15 & 0.44 & 0.57 & 0.21 & \textbf{0.62} & 0.56 & 0.60 \\
+    RF & \textbf{0.44} & 0.13 & \textbf{0.45} & \textbf{0.51} & 0.63 & 0.59 & 0.58 & 0.59 & 0.59 \\
+    LightGBM & 0.22 & 0.24 & 0.28 & 0.48 & 0.52 & 0.45 & 0.50 & 0.61 & 0.57 \\
+    XGBoost & 0.09 & 0.11 & 0.18 & 0.50 & \textbf{0.64} & \textbf{0.63} & 0.52 & 0.58 & 0.63 \\
+    CatBoost & 0.35 & 0.23 & 0.29 & 0.50 & 0.51 & 0.46 & 0.55 & \textbf{0.62} & 0.61 \\
+    MLP & 0.19 & 0.16 & 0.22 & 0.49 & 0.59 & 0.60 & 0.54 & 0.46 & 0.55 \\
     \midrule
-    One-hot      & Human-only   & KNN          & $0.485$ & $0.363$ & $0.456$ & $0.636$ \\
-    One-hot      & Mouse-only   & KNN          & $0.434$ & $0.234$ & $0.641$ & $0.427$ \\
-    One-hot      & Mixed        & LR           & \begin{array}[t]{@{}r@{}} 0.265 \\ (+0.066) \end{array} & \begin{array}[t]{@{}r@{}} 0.289 \\ (\textbf{+0.250}) \end{array} & \begin{array}[t]{@{}r@{}} 0.064 \\ (-0.368) \end{array} & \begin{array}[t]{@{}r@{}} 0.443 \\ (\textbf{+0.316}) \end{array} \\
-    \midrule
-    Full-seq     & Human-only   & KNN          & $0.314$ & $0.105$ & $0.336$ & $0.502$ \\
-    Full-seq     & Mouse-only   & LR           & $0.315$ & $0.019$ & $0.516$ & $0.409$ \\
-    Full-seq     & Mixed        & LightGBM     & \begin{array}[t]{@{}r@{}} 0.305 \\ (+0.058) \end{array} & \begin{array}[t]{@{}r@{}} 0.120 \\ (+0.067) \end{array} & \begin{array}[t]{@{}r@{}} 0.308 \\ (-0.017) \end{array} & \begin{array}[t]{@{}r@{}} 0.488 \\ (+0.124) \end{array} \\
-    \midrule
-    Features     & Human-only   & GNB          & $0.403$ & $0.163$ & $0.475$ & $0.572$ \\
-    Features     & Mouse-only   & KNN          & $0.467$ & $0.271$ & $0.610$ & $0.519$ \\
-    Features     & Mixed        & SVM-RBF      & \begin{array}[t]{@{}r@{}} 0.424 \\ (+0.111) \end{array} & \begin{array}[t]{@{}r@{}} 0.336 \\ (+0.196) \end{array} & \begin{array}[t]{@{}r@{}} 0.375 \\ (+0.059) \end{array} & \begin{array}[t]{@{}r@{}} 0.561 \\ (+0.077) \end{array} \\
-    \midrule
-    No-Physchem  & Human-only   & RF           & $0.510$ & $0.441$ & $0.513$ & $0.577$ \\
-    No-Physchem  & Mouse-only   & GNB          & $0.469$ & $0.280$ & $0.571$ & $0.556$ \\
-    No-Physchem  & Mixed        & XGBoost      & \begin{array}[t]{@{}r@{}} 0.480 \\ (\textbf{+0.112}) \end{array} & \begin{array}[t]{@{}r@{}} 0.183 \\ (+0.097) \end{array} & \begin{array}[t]{@{}r@{}} 0.626 \\ (+0.131) \end{array} & \begin{array}[t]{@{}r@{}} 0.632 \\ (+0.109) \end{array} \\
-    \midrule
+    Mean & 0.23 & 0.21 & 0.28 & 0.45 & 0.52 & 0.45 & 0.54 & 0.55 & 0.57 \\
+    Median & 0.21 & 0.20 & 0.28 & 0.46 & 0.58 & 0.47 & 0.54 & 0.58 & 0.60 \\
     \bottomrule
-  \end{tabular}
+  \end{tabular}%
+  }
 \end{table*}
