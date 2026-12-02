@@ -47,3 +47,33 @@ items are proposals that were **not** applied.
 - `paper.tex` Data and Code Availability cites `https://doi.org/10.5281/zenodo.BLABLABLA`
   while Methods cites `https://doi.org/10.5281/zenodo.14834916`. One of the two must go;
   the deposit for the 296-variant set needs its own DOI.
+- **Dataset numbers were counted on the pre-curation set.** `nUniqPos`, `nNaSelf`,
+  `nElectrophys` and `pctElectrophys` were read from `cleaned_mutations.csv` (362 rows)
+  and the paper quoted them as properties of the 296-variant analysis set. Corrected in
+  `generate_v3_stats_tables.py` and in the regenerated `tables/stats.tex`:
+
+  | macro | was | now |
+  |---|---|---|
+  | `nUniqPos` | 251 | 230 |
+  | `nNaSelf` | 185 | 184 |
+  | `nElectrophys` | 167 | 112 |
+  | `pctElectrophys` | 56.4 % | 37.8 % |
+  | `nClinical` | 49 | 35 (macro unused in the text) |
+
+  The gap in the last row is large enough to change a claim: the assay paragraph used to
+  account for 62.5 % + 56.4 % = 119 % of the dataset. It now reads 62.2 % + 37.8 %.
+  Please check the wording around it once more.
+- **`per_class_delta_bar_6BQN_combined_no_physchem` has a different axis range than the
+  script now produces.** The committed PDF starts the y-axis at 0; the current script
+  hardcodes `ylim(-0.15, 0.3)`, so the regenerated figure is taller and its lowest error
+  bar sits against the zero line instead of being clipped by it. The plotted values are
+  unchanged.
+- **`tables/wilcoxon.tex`** defines the label `tab:wilcoxon_sig` that the text references
+  (four times). Consistent — the file name is just the only one that does not match its
+  label.
+- **Tables and figures do not regenerate byte-identically.** Values reproduce; captions,
+  significance marks and some axis limits were tuned by hand after generation. See the
+  caveat in `README.md`, step 2.
+- The compiled paper still links `paper/figures/*.pdf` that were produced with the
+  earlier script revision, so `make assets` followed by a rebuild will visibly change the
+  manuscript. Decide once whether to adopt the regenerated styling.
