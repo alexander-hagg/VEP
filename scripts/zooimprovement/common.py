@@ -408,8 +408,8 @@ def load_curated(csv_path: Optional[Path] = None,
     """Load the curated CSV and apply ``filter_curated``.
 
     This is the *only* way experiment scripts should read the dataset.
-    ``csv_path`` is ignored if None; the vep loader uses the hard-coded
-    path ``data/VEP Revised data 08062026 KL.csv`` for the ``curated`` source.
+    ``csv_path`` is ignored if None; the vep loader reads the curated CSV
+    ``data/2026-07-14_VEP_Revised_Data_KL.csv`` for the ``curated`` source.
     """
     del csv_path  # the vep loader hard-codes the path
     df = load_mutation_data(source="curated")

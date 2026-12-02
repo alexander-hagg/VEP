@@ -29,6 +29,12 @@ RAW_DATA_DIR = DATA_DIR / "raw"
 PROCESSED_DATA_DIR = DATA_DIR / "processed"
 EXTERNAL_DATA_DIR = DATA_DIR / "external"
 
+# Provenance files: inputs to the dataset-composition numbers reported in the
+# paper's Methods (raw entry count, cleaning counts, conflict count). They are
+# NOT used to train any model -- the analysis dataset is the curated CSV in
+# DATA_DIR. See data/provenance/README.md.
+PROVENANCE_DIR = DATA_DIR / "provenance"
+
 # Results directories
 RESULTS_DIR = PROJECT_ROOT / "results"
 

@@ -25,7 +25,7 @@ import pandas as pd
 # ---------------------------------------------------------------------------
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 DATA_DIR = PROJECT_ROOT / "data"
-RAW_FILE = DATA_DIR / "mutant_data.csv"
+RAW_FILE = DATA_DIR / "provenance" / "mutant_data.csv"
 OUT_FILE = DATA_DIR / "processed" / "duplicate_audit.csv"
 
 sys.path.insert(0, str(PROJECT_ROOT))
@@ -207,7 +207,7 @@ else:
 # Includes all rows belonging to mutation identities with at least one
 # conflicting duplicate, but excludes exact duplicates.
 # ---------------------------------------------------------------------------
-CONFLICT_OUT_FILE = DATA_DIR / "processed" / "conflicting_annotations.csv"
+CONFLICT_OUT_FILE = DATA_DIR / "provenance" / "conflicting_annotations.csv"
 
 conflict_ids = out[out['removed_conflict_dup']][ID_COLS].drop_duplicates()
 # All rows for those identities, excluding exact duplicates
@@ -232,7 +232,18 @@ print(f"    - removed_conflict: {int(conflicts_full['removed_conflict_dup'].sum(
 # ---------------------------------------------------------------------------
 NOCONFLICT_OUT_FILE = DATA_DIR / "processed" / "cleaned_mutations_noconflict.csv"
 
-nodup = pd.read_csv(DATA_DIR / "processed" / "cleaned_mutations_nodup.csv", sep=";")
+# cleaned_mutations_nodup.csv is not shipped with the repository (it is a legacy
+# v2 input, regenerable from the provenance file). Rebuild it if it is absent.
+_nodup_path = DATA_DIR / "processed" / "cleaned_mutations_nodup.csv"
+if _nodup_path.exists():
+    nodup = pd.read_csv(_nodup_path, sep=";")
+else:
+    from vep.data.loader import clean_mutation_data, load_mutation_data
+    nodup = clean_mutation_data(
+        load_mutation_data(source="original"), remove_duplicate_mutations=True
+    )
+    nodup.to_csv(_nodup_path, index=False, sep=";")
+    print(f"Generated {_nodup_path} from data/provenance/mutant_data.csv")
 # Left-join nodup against conflict identities; keep only rows with no match
 noconflict = nodup.merge(conflict_ids, on=ID_COLS, how="left", indicator=True)
 noconflict = (

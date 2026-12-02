@@ -1,0 +1,51 @@
+feature_name,ablation_group,source_encoder,data_type,aaindex_accession,description
+eng_wt_volume,physicochemical,engineered,continuous,KRIW790103,Normalized side-chain volume of wildtype residue (Krigbaum & Komoriya 1979); min-max normalized [0-1]
+eng_wt_isoelectric_point,physicochemical,engineered,continuous,ZIMJ680104,Normalized isoelectric point of wildtype residue (Zimmerman et al. 1968); min-max normalized [0-1]
+eng_wt_aromaticity,physicochemical,engineered,binary,,Binary indicator: 1 if wildtype residue is aromatic (F W Y H); 0 otherwise
+eng_mt_volume,physicochemical,engineered,continuous,KRIW790103,Normalized side-chain volume of variant residue; same scale as eng_wt_volume
+eng_mt_isoelectric_point,physicochemical,engineered,continuous,ZIMJ680104,Normalized isoelectric point of variant residue; same scale as eng_wt_isoelectric_point
+eng_mt_aromaticity,physicochemical,engineered,binary,,Binary indicator: 1 if variant residue is aromatic (F W Y H); 0 otherwise
+eng_diff_volume,physicochemical,engineered,continuous,KRIW790103,Change in normalized volume (variant - wildtype); range [-1 to 1]
+eng_diff_isoelectric_point,physicochemical,engineered,continuous,ZIMJ680104,Change in normalized isoelectric point (variant - wildtype); range [-1 to 1]
+eng_diff_aromaticity,physicochemical,engineered,continuous,,Change in aromaticity indicator (variant - wildtype); values in {-1 0 1}
+noah_wildtype_aa_hydrophobicity,physicochemical,noah,continuous,EISD840101,Hydrophobicity of wildtype residue (Eisenberg et al. 1984); raw AAIndex value
+noah_wildtype_aa_net_charge,physicochemical,noah,continuous,KLEP840101,Net charge of wildtype residue at neutral pH (Klein et al. 1984); raw AAIndex value
+noah_wildtype_aa_molecular_weight,physicochemical,noah,continuous,FASG760101,Molecular weight of wildtype residue in Da (Fasman 1976); raw AAIndex value
+noah_wildtype_aa_polarity,physicochemical,noah,continuous,GRAR740102,Polarity of wildtype residue (Grantham 1974); raw AAIndex value
+noah_wildtype_aa_bulkiness,physicochemical,noah,continuous,ZIMJ680101,Bulkiness of wildtype residue (Zimmerman et al. 1968); raw AAIndex value
+noah_wildtype_aa_flexibility,physicochemical,noah,continuous,BHAR880101,Backbone flexibility of wildtype residue (Bhaskaran & Ponnuswamy 1988); raw AAIndex value
+noah_wildtype_aa_alpha_helix_propensity,physicochemical,noah,continuous,CHOP780201,Alpha-helix propensity of wildtype residue (Chou & Fasman 1978); raw AAIndex value
+noah_wildtype_aa_beta_sheet_propensity,physicochemical,noah,continuous,CHOP780202,Beta-sheet propensity of wildtype residue (Chou & Fasman 1978); raw AAIndex value
+noah_variant_aa_hydrophobicity,physicochemical,noah,continuous,EISD840101,Hydrophobicity of variant residue; same source as wildtype
+noah_variant_aa_net_charge,physicochemical,noah,continuous,KLEP840101,Net charge of variant residue; same source as wildtype
+noah_variant_aa_molecular_weight,physicochemical,noah,continuous,FASG760101,Molecular weight of variant residue; same source as wildtype
+noah_variant_aa_polarity,physicochemical,noah,continuous,GRAR740102,Polarity of variant residue; same source as wildtype
+noah_variant_aa_bulkiness,physicochemical,noah,continuous,ZIMJ680101,Bulkiness of variant residue; same source as wildtype
+noah_variant_aa_flexibility,physicochemical,noah,continuous,BHAR880101,Flexibility of variant residue; same source as wildtype
+noah_variant_aa_alpha_helix_propensity,physicochemical,noah,continuous,CHOP780201,Alpha-helix propensity of variant residue; same source as wildtype
+noah_variant_aa_beta_sheet_propensity,physicochemical,noah,continuous,CHOP780202,Beta-sheet propensity of variant residue; same source as wildtype
+noah_aa_hydrophobicity_change,physicochemical,noah,continuous,EISD840101,Change in hydrophobicity (variant - wildtype); raw difference
+noah_aa_net_charge_change,physicochemical,noah,continuous,KLEP840101,Change in net charge (variant - wildtype); raw difference
+noah_aa_molecular_weight_change,physicochemical,noah,continuous,FASG760101,Change in molecular weight (variant - wildtype); raw difference in Da
+noah_aa_polarity_change,physicochemical,noah,continuous,GRAR740102,Change in polarity (variant - wildtype); raw difference
+noah_aa_bulkiness_change,physicochemical,noah,continuous,ZIMJ680101,Change in bulkiness (variant - wildtype); raw difference
+noah_aa_flexibility_change,physicochemical,noah,continuous,BHAR880101,Change in flexibility (variant - wildtype); raw difference
+noah_aa_alpha_helix_propensity_change,physicochemical,noah,continuous,CHOP780201,Change in alpha-helix propensity (variant - wildtype); raw difference
+noah_aa_beta_sheet_propensity_change,physicochemical,noah,continuous,CHOP780202,Change in beta-sheet propensity (variant - wildtype); raw difference
+eng_dssp_helix,structural,engineered,binary,,Binary: 1 if DSSP code in {H G I} (alpha-helix / 3_10-helix / pi-helix); 0 otherwise
+eng_dssp_sheet,structural,engineered,binary,,Binary: 1 if DSSP code in {E B} (extended strand / beta-bridge); 0 otherwise
+eng_dssp_coil,structural,engineered,binary,,Binary: 1 if DSSP code not helix or sheet (T S - etc.); 0 otherwise
+noah_rsa,structural,noah,continuous,,Relative solvent accessibility from DSSP on PDB 6BQN; normalized by Tien et al. 2013 MAX_ASA; unmappable positions imputed as 1.0
+noah_cbeta_density,structural,noah,integer,,Number of C-beta atoms within 10 A radius (C-alpha for glycine) in PDB 6BQN; unmappable positions imputed as 0
+noah_b_factor,structural,noah,continuous,,Mean isotropic B-factor (A^2) over heavy atoms from PDB 6BQN; terminal IDR gap variants (outside ATOM range) imputed with chain maximum B-factor (pseudo-resolution v1); internal loop gaps imputed with chain median B-factor
+noah_ss_dssp,structural,noah,categorical_integer,,Integer-encoded DSSP assignment: H=0 B=1 E=2 G=3 I=4 T=5 S=6 -=7; terminal IDR gap variants assigned 7 (coil/-; pseudo-resolution v1); internal loop gaps assigned 0 (alpha-helix; fillna fallback)
+noah_is_unmappable,structural,noah,binary,,Binary: 1 only for internal loop gaps (within ATOM range but unresolved in PDB); 0 for mapped and pseudo-resolved terminal IDR variants (N/C-terminus outside ATOM range; pseudo-resolution v1)
+eng_blosum_normalized,sequential_evolutionary,engineered,continuous,,Min-max normalized BLOSUM62 score: (raw + 4) / 15; maps [-4 11] to [0 1]
+eng_position_normalized,sequential_evolutionary,engineered,continuous,,Mutation position divided by maximum position in training set; normalized to [0 1]
+eng_subunit_alpha,sequential_evolutionary,engineered,binary,,One-hot: 1 if mutation is in ENaC alpha-subunit; 0 otherwise
+eng_subunit_beta,sequential_evolutionary,engineered,binary,,One-hot: 1 if mutation is in ENaC beta-subunit; 0 otherwise
+eng_subunit_gamma,sequential_evolutionary,engineered,binary,,One-hot: 1 if mutation is in ENaC gamma-subunit; 0 otherwise
+eng_species_mouse,sequential_evolutionary,engineered,binary,,One-hot: 1 if sample is from Mus musculus; 0 otherwise
+eng_species_human,sequential_evolutionary,engineered,binary,,One-hot: 1 if sample is from Homo sapiens; 0 otherwise
+noah_blosum62_score,sequential_evolutionary,noah,continuous,,Raw BLOSUM62 log-odds score for wildtype-to-variant substitution; range [-4 to 11]
+noah_aligned_position,sequential_evolutionary,noah,integer,,MSA-aligned position index from Clustal Omega alignment of 6 wildtype ENaC sequences (human/mouse x alpha/beta/gamma)

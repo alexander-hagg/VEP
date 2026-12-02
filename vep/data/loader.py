@@ -18,6 +18,7 @@ from vep.config import (
     RAW_DATA_DIR, 
     PROCESSED_DATA_DIR,
     DATA_DIR,
+    PROVENANCE_DIR,
     LABEL_MAPPING,
     PROJECT_ROOT,
 )
@@ -27,22 +28,15 @@ from vep.config import (
 # DATA FILE PATHS
 # =============================================================================
 
-# Raw data files (original format)
-ORIGINAL_MUTATION_FILE = RAW_DATA_DIR / "mutant_data.csv"
-ORIGINAL_WILDTYPE_FILE = RAW_DATA_DIR / "wildtype_sequences.json"
+# Raw data files (original format) — provenance only, see data/provenance/README.md
+ORIGINAL_MUTATION_FILE = PROVENANCE_DIR / "mutant_data.csv"
+ORIGINAL_WILDTYPE_FILE = DATA_DIR / "wildtype_sequences.json"
 
-# Alternative locations (backward compatibility)
-ALT_MUTATION_FILE = PROJECT_ROOT / "data" / "mutant_data.csv"
-ALT_WILDTYPE_FILE = PROJECT_ROOT / "data" / "wildtype_sequences.json"
-
-# Curated dataset (revised 2026-06-08, all samples unfiltered)
+# Curated dataset (revised 2026-07-14, 306 rows, 296 marked for use)
 CURATED_MUTATION_FILE = DATA_DIR / "2026-07-14_VEP_Revised_Data_KL.csv"
 
-# Noah's cleaned data (moved from archive to data/processed)
-NOAH_CLEANED_FILE = PROCESSED_DATA_DIR / "noah_cleaned.csv"
-
-# Processed/cached data
-CLEANED_MUTATION_FILE = PROCESSED_DATA_DIR / "cleaned_mutations.csv"
+# Processed/cached data (provenance: inputs to the number of cleaned entries)
+CLEANED_MUTATION_FILE = PROVENANCE_DIR / "cleaned_mutations.csv"
 CLEANED_NODUP_MUTATION_FILE = PROCESSED_DATA_DIR / "cleaned_mutations_nodup.csv"
 CLEANED_NOCONFLICT_FILE = PROCESSED_DATA_DIR / "cleaned_mutations_noconflict.csv"
 
@@ -85,13 +79,13 @@ REQUIRED_COLUMNS = [
 # =============================================================================
 
 def load_mutation_data(
-    source: Literal['original', 'cleaned', 'cleaned_nodup', 'cleaned_noconflict', 'noah', 'curated'] = 'cleaned_nodup',
+    source: Literal['original', 'cleaned', 'cleaned_nodup', 'cleaned_noconflict', 'curated'] = 'curated',
     species: Optional[list[str]] = None,
     subunits: Optional[list[str]] = None,
     effects: Optional[list[str]] = None,
     include_modification_types: Optional[list[str]] = None,
     exclude_modification_types: Optional[list[str]] = None,
-    use_flag_filter: bool = False,
+    use_flag_filter: bool = True,
 ) -> pd.DataFrame:
     """
     Load mutation data from various sources with optional filtering.
@@ -100,12 +94,15 @@ def load_mutation_data(
     ----------
     source : str
         Data source to load:
-        - 'original': Raw mutation data (data/mutant_data.csv)
+        - 'original': Raw mutation data (data/provenance/mutant_data.csv)
         - 'cleaned': Processed and cleaned data (keeps conflicting annotations)
         - 'cleaned_nodup': Cleaned data with all exact duplicates removed (keeps first)
         - 'cleaned_noconflict': cleaned_nodup minus all mutation identities with
           conflicting effect labels (36 identities, conflict-free label set)
-        - 'noah': Noah's pre-cleaned dataset
+        - 'curated': Human-reviewed revision (data/2026-07-14_VEP_Revised_Data_KL.csv),
+          the dataset behind the paper's final experiments. Default source.
+          Combine with use_flag_filter=True to reproduce the 296-variant
+          analysis set (drops the 10 rows marked 'N' in the Use column).
     species : list[str], optional
         Filter by species (e.g., ['human', 'mouse'])
     subunits : list[str], optional
@@ -116,6 +113,11 @@ def load_mutation_data(
         Only include these modification types (e.g., ['substitution'])
     exclude_modification_types : list[str], optional
         Exclude these modification types (e.g., ['frameshift'])
+    use_flag_filter : bool, default True
+        Keep only rows whose 'Use' flag is 'Y' (the 296-variant analysis set).
+        Only applies to the 'curated' source, which is the only one carrying a
+        use_flag column; other sources are unaffected. Pass False to get all
+        306 curated rows, including the 10 marked 'N'.
     
     Returns
     -------
@@ -130,7 +132,8 @@ def load_mutation_data(
     """
     # Select file based on source
     if source == 'curated':
-        # Curated source: load all samples unfiltered, no row dropping
+        # Curated source: ground truth, no clean_mutation_data() pass. Rows are
+        # only dropped by the use_flag filter (on by default: 306 -> 296).
         if not CURATED_MUTATION_FILE.exists():
             raise FileNotFoundError(
                 f"Curated dataset not found at {CURATED_MUTATION_FILE}. "
@@ -159,8 +162,7 @@ def load_mutation_data(
                 )
         return df.reset_index(drop=True)
     elif source == 'original':
-        file_path = _find_file(ORIGINAL_MUTATION_FILE, ALT_MUTATION_FILE)
-        df = _load_original_format(file_path)
+        df = _load_original_format(ORIGINAL_MUTATION_FILE)
     elif source == 'cleaned_nodup':
         if CLEANED_NODUP_MUTATION_FILE.exists():
             df = pd.read_csv(CLEANED_NODUP_MUTATION_FILE, sep=';')
@@ -186,16 +188,11 @@ def load_mutation_data(
             exclude_modification_types=exclude_modification_types,
         )
     elif source == 'noah':
-        if not NOAH_CLEANED_FILE.exists():
-            raise FileNotFoundError(
-                f"Noah's cleaned data not found at {NOAH_CLEANED_FILE}. "
-                "Please ensure data/processed/noah_cleaned.csv exists."
-            )
-        df = pd.read_csv(NOAH_CLEANED_FILE, sep=';')
-        # Noah's data has numeric effect labels (0, 1, 2), convert to string
-        if df['effect'].dtype in ['int64', 'int32']:
-            reverse_label_map = {0: 'loss-of-function', 1: 'no-net-effect', 2: 'gain-of-function'}
-            df['effect'] = df['effect'].map(reverse_label_map)
+        raise ValueError(
+            "The 'noah' source (Noah Plingen's thesis dataset) is not part of the "
+            "published data set and is no longer shipped with the repository. "
+            "Use source='curated' for the paper's analysis dataset."
+        )
     else:
         raise ValueError(f"Unknown source: {source}. Use 'original', 'cleaned', 'cleaned_nodup', 'cleaned_noconflict', 'noah', or 'curated'.")
     
@@ -218,14 +215,6 @@ def load_mutation_data(
         df = df[~df['modification_type'].isin(exclude_modification_types)]
     
     return df.reset_index(drop=True)
-
-
-def _find_file(*paths: Path) -> Path:
-    """Find first existing file from list of paths."""
-    for path in paths:
-        if path.exists():
-            return path
-    raise FileNotFoundError(f"No file found. Searched: {[str(p) for p in paths]}")
 
 
 def _load_original_format(file_path: Path) -> pd.DataFrame:
@@ -415,8 +404,7 @@ def load_wildtype_sequences(
     >>> human_alpha = seqs['human']['alpha']
     """
     if source == 'json':
-        file_path = _find_file(ORIGINAL_WILDTYPE_FILE, ALT_WILDTYPE_FILE)
-        with open(file_path, 'r') as f:
+        with open(ORIGINAL_WILDTYPE_FILE, 'r') as f:
             return json.load(f)
     elif source == 'fasta':
         # TODO: Implement FASTA loading
@@ -428,7 +416,7 @@ def load_wildtype_sequences(
 def get_dataset(
     name: str,
     encoding: str = 'ordinal',
-    source: str = 'cleaned',
+    source: Literal['original', 'cleaned', 'cleaned_nodup', 'cleaned_noconflict', 'curated'] = 'curated',
 ) -> tuple[np.ndarray, np.ndarray, pd.DataFrame]:
     """
     Get a ready-to-use dataset with specified encoding.
@@ -448,7 +436,8 @@ def get_dataset(
     encoding : str
         Encoding strategy: 'ordinal', 'onehot', 'fullseq', 'engineered'
     source : str
-        Data source: 'original', 'cleaned', 'noah'
+        Data source: 'curated' (paper analysis set, default), 'original',
+        'cleaned', 'cleaned_nodup' or 'cleaned_noconflict'
     
     Returns
     -------
