@@ -86,7 +86,7 @@ _NATIVE_THREAD_MODELS_V3: set = {"catboost"}
 # path works in canonical {-1, 0, +1} form everywhere EXCEPT inside
 # XGBoost's fit/predict, where the labels are remapped to {0, 1, 2} and
 # the predictions are remapped back.  This mirrors the v2 remap in
-# [scripts/zooimprovement/common.py:152-167](scripts/zooimprovement/common.py:152)
+# the v2 harness
 # and the v2 remap call sites at
 # [vep/training/cross_validation.py:626, 654, 784-785, 810](vep/training/cross_validation.py:626).
 #
@@ -149,8 +149,7 @@ def _compute_inner_score_v3(
 ) -> float:
     """Compute a single inner-CV score in canonical {-1, 0, +1} space.
 
-    Mirrors v2's :func:`scripts.zooimprovement.common._compute_inner_score`
-    at [scripts/zooimprovement/common.py:570-588](scripts/zooimprovement/common.py:570).
+    Mirrors the v2 harness's ``_compute_inner_score``.
     """
     from sklearn.metrics import (
         accuracy_score, balanced_accuracy_score, f1_score, log_loss,
@@ -173,8 +172,7 @@ def compute_metrics_v3(
 ) -> Dict[str, Any]:
     """Compute the v3 standard metric bundle in canonical {-1, 0, +1} space.
 
-    Mirrors v2's :func:`scripts.zooimprovement.common.compute_metrics` at
-    [scripts/zooimprovement/common.py:936-965](scripts/zooimprovement/common.py:936).
+    Mirrors the v2 harness's ``compute_metrics``.
     """
     from sklearn.metrics import (
         accuracy_score, balanced_accuracy_score, confusion_matrix,

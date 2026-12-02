@@ -150,22 +150,20 @@ one directory per template (`6BQN`, `6WTH`, `6WTH_6BQN`).
 bash scripts/make_paper_assets.sh
 ```
 
-Regenerates every figure and every LaTeX table/macro used by the paper from
+Regenerates every figure and every LaTeX table/macro the manuscript uses from
 `results/`, writing into `paper/figures/`, `paper/figures/v3/` and `paper/tables/`.
-Each output file names the script that produced it in its header comment; they are
-derived artifacts and must not be edited by hand.
+That directory is generated output and is not tracked; each file names the script
+that produced it in its header comment.
 
 The numbers reproduce exactly. Styling does not: figures come out with the current
-matplotlib settings, and the table captions and significance marks the current
-script emits are not the ones the manuscript ended up using, because those were
-tuned by hand after generation. `paper/tables/` holds the last committed copy of
-the generated tables and is not the manuscript's copy.
+matplotlib settings, and table captions and significance marks were tuned by hand
+in the manuscript after generation, so regenerating them produces a different
+rendering of the same values.
 
-`python scripts/verify_data.py` compares the committed `paper/tables/stats.tex`
-against the data whenever that file is present, and reports any macro that no
-longer matches — three do at the time of writing (`nUniqPos`, `nNaSelf`,
-`nElectrophys`), which is why regenerating the tables is worthwhile before
-compiling the manuscript.
+`scripts/verify_data.py` also compares `paper/tables/stats.tex` against the data
+whenever that file exists, and reports every macro that no longer matches. It
+catches the case where a table outlives the data it describes — which is why the
+tables are worth regenerating before the manuscript is compiled.
 
 ### 3. The manuscript
 
@@ -179,6 +177,10 @@ paper/figures/v3/      per-template figures
 paper/tables/          LaTeX tables and the macros stats.tex
 ```
 
+Copy that output next to the manuscript's `paper.tex` before compiling. The
+directory name matters: the manuscript includes `figures/...` and
+`tables/...` relatively.
+
 Dropping that output next to the manuscript's `paper.tex` and compiling it there
 needs a TeX Live installation with the ACS `achemso` class
 (`texlive-publishers`) and `mhchem`.
@@ -188,7 +190,7 @@ needs a TeX Live installation with the ACS `achemso` class
 | Stage | Command | Expected |
 |---|---|---|
 | data | `python scripts/verify_data.py --features` | `all checks passed` |
-| unit tests | `pytest` | 96 passed |
+| unit tests | `pytest` | 37 passed |
 | driver smoke test | `run_comparison_v3.py --quick` | one summary row per condition |
 | assets | `bash scripts/make_paper_assets.sh` | all figures/tables rewritten |
 
@@ -213,20 +215,19 @@ vep/                    Python package
 ├── config.py           paths, seeds, label mapping, PDB selection
 ├── data/               curated loader + ordinal/one-hot/full-sequence encoders
 ├── features/           engineered (50-feature) and structural feature extraction
-├── models/registry.py  v2 model factory (kept for the baseline)
-└── training/
-    ├── cross_validation.py, runner.py, evaluation.py   v2 path
-    └── v3/               the protocol the paper uses (per-model imbalance, grouped CV)
+└── training/v3/        the protocol the study reports: grouped nested CV,
+                        per-model class-imbalance dispatch, model registry
 scripts/
 ├── experiments/        drivers: run_comparison_v3, run_ablation_v3, no_physchem
 ├── hpc/                SLURM submission scripts and per-job wrappers
 ├── paper/              figure and table generation (one script per artifact)
 ├── analysis/           hypothesis tests and per-class precision/recall figure
 ├── data/               duplicate audit
-├── zooimprovement/     experiments that established the v3 protocol (+ unit tests)
-└── verify_data.py      data gate
+├── verify_data.py      data gate
+└── export_dataset_deposit.py
+tests/                  v3 protocol invariants (pytest)
 data/                   dataset, provenance chain, structures, wildtype sequences
-paper/                  LaTeX source and tables (the manuscript itself is not kept here)
+paper/                  generated figures and tables (not tracked, created by make assets)
 ```
 
 ## Design documents
@@ -238,18 +239,13 @@ that path; they are not shipped here.
 ## Tests
 
 ```bash
-pytest            # 96 tests: v3 model registry invariants, inner-CV behaviour,
-                  # no-double-balancing, and the zooimprovement helpers
+pytest            # 37 tests, ~30 s
 ```
 
-The suite takes about four minutes, most of it in one end-to-end nested-CV test.
-If it stalls there instead of finishing, the machine is oversubscribed: XGBoost
-defaults to one thread per core, and on a loaded host that thread pool can spin
-without progressing. Cap it:
-
-```bash
-OMP_NUM_THREADS=4 pytest
-```
+`tests/test_v3.py` covers the invariants the protocol depends on: every v3 model
+is constructible, none applies two balancing mechanisms at once (the v2 bug),
+the inner CV produces a finite macro F1 and a non-degenerate per-class F1, and
+the splitter groups by `(species, subunit, position)`.
 
 ## Licence and citation
 

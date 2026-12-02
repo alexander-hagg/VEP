@@ -515,7 +515,7 @@ def decode_labels(labels: np.ndarray) -> list[str]:
 # GROUP KEYS (for StratifiedGroupKFold CV; v2 zooimprovement plumbing)
 # =============================================================================
 # Thin wrapper re-exports of `make_position_group_key` and
-# `make_full_group_key` from `scripts.zooimprovement.common` so the HPC
+# `make_full_group_key` from the v2 harness so the HPC
 # drivers (which do not import from `scripts.zooimprovement/`) can
 # call `from vep.data.loader import make_position_group_key` without
 # triggering a circular import.  The implementations are kept
@@ -535,7 +535,7 @@ def make_position_group_key(df: pd.DataFrame) -> np.ndarray:
 
     Returned array is suitable for the ``groups=`` kwarg of
     ``StratifiedGroupKFold``.  The same recipe lives in
-    ``scripts/zooimprovement/common.py`` (E1 V1 winning variant).
+    the v2 harness (the E1 V1 winning variant).
     """
     keys = (
         df["species"].astype(str) + "|"

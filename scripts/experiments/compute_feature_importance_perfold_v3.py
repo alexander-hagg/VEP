@@ -2,11 +2,8 @@
 """
 compute_feature_importance_perfold_v3.py — v3 post-hoc per-class summary.
 
-This is the v3 counterpart to
-[scripts/experiments/compute_feature_importance_perfold.py](../../../scripts/experiments/compute_feature_importance_perfold.py:1).
-The v2 driver reads the saved per-fold models and computes
-``permutation_importance`` on each.  The v3 driver in v3.0.0 is a
-**summary** script: it reads the v3 species-transfer ``results.csv``
+The v2 driver it replaces read the saved per-fold models and computed
+``permutation_importance`` on each.  This is a **summary** script: it reads the v3 species-transfer ``results.csv``
 and reports the per-class 3-tuple (ΔF_LoF, ΔF_NnE, ΔF_GoF) and the
 per-class paired Wilcoxon p-value, with no model re-fitting required.
 

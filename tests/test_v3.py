@@ -34,7 +34,7 @@ report §1, §3, and the plan ``plans/v3_class_imbalance.md``:
 
 Run:
     cd /home/alex/Documents/_cloud/Funded_Projects/CompChem/CYTOTRANSPORT/repositories/VEP
-    python -m pytest scripts/zooimprovement/tests/test_v3.py -v --tb=short
+    python -m pytest tests/test_v3.py -v --tb=short
 
 Version: v3.0.0  (created 2026-06-16).
 """
@@ -46,7 +46,7 @@ import sys
 from pathlib import Path
 
 # Ensure project root is importable.
-_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+_PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 

@@ -24,6 +24,9 @@ fi
 
 step() { printf '\n=== %s ===\n' "$*"; }
 
+# paper/ holds generated output only; it is not tracked (see .gitignore).
+mkdir -p paper/figures/v3 paper/tables
+
 step "Species-transfer figures (heatmaps, deltas, encoding comparison)"
 for pdb in "${PDBS[@]}"; do
     "$PY" scripts/paper/generate_v3_paper_figures.py --pdb "$pdb"
@@ -56,4 +59,4 @@ step "Per-class precision/recall figure"
 "$PY" scripts/analysis/generate_class_precision_recall.py
 
 printf '\nDone. Assets written to paper/figures/ and paper/tables/.\n'
-printf 'Compile the paper with:  cd paper && latexmk -pdf paper.tex\n'
+printf 'Copy paper/figures/ and paper/tables/ next to the manuscript and compile it there.\n'

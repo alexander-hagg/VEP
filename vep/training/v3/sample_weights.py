@@ -2,8 +2,7 @@
 vep.training.v3.sample_weights — Per-fold inverse-frequency weights (v3).
 
 The v3 inverse-frequency weight helper is functionally identical to the
-v2 helper at ``scripts/zooimprovement.common.inverse_freq_weights`` (see
-[scripts/zooimprovement/common.py:1115-1133](scripts/zooimprovement/common.py:1115))
+v2 helper's ``inverse_freq_weights``
 with two explicit v3 hardening choices:
 
 1. **No global-data fallback.**  The v2 helper accepts any ``y`` and
@@ -45,7 +44,7 @@ def inverse_freq_weights_v3(
     """Return sample weights proportional to ``1 / class_freq`` for the given ``y``.
 
     This is the v3 counterpart to
-    ``scripts.zooimprovement.common.inverse_freq_weights``; the math is
+    the v2 ``inverse_freq_weights``; the math is
     identical, the contract is tightened (per-fold only — see module
     docstring).
 

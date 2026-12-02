@@ -118,7 +118,7 @@ INT_TO_AA = {i: aa for aa, i in AA_TO_INT.items()}
 
 # Feature groups for ablation studies.
 # These are the *combined* encoding groups (eng_ + noah_ prefixed).
-# For per-encoder groups, see scripts/run_ablation.py.
+# Feature groups per encoder are defined in vep/features/.
 FEATURE_GROUPS = {
     'physicochemical': {
         'desc': 'AA physicochemical properties (wt/variant/delta) + propensities',

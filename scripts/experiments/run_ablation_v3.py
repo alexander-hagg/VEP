@@ -2,9 +2,7 @@
 """
 run_ablation_v3.py — v3 HPC ablation driver.
 
-This is the v3 counterpart to
-[scripts/experiments/run_ablation.py](../../../scripts/experiments/run_ablation.py:1).
-It mirrors the v2 CLI surface (the same model/encoding/CV knobs) but
+It keeps the v2 CLI surface (the same model/encoding/CV knobs) but
 calls into the v3 subpackage :mod:`vep.training.v3.runner` for the
 class-imbalance strategy dispatch.
 

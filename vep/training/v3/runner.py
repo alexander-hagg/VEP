@@ -18,7 +18,7 @@ The v3 path reuses the v1 data loading and feature-encoding utilities
 v1 utilities, not v2 logic, so reusing them keeps the v3 subpackage
 100% self-contained without re-implementing data access.
 
-The v3 path does NOT reuse ``scripts.zooimprovement.common`` (which
+The v3 path does NOT reuse the removed v2 harness (which
 contains the v2 sample-weight helpers and the v1 group-key utilities)
 to keep the v3 subpackage independent of the v1/v2 ZOOimprovement suite.
 
@@ -83,7 +83,7 @@ RESULTS_DIR = PROJECT_ROOT / "results"
 # Label encoding (v3 canonical {-1, 0, +1})
 # =============================================================================
 # Mirrors the v1 canonical label encoding in
-# [scripts/zooimprovement/common.py:152-167](scripts/zooimprovement/common.py:152)
+# the v2 harness
 # (the v3 path keeps the same canonical space).
 
 V3_LABEL_MAPPING: Dict[str, int] = {

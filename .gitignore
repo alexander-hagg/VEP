@@ -32,16 +32,8 @@ htmlcov/
 .tox/
 .nox/
 
-# LaTeX build byproducts (paper/ holds source + figures + compiled PDF)
-paper/*.aux
-paper/*.log
-paper/*.out
-paper/*.blg
-paper/*.bbl
-paper/*.fls
-paper/*.fdb_latexmk
-paper/*.synctex.gz
-paper/*.toc
+# Generated figures, tables and LaTeX output (scripts/make_paper_assets.sh)
+/paper/
 
 # Data / results (large, regenerable)
 *.7z
@@ -51,19 +43,12 @@ paper/*.toc
 optuna_studies/
 logs/
 
-# Figure previews: the paper includes the PDFs, the PNGs are for quick viewing
-paper/figures/**/*.png
-paper/figures/**/*.svg
-paper/tables/*.csv
-
-# Local archive of superseded material (not part of the publication)
+# Local bundle of superseded material — kept outside the repository
 archive/
 
 # OS
 .DS_Store
 Thumbs.db
-paper/acs-paper.bib
 
-# Internal model-explainer renders
-scripts/figures/ml_explainers/
+# CatBoost writes this into the working directory when it trains
 catboost_info/

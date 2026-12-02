@@ -2,9 +2,7 @@
 """
 run_comparison_v3.py — v3 HPC species-transfer driver.
 
-This is the v3 counterpart to
-[scripts/experiments/run_comparison.py](../../../scripts/experiments/run_comparison.py:1).
-It mirrors the v2 CLI surface (the same model/encoding/CV knobs and the
+It keeps the v2 CLI surface (the same model/encoding/CV knobs and the
 same per-class 3-tuple readout) but calls into the v3 subpackage
 :mod:`vep.training.v3.runner` for the class-imbalance strategy dispatch.
 

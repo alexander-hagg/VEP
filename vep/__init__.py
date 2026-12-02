@@ -1,40 +1,29 @@
 """
-VEP-ENaC: Variant Effect Prediction for Epithelial Sodium Channel mutations.
+VEP-ENaC: variant effect prediction for epithelial sodium channel mutations.
 
-This package provides tools for predicting the functional effects of mutations
-in ENaC (Epithelial Sodium Channel) subunits using machine learning.
+This package implements the analysis in
 
-Two complementary approaches are implemented:
-1. Domain-driven: Engineered features from protein properties and structure
-2. Data-driven: Sequence-based encodings learned by models
+    The Potential for Cross-Species Augmentation to Improve Class-Specific
+    Variant Effect Prediction for Human Epithelial Sodium Channels
 
 Modules:
-    config: Global configuration and constants
-    data: Data loading, cleaning, and encoding
-    features: Feature extraction (amino acid properties, structural, evolutionary)
-    models: Model definitions (classical ML, neural networks, Gaussian processes)
-    training: Training pipelines, cross-validation, hyperparameter optimization
+    config: paths, seeds, label mapping, structure selection
+    data: curated loader and the ordinal / one-hot / full-sequence encoders
+    features: engineered (physicochemical, structural, evolutionary) features
+    training.v3: the protocol the study reports — grouped nested CV, per-model
+        class-imbalance dispatch, and the species-transfer / ablation runners
 
-Example usage:
-    from vep import Config
+Example:
+
     from vep.data import load_mutation_data, get_encoder
-    from vep.models import get_model
-    from vep.training import nested_cross_validation
-    
-    # Load data
-    df = load_mutation_data()
-    
-    # Encode features
-    encoder = get_encoder('fullseq')
-    X = encoder.fit_transform(df)
-    y = encoder.get_labels(df)
-    
-    # Run nested CV
-    results = nested_cross_validation(X, y, model_name='svm_rbf')
+    from vep.training.v3 import nested_cv_v3
+
+    df = load_mutation_data(source="curated", use_flag_filter=True)
+    X = get_encoder("fullseq").fit_transform(df)
 """
 
-__version__ = "1.0.0"
-__author__ = "Noah Plingen, Alexander Schelle"
+__version__ = "2.0.0"
+__author__ = "Alexander Hagg, Noah Plingen"
 
 from vep.config import Config, get_config
 
@@ -44,9 +33,6 @@ def __getattr__(name):
     if name == 'data':
         from vep import data
         return data
-    elif name == 'models':
-        from vep import models
-        return models
     elif name == 'training':
         from vep import training
         return training
@@ -60,7 +46,6 @@ __all__ = [
     'get_config',
     '__version__',
     'data',
-    'models',
     'training',
     'features',
 ]
