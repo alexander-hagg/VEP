@@ -96,6 +96,7 @@ def main() -> int:
     raw_csv = PROVENANCE_DIR / "mutant_data.csv"
     cleaned_csv = PROVENANCE_DIR / "cleaned_mutations.csv"
     conflict_csv = PROVENANCE_DIR / "conflicting_annotations.csv"
+    curated_csv = ROOT / "data" / "2026-07-14_VEP_Revised_Data_KL.csv"
     for p in (raw_csv, cleaned_csv, conflict_csv):
         if not p.exists():
             print(f"  [skip] {p.relative_to(ROOT)} missing")
@@ -106,10 +107,18 @@ def main() -> int:
     if cleaned_csv.exists():
         cdf = pd.read_csv(cleaned_csv, sep=";")
         check("cleaned entries", len(cdf), int_macro(macros, "nCleaned") or 362)
+    if curated_csv.exists():
+        cur = pd.read_csv(curated_csv)
+        use_col = next((c for c in cur.columns if "Use (based on" in c), None)
+        if use_col is not None:
+            cur = cur[cur[use_col].astype(str).str.strip().str.upper() == "Y"]
+        check("analysis-set rows", len(cur), int_macro(macros, "nTotal") or 296)
+        # Positions are counted per species: human and mouse numbering frames
+        # differ, and this is the grouping the CV splitter uses.
         check(
-            "unique (subunit, position)",
-            int(cdf.groupby(["protein_subunit", "mutation_position"]).ngroups),
-            int_macro(macros, "nUniqPos") or 251,
+            "unique positions (species, subunit, position)",
+            int(cur.groupby(["Species", "ENaC subunit", "AA position"]).ngroups),
+            int_macro(macros, "nUniqPos") or 230,
         )
     if conflict_csv.exists():
         n = sum(1 for _ in conflict_csv.open()) - 1

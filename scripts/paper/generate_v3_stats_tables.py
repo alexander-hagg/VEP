@@ -497,9 +497,18 @@ def load_dataset_stats(dataset_path: Path = DEFAULT_DATASET_PATH):
     # not sum to 100% and the position count refers to variants that were
     # dropped during curation.
     if "protein_subunit" in df.columns and "mutation_position" in df.columns:
-        extended["nUniqPos"] = int(
-            df.groupby(["protein_subunit", "mutation_position"]).ngroups
-        )
+        # Counted per species: human and mouse positions live in different
+        # UniProt numbering frames, so alpha-100(human) and alpha-100(mouse)
+        # are different residues. This is also the grouping the CV splitter
+        # uses (make_position_group_key), so the two numbers agree.
+        if "species" in df.columns:
+            extended["nUniqPos"] = int(
+                df.groupby(["species", "protein_subunit", "mutation_position"]).ngroups
+            )
+        else:
+            extended["nUniqPos"] = int(
+                df.groupby(["protein_subunit", "mutation_position"]).ngroups
+            )
     if "measuring_technique" in df.columns:
         mt = df["measuring_technique"].astype(str).str.lower()
         extended["nNaSelf"] = int(mt.str.contains("self", na=False).sum())
@@ -812,7 +821,7 @@ def append_dataset_stats(output_path: Path, dataset_path: Path = DEFAULT_DATASET
         f"\\newcommand{{\\nRaw}}{{{stats.get('nRaw', 502)}}}",
         f"\\newcommand{{\\nCleaned}}{{{stats.get('nCleaned', 362)}}}",
         f"\\newcommand{{\\nConflicting}}{{{stats.get('nConflicting', 76)}}}",
-        f"\\newcommand{{\\nUniqPos}}{{{stats.get('nUniqPos', 251)}}}",
+        f"\\newcommand{{\\nUniqPos}}{{{stats.get('nUniqPos', 230)}}}",
         f"\\newcommand{{\\nNaSelf}}{{{stats.get('nNaSelf', 185)}}}",
         f"\\newcommand{{\\nElectrophys}}{{{stats.get('nElectrophys', 167)}}}",
         "",
