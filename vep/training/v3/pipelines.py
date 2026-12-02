@@ -2,7 +2,7 @@
 vep.training.v3.pipelines — ``imblearn.pipeline.Pipeline`` factories for the
 v3 class-imbalance strategy.
 
-The v3 per-model strategy table (see ``plans/v3_class_imbalance.md`` §2)
+The v3 per-model strategy table (see ``docs/v3_class_imbalance.md`` §2)
 specifies that KNN / MLP / GaussianNB are wrapped in an
 ``imblearn.pipeline.Pipeline`` with ``RandomOverSampler`` placed BEFORE
 the classifier.  This is the v3 fix for the v2 silent-non-weighting bug

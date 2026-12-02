@@ -8,7 +8,7 @@ inherits the v2 model zoo and HP spaces (the v3 fix is in the
 *constructor*, not the HPs), but applies the v3 per-model weighting
 strategy on top via the :func:`get_model_v3` dispatch.
 
-The v3 per-model strategy table (verbatim from ``plans/v3_class_imbalance.md``
+The v3 per-model strategy table (verbatim from ``docs/v3_class_imbalance.md``
 §2 — the AI's report §2):
 
 ============== ===================== ================== ===================
@@ -253,7 +253,7 @@ class ModelConfigV3:
 # receive the v3 weighting treatment).  Inactive models stay unweighted
 # under that strategy.
 #
-# This mirrors the v3 dispatch table in ``plans/v3_class_imbalance.md`` §4.1.
+# This mirrors the v3 dispatch table in ``docs/v3_class_imbalance.md`` §4.1.
 
 V3_STRATEGY_PARTICIPATION: Dict[str, Dict[str, Any]] = {
     # ── none: no model receives v3 weighting ──

@@ -47,7 +47,7 @@ paper/*.toc
 *.7z
 *.zip
 *.tar.gz
-results/
+/results
 optuna_studies/
 logs/
 

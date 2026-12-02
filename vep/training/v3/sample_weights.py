@@ -22,7 +22,7 @@ with two explicit v3 hardening choices:
 
 The v3 path uses this helper **only** for the XGBoost ``sample_weight``
 fit kwarg (per the v3 per-model strategy table in
-``plans/v3_class_imbalance.md`` §2).  LR / SVM-RBF / SVM-Linear /
+``docs/v3_class_imbalance.md`` §2).  LR / SVM-RBF / SVM-Linear /
 LightGBM / CatBoost use the constructor-level ``class_weight='balanced'``,
 RF uses ``BalancedRandomForestClassifier``, and KNN / MLP / GNB use an
 ``imblearn.pipeline.Pipeline`` with ``RandomOverSampler``.

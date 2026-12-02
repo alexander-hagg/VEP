@@ -11,7 +11,7 @@ dependencies:
   - numpy
   - scipy
   - biopython
-  - scikit-learn
+  - scikit-learn=1.9.0
   - matplotlib
   - seaborn
   - jupyter
@@ -27,4 +27,4 @@ dependencies:
   - pip
   - pip:
       - aaindex
-      - imbalanced-learn
+      - imbalanced-learn==0.14.2
