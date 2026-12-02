@@ -63,6 +63,9 @@ RESULTS_DIR = PROJECT_ROOT / "results"
 
 
 # =============================================================================
+# Protocol version recorded in each summary.json.
+PROTOCOL_VERSION = "1.0.0"
+
 # Label encoding (canonical {-1, 0, +1})
 # =============================================================================
 # Mirrors the v1 canonical label encoding in
@@ -545,7 +548,7 @@ def run_ablation(
         "models": list(models),
         "encodings": list(encodings),
         "data_source": data_source,
-        "version": "v3.0.0",
+        "version": PROTOCOL_VERSION,
         "cell_summaries": cell_summaries,
     }
     log_text = "\n".join(log_lines) + "\n"
@@ -798,7 +801,7 @@ def run_species_transfer_comparison(
         "encodings": list(encodings),
         "data_source": data_sources[0],
         "per_class_report": per_class_report,
-        "version": "v3.0.0",
+        "version": PROTOCOL_VERSION,
         "cell_summaries": cell_summaries,
     }
     log_text = "\n".join(log_lines) + "\n"

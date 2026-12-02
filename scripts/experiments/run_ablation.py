@@ -81,7 +81,7 @@ def parse_args() -> argparse.Namespace:
         "--imbalance",
         default="cost_sensitive",
         choices=["none", "cost_sensitive", "ros", "brfc", "xgb_inverse"],
-        help=" imbalance strategy (default: cost_sensitive).",
+        help="class-imbalance strategy (default: cost_sensitive).",
     )
     p.add_argument(
         "--optuna-objective",

@@ -425,7 +425,7 @@ def _rf_factory(**params) -> Any:
 AVAILABLE_MODELS: Dict[str, ModelConfig] = {
     "logistic_regression": ModelConfig(
         name="logistic_regression",
-        display_name="Logistic Regression ()",
+        display_name="Logistic Regression",
         model_class=LogisticRegression,
         default_params={
             "max_iter": 1000,
@@ -439,7 +439,7 @@ AVAILABLE_MODELS: Dict[str, ModelConfig] = {
     ),
     "svm_rbf": ModelConfig(
         name="svm_rbf",
-        display_name="SVM (RBF) ()",
+        display_name="SVM (RBF)",
         model_class=SVC,
         default_params={
             "kernel": "rbf",
@@ -453,7 +453,7 @@ AVAILABLE_MODELS: Dict[str, ModelConfig] = {
     ),
     "svm_linear": ModelConfig(
         name="svm_linear",
-        display_name="SVM (Linear) ()",
+        display_name="SVM (Linear)",
         model_class=SVC,
         default_params={
             "kernel": "linear",
@@ -467,7 +467,7 @@ AVAILABLE_MODELS: Dict[str, ModelConfig] = {
     ),
     "random_forest": ModelConfig(
         name="random_forest",
-        display_name="Random Forest ()",
+        display_name="Random Forest",
         model_class=RandomForestClassifier,
         default_params={
             "n_estimators": 100,
@@ -482,7 +482,7 @@ AVAILABLE_MODELS: Dict[str, ModelConfig] = {
     ),
     "lightgbm": ModelConfig(
         name="lightgbm",
-        display_name="LightGBM ()",
+        display_name="LightGBM",
         model_class=lgb.LGBMClassifier,
         default_params={
             "n_estimators": 100,
@@ -496,7 +496,7 @@ AVAILABLE_MODELS: Dict[str, ModelConfig] = {
     ),
     "knn": ModelConfig(
         name="knn",
-        display_name="KNN ()",
+        display_name="KNN",
         model_class=KNeighborsClassifier,
         default_params={
             "n_neighbors": 5,
@@ -513,7 +513,7 @@ AVAILABLE_MODELS: Dict[str, ModelConfig] = {
     ),
     "mlp": ModelConfig(
         name="mlp",
-        display_name="MLP ()",
+        display_name="MLP",
         model_class=MLPClassifier,
         default_params={
             "hidden_layer_sizes": (16,),
@@ -538,7 +538,7 @@ AVAILABLE_MODELS: Dict[str, ModelConfig] = {
     ),
     "gaussian_nb": ModelConfig(
         name="gaussian_nb",
-        display_name="GaussianNB ()",
+        display_name="GaussianNB",
         model_class=GaussianNB,
         default_params={"var_smoothing": 1e-9},
         requires_scaling=False,
@@ -554,7 +554,7 @@ AVAILABLE_MODELS: Dict[str, ModelConfig] = {
 if XGBOOST_AVAILABLE:
     AVAILABLE_MODELS["xgboost"] = ModelConfig(
         name="xgboost",
-        display_name="XGBoost ()",
+        display_name="XGBoost",
         model_class=xgb.XGBClassifier,
         default_params={
             "n_estimators": 100,
@@ -575,7 +575,7 @@ if XGBOOST_AVAILABLE:
 if CATBOOST_AVAILABLE:
     AVAILABLE_MODELS["catboost"] = ModelConfig(
         name="catboost",
-        display_name="CatBoost ()",
+        display_name="CatBoost",
         model_class=_CatBoostClassifier,
         default_params={
             "iterations": 100,

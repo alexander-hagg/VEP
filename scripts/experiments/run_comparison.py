@@ -79,7 +79,7 @@ def parse_args() -> argparse.Namespace:
         "--imbalance",
         default="cost_sensitive",
         choices=["none", "cost_sensitive", "ros", "brfc", "xgb_inverse"],
-        help=" imbalance strategy (default: cost_sensitive, the AI's recommendation).",
+        help="class-imbalance strategy (default: cost_sensitive).",
     )
     p.add_argument(
         "--optuna-objective",
@@ -87,7 +87,7 @@ def parse_args() -> argparse.Namespace:
         choices=["macro_f1", "mlogloss", "accuracy", "balanced_accuracy"],
     )
     p.add_argument("--per-class-report", action="store_true", default=True,
-                   help="Always on for ; emits per-class 3-tuple (ΔF_LoF, ΔF_NnE, ΔF_GoF).")
+                   help="Emit the per-class 3-tuple (ΔF_LoF, ΔF_NnE, ΔF_GoF).")
     p.add_argument("--no-per-class-report", dest="per_class_report", action="store_false")
     p.add_argument("--save-models", action="store_true", default=False,
                    help="Save per-fold models to output_dir/models/.")
