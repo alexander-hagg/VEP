@@ -75,7 +75,7 @@ from vep.features.noah_features.position_features import load_uniprot_sequences
 from vep.data.loader import load_mutation_data
 
 # ── Output ────────────────────────────────────────────────────────────────────
-OUTPUT_DIR = PROJECT_ROOT / "paper" / "figures" / "v3"
+OUTPUT_DIR = PROJECT_ROOT / "paper" / "figures" / ""
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 # ── Publication-quality RC params (fonts embedded, per global plotting rules) ──
@@ -245,12 +245,12 @@ for cls in CLASSES:
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# 4. Load v3 species-transfer metrics (absolute mixed per-class F1 + macro F1)
+# 4. Load species-transfer metrics (absolute mixed per-class F1 + macro F1)
 # ═══════════════════════════════════════════════════════════════════════════════
 # summary.json only stores *deltas* (mixed − human-only) in ``cell_summaries``;
 # absolute per-class F1 in the mixed condition is only available in results.csv.
 print("\n" + "=" * 78)
-print("Inspecting v3 species-transfer results ...")
+print("Inspecting species-transfer results...")
 
 sample_summary = next(
     SPECIES_BASE.glob("6BQN/v3_hpc_species_ssp_combined_knn_seeds*/summary.json"), None

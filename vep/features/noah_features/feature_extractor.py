@@ -38,9 +38,9 @@ class NoahFeatureExtractor:
     - MSA aligned positions for human/mouse (2)
     - Structural features: RSA, cbeta_density, b_factor, ss_dssp (4)
     - Unmappable flag (1)
-    
+
     Total: 38 raw features, reduced to 31 after processing
-    
+
     Note: The feature count is 31 after dropping redundant/non-numeric columns
     like ss_mmcif and ss_mmcif_sheet.
     """
@@ -77,7 +77,7 @@ class NoahFeatureExtractor:
 
         self._log("Loading UniProt sequences...")
         self._uniprot_seqs = load_uniprot_sequences()
-        
+
         self._log("Building MSA alignment maps...")
         self._msa_maps = build_all_wildtype_msa_maps(self._uniprot_seqs)
 
@@ -104,7 +104,7 @@ class NoahFeatureExtractor:
 
         if not self._fitted:
             self.fit(df)
-        
+
         # Handle variant_aa vs mutant_aa column naming
         work_df = df.copy()
         if 'variant_aa' in work_df.columns and 'mutant_aa' not in work_df.columns:
@@ -136,7 +136,7 @@ class NoahFeatureExtractor:
         # 6. Structural features (RSA, cbeta_density, b_factor, ss_dssp, is_unmappable)
         self._log("Extracting structural features...")
         struct_features = get_structural_features(df)
-        
+
         # Keep only numeric structural features
         # ss_dssp needs encoding, others are already numeric
         numeric_struct_cols = ["rsa", "cbeta_density", "b_factor", "is_unmappable"]

@@ -29,7 +29,7 @@ def load_uniprot_sequences(fasta_dir: Optional[Path] = None) -> dict[str, SeqRec
     """
     if fasta_dir is None:
         fasta_dir = WILDTYPE_FASTA_DIR
-    
+
     fasta_dir = Path(fasta_dir)
 
     uniprot_files = {
@@ -66,9 +66,9 @@ def get_msa(file_path: Optional[Path] = None) -> list[SeqRecord]:
     """
     if file_path is None:
         file_path = WILDTYPE_MSA_FILE
-    
+
     file_path = Path(file_path)
-    
+
     if not file_path.exists():
         raise FileNotFoundError(
             f"MSA file not found: {file_path}. "

@@ -196,7 +196,7 @@ def main() -> int:
         print(f"{len(WARNINGS)} warning(s) — the manuscript's tables are out of date:")
         for w in WARNINGS:
             print(f"  - {w}")
-        print("  (regenerate them with scripts/paper/generate_v3_stats_tables.py)")
+        print("  (regenerate them with scripts/paper/generate_stats_tables.py)")
     if FAILS:
         print(f"\n{len(FAILS)} check(s) FAILED:")
         for f in FAILS:

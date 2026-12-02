@@ -176,7 +176,7 @@ def load_data_resources(structure_dir: Optional[Path] = None) -> dict[str, Any]:
     """
     if structure_dir is None:
         structure_dir = _noah_cfg.STRUCTURE_DIR
-    
+
     structure_dir = Path(structure_dir)
     resources = {}
 

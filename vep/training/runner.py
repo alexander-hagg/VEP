@@ -1,43 +1,26 @@
 """
-vep.training.v3.runner — v3 high-level orchestrators for the ablation
-and species-transfer experiments.
+vep.training.runner — orchestrators for the ablation and species-transfer runs.
 
-This module is the v3 counterpart to
-[scripts/experiments/run_ablation.py](../../../scripts/experiments/run_ablation.py:1)
-and
-[scripts/experiments/run_comparison.py](../../../scripts/experiments/run_comparison.py:1).
-The v3 runners are thin orchestrators: they load the data, encode the
-features, build the group keys, and call :func:`nested_cv_v3` or
-:func:`species_transfer_cv_v3` from :mod:`vep.training.v3.cross_validation`.
-They never import from ``vep.models.registry``,
-``vep.training.cross_validation`` (v1/v2), or ``vep.training.runner`` (v1/v2).
+The runners are thin: they load the data, encode features, build the grouping
+keys, and call :func:`nested_cv` or :func:`species_transfer_cv` from
+:mod:`vep.training.cross_validation`. Data access and feature encoding come
+from :mod:`vep.data` and :mod:`vep.features`.
 
-The v3 path reuses the v1 data loading and feature-encoding utilities
-(``vep.data.loader.load_mutation_data`` and
-``vep.features.noah_original.CombinedFeatureEncoder``); these are pure
-v1 utilities, not v2 logic, so reusing them keeps the v3 subpackage
-100% self-contained without re-implementing data access.
-
-The v3 path does NOT reuse the removed v2 harness (which
-contains the v2 sample-weight helpers and the v1 group-key utilities)
-to keep the v3 subpackage independent of the v1/v2 ZOOimprovement suite.
-
-Output convention (v3):
+Output convention (the directory name ``zooimprovement_hpc_v3`` is where the
+reported runs live and is kept for that reason):
 
 * Ablation: ``results/zooimprovement_hpc_v3/ablation/{PDB_ID}/{tag}/``
 * Species-transfer: ``results/zooimprovement_hpc_v3/species_transfer/{PDB_ID}/{tag}/``
 
-For each (model, encoding) cell, the runner writes:
+For each (model, encoding) cell the runner writes:
 
-* ``results.csv`` — one row per (seed, fold), with per-class F1,
-  macro-F1, accuracy, balanced accuracy, confusion matrix, and best HPs.
+* ``results.csv`` — one row per (seed, fold) with per-class F1, macro-F1,
+  accuracy, balanced accuracy, confusion matrix and best HPs.
 * ``hps.csv`` — one row per (seed, fold) with the best HPs in JSON form.
-* ``summary.json`` — per-cell aggregate (mean ± std macro-F1, per-class
-  F1 mean, the imbalance strategy used, etc.).
-* ``log.txt`` — full stdout including the per-fold score, the imbalance
-  dispatch, and any per-trial Optuna failures.
-
-Version: v3.0.0  (created 2026-06-16; v1 of the v3 subpackage).
+* ``summary.json`` — per-cell aggregate (mean ± std macro-F1, per-class F1
+  mean, the imbalance strategy used, and the dataset counts).
+* ``log.txt`` — full stdout, including per-fold scores and any Optuna trial
+  failures.
 """
 
 from __future__ import annotations
@@ -55,19 +38,19 @@ from typing import Any, Dict, List, Optional, Sequence
 import numpy as np
 import pandas as pd
 
-# v1 utilities (reused — pure data loading, no v2 logic)
+# v1 utilities (reused — pure data loading, no logic)
 from vep.data.loader import load_mutation_data
 from vep.features.noah_original import CombinedFeatureEncoder
 
-# v3 subpackage imports
-from vep.training.v3.model_registry import (
-    AVAILABLE_MODELS_V3,
-    V3_IMBALANCE_STRATEGIES,
+# subpackage imports
+from vep.training.model_registry import (
+    AVAILABLE_MODELS,
+    IMBALANCE_STRATEGIES,
 )
-from vep.training.v3.cross_validation import (
-    nested_cv_v3,
-    species_transfer_cv_v3,
-    V3ConditionFoldResult,
+from vep.training.cross_validation import (
+    nested_cv,
+    species_transfer_cv,
+    ConditionFoldResult,
 )
 
 
@@ -75,34 +58,34 @@ from vep.training.v3.cross_validation import (
 # Project path / env helpers
 # =============================================================================
 
-PROJECT_ROOT = Path(__file__).resolve().parents[3]  # vep/training/v3 -> vep -> repo root
+PROJECT_ROOT = Path(__file__).resolve().parents[3] # vep/training -> vep -> repo root
 RESULTS_DIR = PROJECT_ROOT / "results"
 
 
 # =============================================================================
-# Label encoding (v3 canonical {-1, 0, +1})
+# Label encoding (canonical {-1, 0, +1})
 # =============================================================================
 # Mirrors the v1 canonical label encoding in
-# the v2 harness
-# (the v3 path keeps the same canonical space).
+# the harness
+# (the path keeps the same canonical space).
 
-V3_LABEL_MAPPING: Dict[str, int] = {
+LABEL_MAPPING: Dict[str, int] = {
     "loss-of-function": -1,
     "no-net-effect": 0,
     "gain-of-function": 1,
 }
-V3_INV_LABEL_MAPPING: Dict[int, str] = {v: k for k, v in V3_LABEL_MAPPING.items()}
-V3_LABEL_ORDER = (-1, 0, 1)  # (loss, nne, gof)
+INV_LABEL_MAPPING: Dict[int, str] = {v: k for k, v in LABEL_MAPPING.items()}
+LABEL_ORDER = (-1, 0, 1)  # (loss, nne, gof)
 
 
-def _labels_from_dataframe_v3(df: pd.DataFrame) -> np.ndarray:
+def _labels_from_dataframe(df: pd.DataFrame) -> np.ndarray:
     """Map the 'effect' column to canonical {-1, 0, +1} integer labels."""
     effects = df["effect"].astype(str).str.lower().str.strip()
-    return effects.map(V3_LABEL_MAPPING).fillna(-99).astype(np.int64).values
+    return effects.map(LABEL_MAPPING).fillna(-99).astype(np.int64).values
 
 
 # =============================================================================
-# Group key generation (v3 — re-implemented for subpackage independence)
+# Group key generation (re-implemented for subpackage independence)
 # =============================================================================
 
 def _stable_hash(*parts: Any) -> str:
@@ -110,12 +93,12 @@ def _stable_hash(*parts: Any) -> str:
     return hashlib.sha1(s.encode("utf-8")).hexdigest()
 
 
-def _make_position_only_key_v3(df: pd.DataFrame) -> np.ndarray:
+def _make_position_only_key(df: pd.DataFrame) -> np.ndarray:
     """Group key = mutation_position (the bare column, no hashing)."""
     return df["mutation_position"].astype(str).values
 
 
-def _make_position_group_key_v3(df: pd.DataFrame) -> np.ndarray:
+def _make_position_group_key(df: pd.DataFrame) -> np.ndarray:
     """Group key = (species, subunit, position) hashed together."""
     keys = (
         df["species"].astype(str) + "|" +
@@ -125,12 +108,12 @@ def _make_position_group_key_v3(df: pd.DataFrame) -> np.ndarray:
     return np.array([_stable_hash(k) for k in keys.values])
 
 
-def _make_pmid_group_key_v3(df: pd.DataFrame) -> np.ndarray:
+def _make_pmid_group_key(df: pd.DataFrame) -> np.ndarray:
     """Group key = PMID (as string)."""
     return df["pmid"].astype(str).values
 
 
-def _make_full_group_key_v3(df: pd.DataFrame) -> np.ndarray:
+def _make_full_group_key(df: pd.DataFrame) -> np.ndarray:
     """Group key = (species, subunit, position, PMID) hashed together."""
     keys = (
         df["species"].astype(str) + "|" +
@@ -141,23 +124,23 @@ def _make_full_group_key_v3(df: pd.DataFrame) -> np.ndarray:
     return np.array([_stable_hash(k) for k in keys.values])
 
 
-def _select_groups_v3(df: pd.DataFrame, cv_splitter: str) -> Optional[np.ndarray]:
+def _select_groups(df: pd.DataFrame, cv_splitter: str) -> Optional[np.ndarray]:
     """Pick the right group array for a given cv_splitter."""
     if cv_splitter == "plain":
         return None
     if cv_splitter == "position":
-        return _make_position_only_key_v3(df)
+        return _make_position_only_key(df)
     if cv_splitter == "position_ssp":
-        return _make_position_group_key_v3(df)
+        return _make_position_group_key(df)
     if cv_splitter == "pmid":
-        return _make_pmid_group_key_v3(df)
+        return _make_pmid_group_key(df)
     if cv_splitter == "full":
-        return _make_full_group_key_v3(df)
+        return _make_full_group_key(df)
     raise ValueError(f"Unknown cv_splitter: {cv_splitter!r}")
 
 
-def _make_outer_cv_v3(cv_splitter: str, n_outer_folds: int, seed: int):
-    """Build the v3 outer CV splitter."""
+def _make_outer_cv(cv_splitter: str, n_outer_folds: int, seed: int):
+    """Build the outer CV splitter."""
     from sklearn.model_selection import StratifiedGroupKFold, StratifiedKFold
     if cv_splitter == "plain":
         return StratifiedKFold(n_splits=n_outer_folds, shuffle=True, random_state=seed)
@@ -167,11 +150,11 @@ def _make_outer_cv_v3(cv_splitter: str, n_outer_folds: int, seed: int):
 
 
 # =============================================================================
-# Feature encoding (v3 — supports all 4 encodings)
+# Feature encoding (supports all 4 encodings)
 # =============================================================================
 
-def _encode_features_v3(df: pd.DataFrame, encoding: str = "combined") -> tuple:
-    """Encode the DataFrame for the v3 path.
+def _encode_features(df: pd.DataFrame, encoding: str = "combined") -> tuple:
+    """Encode the DataFrame for the path.
 
     Supports ``"ordinal"``, ``"onehot"``, ``"fullseq"``, and ``"combined"``
     encodings.  For ``"fullseq"``, wildtype sequences are loaded lazily
@@ -206,24 +189,24 @@ def _encode_features_v3(df: pd.DataFrame, encoding: str = "combined") -> tuple:
             f"Unknown encoding: {encoding!r}.  "
             f"Supported: 'ordinal', 'onehot', 'fullseq', 'combined'."
         )
-    y = _labels_from_dataframe_v3(df)
+    y = _labels_from_dataframe(df)
     return X, y, feature_names
 
 
 # =============================================================================
-# Feature-group ablation helpers (v3 — for the combined encoding only)
+# Feature-group ablation helpers (for the combined encoding only)
 # =============================================================================
 # For the ``combined`` encoding, the feature groups are defined by
-# pattern-matching the feature names.  This mirrors the v2 logic in
+# pattern-matching the feature names. This mirrors the logic in
 # [scripts/experiments/run_ablation.py:84-147](scripts/experiments/run_ablation.py:84).
 # Only the ``combined`` encoding has named features with discernible groups;
 # the other three encodings (ordinal, onehot, fullseq) produce opaque
 # feature vectors and are not ablated.
 
-V3_ABLATION_GROUP_NAMES = ["physicochemical", "structural", "sequential_evolutionary"]
+ABLATION_GROUP_NAMES = ["physicochemical", "structural", "sequential_evolutionary"]
 
 
-def _build_v3_feature_groups(feature_names: list[str]) -> dict[str, list[int]]:
+def _build_feature_groups(feature_names: list[str]) -> dict[str, list[int]]:
     """Map ablation group names to column indices for the ``combined`` encoding.
 
     Uses keyword patterns to assign each feature name to one of three groups:
@@ -288,10 +271,10 @@ def _build_v3_feature_groups(feature_names: list[str]) -> dict[str, list[int]]:
 
 
 # =============================================================================
-# Output writers (v3 — re-implemented for subpackage independence)
+# Output writers (re-implemented for subpackage independence)
 # =============================================================================
 
-def _save_run_v3(
+def _save_run(
     out_dir: Path,
     results_df: pd.DataFrame,
     summary: Dict[str, Any],
@@ -300,7 +283,7 @@ def _save_run_v3(
     log_text: str,
     figures: Optional[Dict[str, Path]] = None,
 ) -> None:
-    """Persist one v3 experiment's outputs to ``out_dir``."""
+    """Persist one experiment's outputs to ``out_dir``."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "figures").mkdir(exist_ok=True)
@@ -327,10 +310,10 @@ def _save_run_v3(
 
 
 # =============================================================================
-# run_ablation_v3 — high-level orchestrator for the v3 ablation
+# run_ablation — high-level orchestrator for the ablation
 # =============================================================================
 
-def run_ablation_v3(
+def run_ablation(
     models: Sequence[str],
     encodings: Sequence[str] = ("combined",),
     data_source: str = "curated",
@@ -347,7 +330,7 @@ def run_ablation_v3(
     tag: str = "v3_default",
     save_models: bool = False,
 ) -> pd.DataFrame:
-    """Run the v3 ablation over a ``(model, encoding)`` grid.
+    """Run the ablation over a ``(model, encoding)`` grid.
 
     For the ``"combined"`` encoding, this performs a leave-one-feature-group-out
     ablation with 7 conditions:
@@ -364,7 +347,7 @@ def run_ablation_v3(
     Parameters
     ----------
     models : sequence of str
-        Model names (must be in :data:`AVAILABLE_MODELS_V3`).
+        Model names (must be in :data:`AVAILABLE_MODELS`).
     encodings : sequence of str, default ("combined",)
         Encoding names.  Supports ``"ordinal"``, ``"onehot"``,
         ``"fullseq"``, and ``"combined"``.
@@ -387,12 +370,12 @@ def run_ablation_v3(
         Outer CV splitter: one of ``"plain"``, ``"position"``,
         ``"position_ssp"``, ``"pmid"``, ``"full"``.
     imbalance : str
-        One of the v3 CLI enum values (see :data:`V3_IMBALANCE_STRATEGIES`).
+        One of the CLI enum values (see :data:`IMBALANCE_STRATEGIES`).
     optuna_objective : str
         Inner Optuna objective: ``"macro_f1"``, ``"mlogloss"``,
         ``"accuracy"``, ``"balanced_accuracy"``.
     tag : str, default "v3_default"
-        Tag for the output subfolder (allows multiple v3 runs).
+        Tag for the output subfolder (allows multiple runs).
 
     Returns
     -------
@@ -401,14 +384,13 @@ def run_ablation_v3(
         For ``combined``, there are 7 condition rows per (model, seed, fold)
         (14 rows with 2 outer folds).
 
-    Version: v3.1.0
     """
     if seeds is None:
         seeds = [42, 43, 44]
-    if imbalance not in V3_IMBALANCE_STRATEGIES:
+    if imbalance not in IMBALANCE_STRATEGIES:
         raise ValueError(
-            f"Unknown v3 imbalance: {imbalance!r}. "
-            f"Valid: {V3_IMBALANCE_STRATEGIES}"
+            f"Unknown imbalance: {imbalance!r}. "
+            f"Valid: {IMBALANCE_STRATEGIES}"
         )
 
     # Resolve output directory.
@@ -417,13 +399,13 @@ def run_ablation_v3(
         output_dir = RESULTS_DIR / "zooimprovement_hpc_v3" / "ablation" / pdb_id / tag
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-    # v3.1.2: model save directory (only created if save_models=True).
+    # model save directory (only created if save_models=True).
     model_save_dir = output_dir / "models" if save_models else None
 
     # Load data.
     df = load_mutation_data(source=data_source, use_flag_filter=True)
     log_lines: List[str] = [
-        f"v3 ablation | tag={tag} | imbalance={imbalance} | cv_splitter={cv_splitter} | "
+        f" ablation | tag={tag} | imbalance={imbalance} | cv_splitter={cv_splitter} | "
         f"optuna_objective={optuna_objective} | data={data_source} (n={len(df)})",
         f"models: {list(models)}",
         f"encodings: {list(encodings)}",
@@ -436,8 +418,8 @@ def run_ablation_v3(
     cell_summaries: List[Dict[str, Any]] = []
 
     for encoding in encodings:
-        X, y_canonical, feature_names = _encode_features_v3(df, encoding=encoding)
-        groups = _select_groups_v3(df, cv_splitter)
+        X, y_canonical, feature_names = _encode_features(df, encoding=encoding)
+        groups = _select_groups(df, cv_splitter)
 
         # ── Build ablation conditions ───────────────────────────────────
         # For the ``combined`` encoding, create 7 conditions: full + 3
@@ -445,7 +427,7 @@ def run_ablation_v3(
         conditions: list[tuple[str, np.ndarray, list[str]]] = [("full", X, list(feature_names))]
 
         if encoding == "combined":
-            group_idx = _build_v3_feature_groups(feature_names)
+            group_idx = _build_feature_groups(feature_names)
             if verbose >= 1:
                 print(f"  Feature groups for {encoding}:")
                 for g, idxs in group_idx.items():
@@ -462,7 +444,7 @@ def run_ablation_v3(
                 conditions.append((f"drop_{group}", X_abl, names_abl))
 
             # Keep only one group (drop the other two).
-            for group in V3_ABLATION_GROUP_NAMES:
+            for group in ABLATION_GROUP_NAMES:
                 keep_mask = np.zeros(X.shape[1], dtype=bool)
                 for g, idxs in group_idx.items():
                     if g == group:
@@ -476,7 +458,7 @@ def run_ablation_v3(
         for model_name in models:
             for cond_name, X_cond, names_cond in conditions:
                 cell_log = (
-                    f"\n=== v3 ablation | model={model_name} | encoding={encoding} | "
+                    f"\n=== ablation | model={model_name} | encoding={encoding} | "
                     f"condition={cond_name} | n_features={X_cond.shape[1]} | "
                     f"imbalance={imbalance} ==="
                 )
@@ -485,8 +467,8 @@ def run_ablation_v3(
 
                 cell_rows: List[pd.DataFrame] = []
                 for seed in seeds:
-                    outer_cv = _make_outer_cv_v3(cv_splitter, n_outer_folds, seed)
-                    df_fold = nested_cv_v3(
+                    outer_cv = _make_outer_cv(cv_splitter, n_outer_folds, seed)
+                    df_fold = nested_cv(
                         X_cond, y_canonical, groups,
                         outer_cv=outer_cv,
                         model_name=model_name,
@@ -548,7 +530,7 @@ def run_ablation_v3(
         if not results_df.empty
         else pd.DataFrame()
     )
-    predictions_df = pd.DataFrame()  # v3 ablation does not save per-row predictions in v3.0.0
+    predictions_df = pd.DataFrame()  # ablation does not save per-row predictions
 
     summary = {
         "tag": tag,
@@ -563,20 +545,20 @@ def run_ablation_v3(
         "models": list(models),
         "encodings": list(encodings),
         "data_source": data_source,
-        "v3_version": "v3.0.0",
+        "version": "v3.0.0",
         "cell_summaries": cell_summaries,
     }
     log_text = "\n".join(log_lines) + "\n"
-    _save_run_v3(output_dir, results_df, summary, predictions_df, hps_df, log_text)
-    print(f"\nSaved v3 ablation to {output_dir}")
+    _save_run(output_dir, results_df, summary, predictions_df, hps_df, log_text)
+    print(f"\nSaved ablation to {output_dir}")
     return results_df
 
 
 # =============================================================================
-# run_species_transfer_comparison_v3 — high-level orchestrator for the v3 species-transfer
+# run_species_transfer_comparison — high-level orchestrator for the species-transfer
 # =============================================================================
 
-def run_species_transfer_comparison_v3(
+def run_species_transfer_comparison(
     models: Sequence[str],
     encodings: Sequence[str] = ("combined",),
     data_sources: Sequence[str] = ("curated",),
@@ -594,9 +576,9 @@ def run_species_transfer_comparison_v3(
     save_models: bool = False,
     tag: str = "v3_default",
 ) -> pd.DataFrame:
-    """Run the v3 species-transfer comparison over a ``(model, encoding)`` grid.
+    """Run the species-transfer comparison over a ``(model, encoding)`` grid.
 
-    For each (model, encoding, seed, fold), runs the three v3 conditions
+    For each (model, encoding, seed, fold), runs the three conditions
     (human_only, mouse_only, mixed) and returns the per-fold results
     plus the per-class 3-tuple (ΔF_LoF, ΔF_NnE, ΔF_GoF) and the
     per-class paired Wilcoxon p-value (V5 vs V4).
@@ -605,7 +587,7 @@ def run_species_transfer_comparison_v3(
     ----------
     models, encodings, data_sources, n_outer_folds, n_inner_folds,
     n_trials, seeds, n_jobs, cv_splitter, imbalance, optuna_objective :
-        See :func:`run_ablation_v3`.
+        See :func:`run_ablation`.
     output_dir : Path, optional
         Default:
         ``results/zooimprovement_hpc_v3/species_transfer/{PDB_ID}/{tag}/``.
@@ -616,7 +598,7 @@ def run_species_transfer_comparison_v3(
         ΔF_GoF) and the per-class paired Wilcoxon p-value.
     save_models : bool, default False
         If True, save the fitted per-fold models to ``output_dir/models/``.
-        v3.0.0 supports this for the species-transfer run only.
+        Only the species-transfer run supports this.
     tag : str, default "v3_default"
         Tag for the output subfolder.
 
@@ -625,14 +607,13 @@ def run_species_transfer_comparison_v3(
     pd.DataFrame
         Per (model, encoding, seed, fold, condition) results.
 
-    Version: v3.0.0
     """
     if seeds is None:
         seeds = [42, 43, 44]
-    if imbalance not in V3_IMBALANCE_STRATEGIES:
+    if imbalance not in IMBALANCE_STRATEGIES:
         raise ValueError(
-            f"Unknown v3 imbalance: {imbalance!r}. "
-            f"Valid: {V3_IMBALANCE_STRATEGIES}"
+            f"Unknown imbalance: {imbalance!r}. "
+            f"Valid: {IMBALANCE_STRATEGIES}"
         )
 
     # Resolve output directory.
@@ -641,13 +622,13 @@ def run_species_transfer_comparison_v3(
         output_dir = RESULTS_DIR / "zooimprovement_hpc_v3" / "species_transfer" / pdb_id / tag
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
-    # v3.1.2: model save directory (only created if save_models=True).
+    # model save directory (only created if save_models=True).
     model_save_dir = output_dir / "models" if save_models else None
 
     # Load data.
     df = load_mutation_data(source=data_sources[0], use_flag_filter=True)
     log_lines: List[str] = [
-        f"v3 species-transfer | tag={tag} | imbalance={imbalance} | cv_splitter={cv_splitter} | "
+        f" species-transfer | tag={tag} | imbalance={imbalance} | cv_splitter={cv_splitter} | "
         f"optuna_objective={optuna_objective} | data={data_sources[0]} (n={len(df)})",
         f"models: {list(models)}",
         f"encodings: {list(encodings)}",
@@ -667,7 +648,7 @@ def run_species_transfer_comparison_v3(
     cell_summaries: List[Dict[str, Any]] = []
 
     for encoding in encodings:
-        X, y_canonical, feature_names = _encode_features_v3(df, encoding=encoding)
+        X, y_canonical, feature_names = _encode_features(df, encoding=encoding)
         # Sanity check: drop any rows with y == -99 (unmapped).
         valid_mask = y_canonical != -99
         if not valid_mask.all():
@@ -679,22 +660,21 @@ def run_species_transfer_comparison_v3(
 
         for model_name in models:
             cell_log = (
-                f"\n=== v3 species-transfer | model={model_name} | encoding={encoding} | "
+                f"\n=== species-transfer | model={model_name} | encoding={encoding} | "
                 f"imbalance={imbalance} ==="
             )
             print(cell_log)
             log_lines.append(cell_log)
 
             t0 = time.time()
-            # v3.1.0: build the group key for the species-transfer CV based
-            # on the cv_splitter flag.  None when cv_splitter='plain' (the
-            # v3.0.0 default; matches the v2 v-actual).  When cv_splitter
-            # is one of {position, position_ssp, pmid, full}, the group
-            # key is computed from the full DataFrame and passed to
-            # species_transfer_cv_v3 so the outer CV uses
-            # StratifiedGroupKFold (preventing position-level leakage).
-            groups = _select_groups_v3(df, cv_splitter)
-            cell_results = species_transfer_cv_v3(
+            # Build the group key for the species-transfer CV from the
+            # cv_splitter flag. It is None for cv_splitter='plain'; for
+            # {position, position_ssp, pmid, full} it is computed over the
+            # full DataFrame and passed to species_transfer_cv, so the outer
+            # CV uses StratifiedGroupKFold and no sequence position appears
+            # in both a training and a test fold.
+            groups = _select_groups(df, cv_splitter)
+            cell_results = species_transfer_cv(
                 X, y_canonical, species,
                 model_name=model_name,
                 encoding=encoding,
@@ -800,7 +780,7 @@ def run_species_transfer_comparison_v3(
         if not results_df.empty
         else pd.DataFrame()
     )
-    predictions_df = pd.DataFrame()  # v3 species-transfer does not save per-row predictions in v3.0.0
+    predictions_df = pd.DataFrame()  # species-transfer does not save per-row predictions
 
     summary = {
         "tag": tag,
@@ -818,10 +798,10 @@ def run_species_transfer_comparison_v3(
         "encodings": list(encodings),
         "data_source": data_sources[0],
         "per_class_report": per_class_report,
-        "v3_version": "v3.0.0",
+        "version": "v3.0.0",
         "cell_summaries": cell_summaries,
     }
     log_text = "\n".join(log_lines) + "\n"
-    _save_run_v3(output_dir, results_df, summary, predictions_df, hps_df, log_text)
-    print(f"\nSaved v3 species-transfer to {output_dir}")
+    _save_run(output_dir, results_df, summary, predictions_df, hps_df, log_text)
+    print(f"\nSaved species-transfer to {output_dir}")
     return results_df

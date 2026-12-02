@@ -6,7 +6,7 @@ v1 behaviour (no ``--output-subdir``): the path is auto-incremented
 under ``results/<PDB_ID>/run_<N>/`` so each submission lands in a
 fresh directory.
 
-v2 behaviour (``--output-subdir STR`` or ``OUTPUT_SUBDIR=STR`` env):
+ behaviour (``--output-subdir STR`` or ``OUTPUT_SUBDIR=STR`` env):
 the path is ``results/<output_subdir>/<experiment>/``.  The bash
 scripts pass ``--output-subdir zooimprovement_hpc_v2`` so the v2
 artefacts land in a separate subfolder and the v1 results stay
@@ -20,7 +20,7 @@ Usage
     OUTDIR=$(python scripts/hpc/resolve_outdir.py --experiment species_transfer)
     echo "$OUTDIR"   # e.g. results/6BQN/run_3/species_transfer
 
-    # v2 (HPC weekend run):
+ # (HPC weekend run):
     OUTDIR=$(python scripts/hpc/resolve_outdir.py --experiment species_transfer --output-subdir zooimprovement_hpc_v2)
     echo "$OUTDIR"   # results/zooimprovement_hpc_v2/species_transfer
 """
@@ -56,7 +56,7 @@ def resolve_outdir(experiment: str, output_subdir: str | None = None) -> Path:
         output_subdir = os.environ.get("OUTPUT_SUBDIR")
 
     if output_subdir:
-        # v2 (weekend HPC run) layout:
+ # (weekend HPC run) layout:
         #   results/<output_subdir>/<PDB_ID>/<experiment>/
         # The PDB_ID subfolder keeps the three structures (6BQN,
         # 6WTH, 6WTH_6BQN) isolated so a single output_subdir can

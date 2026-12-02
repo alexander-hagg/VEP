@@ -113,7 +113,7 @@ def extract_aa_properties(
 ) -> np.ndarray:
     """
     Extract AA property features.
-    
+
     Parameters
     ----------
     wt_aa : str
@@ -122,7 +122,7 @@ def extract_aa_properties(
         Mutant amino acid (single letter)
     include_difference : bool
         Whether to include property differences
-    
+
     Returns
     -------
     np.ndarray
@@ -133,7 +133,7 @@ def extract_aa_properties(
     """
     wt_props = get_aa_properties(wt_aa)
     mt_props = get_aa_properties(mut_aa)
-    
+
     if include_difference:
         diff = mt_props - wt_props
         return np.concatenate([wt_props, mt_props, diff])
@@ -212,10 +212,10 @@ def _dssp_to_flags(ss: object) -> tuple[float, float, float]:
 class EngineeredFeatureEncoder(BaseEstimator, TransformerMixin):
     """
     Encoder that extracts domain-driven features following Noah's thesis.
-    
+
     This encoder is designed to work with the same DataFrame format as
     the data-driven encoders, making direct comparison possible.
-    
+
     Features extracted:
     - AA properties: 24 features (8 wt + 8 mt + 8 diff)
     - BLOSUM62: 2 features
@@ -223,17 +223,17 @@ class EngineeredFeatureEncoder(BaseEstimator, TransformerMixin):
     - Position: 1 feature (normalized)
     - Subunit: 3 features (one-hot)
     - Species: 2 features (one-hot)
-    
+
     Total: 35 basic, 37 with species, 40 with structural, 42 with all
     """
-    
+
     n_aa_properties = 24  # 8 wt + 8 mt + 8 diff
     n_blosum = 2
     n_structural = 5
     n_position = 1
     n_subunit = 3  # one-hot
     n_species = 2  # one-hot (mouse, human, drop first)
-    
+
     def __init__(
         self,
         include_structural: bool = True,
@@ -261,16 +261,16 @@ class EngineeredFeatureEncoder(BaseEstimator, TransformerMixin):
         self.include_position = include_position
         self.include_subunit = include_subunit
         self.include_species = include_species
-        
+
         # Computed during fit
         self.max_position_ = 700  # Default, overridden by fit()
         self.feature_names_ = None
         self.n_features_ = None
-    
+
     def fit(self, X: pd.DataFrame, y=None) -> 'EngineeredFeatureEncoder':
         """
         Fit encoder to data.
-        
+
         Parameters
         ----------
         X : pd.DataFrame
@@ -288,41 +288,41 @@ class EngineeredFeatureEncoder(BaseEstimator, TransformerMixin):
 
         # Compute feature count and names
         self._compute_feature_info()
-        
+
         return self
-    
+
     def _compute_feature_info(self) -> None:
         """Compute feature names and count."""
         names = []
-        
+
         # AA properties
         for prefix in ['wt', 'mt', 'diff']:
             for prop in AA_PROPERTIES:
                 names.append(f'{prefix}_{prop}')
-        
+
         # BLOSUM
         if self.include_blosum:
             names.extend(['blosum_score', 'blosum_normalized'])
-        
+
         # Structural
         if self.include_structural:
             names.extend(['rsa', 'bfactor', 'dssp_helix', 'dssp_sheet', 'dssp_coil'])
-        
+
         # Position
         if self.include_position:
             names.append('position_normalized')
-        
+
         # Subunit
         if self.include_subunit:
             names.extend(['subunit_alpha', 'subunit_beta', 'subunit_gamma'])
-        
+
         # Species
         if self.include_species:
             names.extend(['species_mouse', 'species_human'])
-        
+
         self.feature_names_ = names
         self.n_features_ = len(names)
-    
+
     def transform(self, X: pd.DataFrame) -> np.ndarray:
         """
         Transform data to feature matrix.
@@ -349,7 +349,7 @@ class EngineeredFeatureEncoder(BaseEstimator, TransformerMixin):
             features.append(self._extract_row_features(row, struct_row))
 
         return np.array(features)
-    
+
     def _extract_row_features(self, row: pd.Series, struct_row: pd.Series | None = None) -> np.ndarray:
         """Extract features for a single row.
 
@@ -362,7 +362,7 @@ class EngineeredFeatureEncoder(BaseEstimator, TransformerMixin):
             or None if structural features are disabled / unavailable.
         """
         feat_list = []
-        
+
         # Support both column naming conventions
         wt_aa = row.get('wildtype_aa', row.get('wt_aa', 'X'))
         mut_aa = row.get('variant_aa', row.get('mut_aa', 'X'))
@@ -373,16 +373,16 @@ class EngineeredFeatureEncoder(BaseEstimator, TransformerMixin):
         species = row.get('species', 'mouse')
         if isinstance(species, str):
             species = species.lower()
-        
+
         # AA properties
         aa_feats = extract_aa_properties(wt_aa, mut_aa, include_difference=True)
         feat_list.append(aa_feats)
-        
+
         # BLOSUM
         if self.include_blosum:
             blosum_feats = extract_blosum_features(wt_aa, mut_aa)
             feat_list.append(blosum_feats)
-        
+
         # Structural — read from the pre-computed struct_row slice
         if self.include_structural:
             if struct_row is not None:
@@ -395,12 +395,12 @@ class EngineeredFeatureEncoder(BaseEstimator, TransformerMixin):
                 # Fallback for unmappable / unavailable structural data
                 rsa, b_factor, helix, sheet, coil = 1.0, 0.0, 0.0, 0.0, 1.0
             feat_list.append(np.array([rsa, b_factor, helix, sheet, coil]))
-        
+
         # Position
         if self.include_position:
             pos_norm = position / self.max_position_ if self.max_position_ > 0 else 0
             feat_list.append(np.array([pos_norm]))
-        
+
         # Subunit (one-hot)
         if self.include_subunit:
             subunit_oh = np.array([
@@ -409,7 +409,7 @@ class EngineeredFeatureEncoder(BaseEstimator, TransformerMixin):
                 1 if subunit == 'gamma' else 0,
             ])
             feat_list.append(subunit_oh)
-        
+
         # Species (one-hot, drop first = rat/other)
         if self.include_species:
             species_oh = np.array([
@@ -417,30 +417,30 @@ class EngineeredFeatureEncoder(BaseEstimator, TransformerMixin):
                 1 if species == 'human' else 0,
             ])
             feat_list.append(species_oh)
-        
+
         return np.concatenate(feat_list)
-    
+
     def fit_transform(self, X: pd.DataFrame, y=None) -> np.ndarray:
         """Fit and transform."""
         return self.fit(X, y).transform(X)
-    
+
     def get_feature_names_out(self, input_features=None) -> list[str]:
         """Get output feature names."""
         if self.feature_names_ is None:
             self._compute_feature_info()
         return self.feature_names_
-    
+
     def get_labels(self, df: pd.DataFrame, label_col: str = 'effect') -> np.ndarray:
         """
         Extract and encode labels from DataFrame.
-        
+
         Parameters
         ----------
         df : pd.DataFrame
             Data with label column
         label_col : str
             Name of label column
-        
+
         Returns
         -------
         np.ndarray
@@ -452,6 +452,6 @@ class EngineeredFeatureEncoder(BaseEstimator, TransformerMixin):
             'no effect': 1,
             'gain-of-function': 2,
         }
-        
+
         labels = df[label_col].str.lower().str.strip()
         return labels.map(label_mapping).values.astype(np.int64)

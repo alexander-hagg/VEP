@@ -6,25 +6,25 @@
 # Submits 5 fine-grained jobs (1 PDB × 5 seed-groups) for the
 # species-transfer experiment without physicochemical features.
 #
-# 50 seeds are generated (or read from V3_SEEDS) and split into 5 groups
+# 50 seeds are generated (or read from SEEDS) and split into 5 groups
 # of 10 for 5× parallelism per PDB.
 #
 # Usage:
 #   bash scripts/hpc/submit_species_transfer_no_physchem.sh
 #
 # Optional env vars (defaults shown):
-#   V3_SEEDS       = (50 random seeds generated if empty)
-#   V3_IMBALANCE   = cost_sensitive
-#   V3_SAVE_MODELS = true
+#   SEEDS       = (50 random seeds generated if empty)
+#   IMBALANCE   = cost_sensitive
+#   SAVE_MODELS = true
 #
 # =============================================================================
 
 set -euo pipefail
 
 # ---- Defaults ---------------------------------------------------------------
-V3_SEEDS=${V3_SEEDS:-""}
-V3_IMBALANCE=${V3_IMBALANCE:-cost_sensitive}
-V3_SAVE_MODELS=${V3_SAVE_MODELS:-true}
+SEEDS=${SEEDS:-""}
+IMBALANCE=${IMBALANCE:-cost_sensitive}
+SAVE_MODELS=${SAVE_MODELS:-true}
 
 # ---- Configuration ----------------------------------------------------------
 PDBS=("6BQN" "6WTH" "6WTH_6BQN")
@@ -41,7 +41,7 @@ SEED_GROUPS=(
 )
 
 # ---- Random seed generation --------------------------------------------------
-if [[ -z "${V3_SEEDS}" ]]; then
+if [[ -z "${SEEDS}" ]]; then
     RANDOM_SEEDS=""
     for i in $(seq 1 50); do
         RANDOM_SEED=$(( RANDOM % 100000 + 1 ))
@@ -51,11 +51,11 @@ if [[ -z "${V3_SEEDS}" ]]; then
             RANDOM_SEEDS="${RANDOM_SEEDS} ${RANDOM_SEED}"
         fi
     done
-    V3_SEEDS="${RANDOM_SEEDS}"
+    SEEDS="${RANDOM_SEEDS}"
 fi
 
 # Convert space-separated seeds into a bash array for splitting.
-IFS=' ' read -ra SEEDS_ARRAY <<< "${V3_SEEDS}"
+IFS=' ' read -ra SEEDS_ARRAY <<< "${SEEDS}"
 
 # Models expected in the results CSV.
 EXPECTED_MODELS=("logistic_regression" "svm_rbf" "svm_linear" "random_forest" "lightgbm" "knn" "mlp" "gaussian_nb" "xgboost" "catboost")
@@ -83,9 +83,9 @@ if [ ! -f "${SCRIPT}" ]; then
     exit 1
 fi
 
-# ---- Validate V3_SAVE_MODELS ------------------------------------------------
-if [[ "${V3_SAVE_MODELS}" != "true" && "${V3_SAVE_MODELS}" != "false" ]]; then
-    echo "ERROR: V3_SAVE_MODELS must be 'true' or 'false'; got '${V3_SAVE_MODELS}'" >&2
+# ---- Validate SAVE_MODELS ------------------------------------------------
+if [[ "${SAVE_MODELS}" != "true" && "${SAVE_MODELS}" != "false" ]]; then
+    echo "ERROR: SAVE_MODELS must be 'true' or 'false'; got '${SAVE_MODELS}'" >&2
     exit 1
 fi
 
@@ -95,16 +95,16 @@ N_TOTAL_JOBS=$(( ${#PDBS[@]} * N_SEED_GROUPS ))
 
 # ---- Header -----------------------------------------------------------------
 echo "=========================================="
-echo "v3 No-Physicochem Species-Transfer Campaign"
+echo "No-Physicochem Species-Transfer Campaign"
 echo "=========================================="
 echo "PDBs:           ${PDBS[*]}"
 echo "Jobs:           ${N_TOTAL_JOBS} (${#PDBS[@]} PDBs × ${N_SEED_GROUPS} seed-groups)"
 echo "Models:         ${EXPECTED_MODELS[*]}"
 echo "Encoding:       combined (physicochemical features dropped)"
-echo "Seeds:          ${V3_SEEDS}"
+echo "Seeds:          ${SEEDS}"
 echo "Seed groups:    ${SEED_GROUPS[*]}"
-echo "Imbalance:      ${V3_IMBALANCE}"
-echo "Save models:    ${V3_SAVE_MODELS}"
+echo "Imbalance:      ${IMBALANCE}"
+echo "Save models:    ${SAVE_MODELS}"
 echo "Tag:            ${TAG}"
 echo "Start:          $(date)"
 echo "=========================================="
@@ -154,7 +154,7 @@ for pdb in "${PDBS[@]}"; do
         JOB_COUNTER=$((JOB_COUNTER + 1))
         echo "  [$JOB_COUNTER] PDB=${pdb}  seeds=${sg_label}  tag=${sg_tag}"
         job_id=$(sbatch \
-            --export=PDB_ID="${pdb}",V3_TAG="${sg_tag}",V3_SEEDS="${sg_seeds}",V3_IMBALANCE="${V3_IMBALANCE}",V3_SAVE_MODELS="${V3_SAVE_MODELS}" \
+            --export=PDB_ID="${pdb}",RUN_TAG="${sg_tag}",SEEDS="${sg_seeds}",IMBALANCE="${IMBALANCE}",SAVE_MODELS="${SAVE_MODELS}" \
             "${SCRIPT}" | awk '{print $NF}')
         echo "          -> Job ID: ${job_id}"
         JOB_ENTRIES+=("${JOB_COUNTER} | ${pdb} | seeds${sg_label} | ${job_id}")

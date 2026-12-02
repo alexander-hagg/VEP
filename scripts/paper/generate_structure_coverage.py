@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Generate publication-quality "Structural coverage with terminal pseudo-resolution
-overlay" figure (v3) for the ENaC paper.
+overlay" figure () for the ENaC paper.
 
 Reproduces the conclusion figure from
     scripts/structure_coverage_cleaned.ipynb
@@ -34,7 +34,7 @@ from vep.features.noah_features.position_features import load_uniprot_sequences
 from vep.data.loader import load_mutation_data
 
 # ── Output directory ──────────────────────────────────────────────────────────
-OUTPUT_DIR = PROJECT_ROOT / "paper" / "figures" / "v3"
+OUTPUT_DIR = PROJECT_ROOT / "paper" / "figures" / ""
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 # ── Publication-quality RC params ─────────────────────────────────────────────

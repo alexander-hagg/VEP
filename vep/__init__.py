@@ -10,13 +10,13 @@ Modules:
     config: paths, seeds, label mapping, structure selection
     data: curated loader and the ordinal / one-hot / full-sequence encoders
     features: engineered (physicochemical, structural, evolutionary) features
-    training.v3: the protocol the study reports — grouped nested CV, per-model
+ training.: the protocol the study reports — grouped nested CV, per-model
         class-imbalance dispatch, and the species-transfer / ablation runners
 
 Example:
 
     from vep.data import load_mutation_data, get_encoder
-    from vep.training.v3 import nested_cv_v3
+    from vep.training import nested_cv
 
     df = load_mutation_data(source="curated", use_flag_filter=True)
     X = get_encoder("fullseq").fit_transform(df)

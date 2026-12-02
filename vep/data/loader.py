@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 
 from vep.config import (
-    RAW_DATA_DIR, 
+    RAW_DATA_DIR,
     PROCESSED_DATA_DIR,
     DATA_DIR,
     PROVENANCE_DIR,
@@ -69,7 +69,7 @@ ORIGINAL_TO_STANDARD = {
 
 # Standardized column names
 REQUIRED_COLUMNS = [
-    'species', 'protein_subunit', 'mutation_position', 
+    'species', 'protein_subunit', 'mutation_position',
     'wildtype_aa', 'variant_aa', 'effect'
 ]
 
@@ -89,7 +89,7 @@ def load_mutation_data(
 ) -> pd.DataFrame:
     """
     Load mutation data from various sources with optional filtering.
-    
+
     Parameters
     ----------
     source : str
@@ -118,12 +118,12 @@ def load_mutation_data(
         Only applies to the 'curated' source, which is the only one carrying a
         use_flag column; other sources are unaffected. Pass False to get all
         306 curated rows, including the 10 marked 'N'.
-    
+
     Returns
     -------
     pd.DataFrame
         Mutation data with standardized column names
-    
+
     Examples
     --------
     >>> df = load_mutation_data(source='curated')
@@ -195,69 +195,69 @@ def load_mutation_data(
         )
     else:
         raise ValueError(f"Unknown source: {source}. Use 'original', 'cleaned', 'cleaned_nodup', 'cleaned_noconflict', 'noah', or 'curated'.")
-    
+
     # Apply filters
     if species is not None:
         species_lower = [s.lower() for s in species]
         df = df[df['species'].str.lower().isin(species_lower)]
-    
+
     if subunits is not None:
         subunits_lower = [s.lower() for s in subunits]
         df = df[df['protein_subunit'].str.lower().isin(subunits_lower)]
-    
+
     if effects is not None:
         df = df[df['effect'].isin(effects)]
-    
+
     if include_modification_types is not None and 'modification_type' in df.columns:
         df = df[df['modification_type'].isin(include_modification_types)]
-    
+
     if exclude_modification_types is not None and 'modification_type' in df.columns:
         df = df[~df['modification_type'].isin(exclude_modification_types)]
-    
+
     return df.reset_index(drop=True)
 
 
 def _load_original_format(file_path: Path) -> pd.DataFrame:
     """Load and standardize original mutation data format."""
     df = pd.read_csv(file_path, sep=';')
-    
+
     # Rename columns to standard names
     df = df.rename(columns=ORIGINAL_TO_STANDARD)
-    
+
     # Lowercase species and subunit
     if 'species' in df.columns:
         df['species'] = df['species'].str.lower()
     if 'protein_subunit' in df.columns:
         df['protein_subunit'] = df['protein_subunit'].str.lower()
-    
+
     # Standardize effect labels
     if 'effect' in df.columns:
         df['effect'] = df['effect'].str.lower().str.strip()
-    
+
     return df
 
 
 def _load_curated_format(file_path: Path) -> pd.DataFrame:
     """Load and standardize the curated (revised 2026) mutation dataset.
-    
+
     No rows are dropped. All samples from the CSV are returned with
     standardised column names. This is the ground-truth curated dataset
     and should not undergo any heuristic filtering.
-    
+
     NaN values in AA columns (deletion rows) are filled with empty string
     to prevent downstream encoders from crashing on them.
     """
     df = pd.read_csv(file_path, sep=',')
-    
+
     # Rename columns to standard names
     rename_map = {k: v for k, v in ORIGINAL_TO_STANDARD.items() if k in df.columns}
     df = df.rename(columns=rename_map)
-    
+
     # Fill NaN in AA columns with empty string (deletion/frameshift rows)
     for col in ['wildtype_aa', 'variant_aa']:
         if col in df.columns:
             df[col] = df[col].fillna('')
-    
+
     # Standardize text columns
     if 'species' in df.columns:
         df['species'] = df['species'].str.lower()
@@ -267,24 +267,24 @@ def _load_curated_format(file_path: Path) -> pd.DataFrame:
         df['effect'] = df['effect'].str.lower().str.strip()
     if 'modification_type' in df.columns:
         df['modification_type'] = df['modification_type'].str.lower().str.strip()
-    
+
     return df
 
 
 def clean_mutation_data(
-    df: pd.DataFrame, 
+    df: pd.DataFrame,
     remove_duplicate_mutations: bool = False
 ) -> pd.DataFrame:
     """
     Clean and validate mutation data.
-    
+
     Operations:
     - Drop rows with missing required columns
     - Filter to single-position substitutions only
     - Standardize column values
     - Remove duplicates (behavior controlled by remove_duplicate_mutations)
     - Validate amino acid codes
-    
+
     Parameters
     ----------
     df : pd.DataFrame
@@ -292,26 +292,26 @@ def clean_mutation_data(
     remove_duplicate_mutations : bool, default=False
         If False: Remove only exact duplicates (same mutation + effect), keep conflicting annotations
         If True: Remove all duplicate mutations (same mutation), keeping only first occurrence
-    
+
     Returns
     -------
     pd.DataFrame
         Cleaned mutation data
     """
     df = df.copy()
-    
+
     # Ensure required columns exist
     missing_cols = [col for col in REQUIRED_COLUMNS if col not in df.columns]
     if missing_cols:
         raise ValueError(f"Missing required columns: {missing_cols}")
-    
+
     # Drop rows with missing essential values
     essential = ['species', 'protein_subunit', 'mutation_position', 'wildtype_aa', 'effect']
     initial_len = len(df)
     df = df.dropna(subset=essential)
     if len(df) < initial_len:
         warnings.warn(f"Dropped {initial_len - len(df)} rows with missing essential values")
-    
+
     # Filter to valid single-position mutations (not ranges like '526 - 548')
     def is_valid_position(pos):
         """Check if position is a valid single integer."""
@@ -320,45 +320,45 @@ def clean_mutation_data(
             return True
         except ValueError:
             return False
-    
+
     before_pos = len(df)
     df = df[df['mutation_position'].apply(is_valid_position)]
     if len(df) < before_pos:
         warnings.warn(f"Dropped {before_pos - len(df)} rows with non-numeric positions")
-    
+
     # Convert mutation_position to integer
     df['mutation_position'] = df['mutation_position'].astype(int)
-    
+
     # Filter to substitutions only (single AA changes, not deletions/insertions/frameshifts)
     if 'modification_type' in df.columns:
         before_mod = len(df)
         df = df[df['modification_type'].isin(['substitution', 'Substitution'])]
         if len(df) < before_mod:
             warnings.warn(f"Filtered to substitutions only: {before_mod - len(df)} rows removed")
-    
+
     # Standardize amino acid codes (uppercase, single letter)
     for col in ['wildtype_aa', 'variant_aa']:
         if col in df.columns:
             df[col] = df[col].str.upper().str.strip()
-    
+
     # Filter to valid single-letter amino acids
     valid_aa = set('ACDEFGHIKLMNPQRSTVWY')
-    
+
     def is_valid_aa(aa):
         """Check if amino acid is valid single letter."""
         if pd.isna(aa):
             return False
         aa = str(aa).strip().upper()
         return len(aa) == 1 and aa in valid_aa
-    
+
     before_aa = len(df)
     df = df[df['wildtype_aa'].apply(is_valid_aa) & df['variant_aa'].apply(is_valid_aa)]
     if len(df) < before_aa:
         warnings.warn(f"Dropped {before_aa - len(df)} rows with invalid amino acids")
-    
+
     # Remove duplicates based on strategy
     before_dup = len(df)
-    
+
     if remove_duplicate_mutations:
         # Remove ALL duplicate mutations (same mutation identity, regardless of effect)
         # This creates a cleaner dataset but loses information about conflicting annotations
@@ -378,7 +378,7 @@ def clean_mutation_data(
         )
         if len(df) < before_dup:
             warnings.warn(f"Dropped {before_dup - len(df)} exact duplicate rows")
-    
+
     return df.reset_index(drop=True)
 
 
@@ -387,17 +387,17 @@ def load_wildtype_sequences(
 ) -> dict[str, dict[str, str]]:
     """
     Load wildtype ENaC sequences.
-    
+
     Parameters
     ----------
     source : str
         Source format: 'json' or 'fasta'
-    
+
     Returns
     -------
     dict[str, dict[str, str]]
         Nested dictionary: {species: {subunit: sequence}}
-    
+
     Examples
     --------
     >>> seqs = load_wildtype_sequences()
@@ -420,7 +420,7 @@ def get_dataset(
 ) -> tuple[np.ndarray, np.ndarray, pd.DataFrame]:
     """
     Get a ready-to-use dataset with specified encoding.
-    
+
     Predefined dataset configurations:
     - 'cross_species_alpha': Human + Mouse, Alpha subunit only
     - 'mouse_alpha': Mouse only, Alpha subunit
@@ -428,7 +428,7 @@ def get_dataset(
     - 'mouse_all_subunits': Mouse only, all subunits
     - 'human_all_subunits': Human only, all subunits
     - 'full_dataset': All species, all subunits
-    
+
     Parameters
     ----------
     name : str
@@ -438,7 +438,7 @@ def get_dataset(
     source : str
         Data source: 'curated' (paper analysis set, default), 'original',
         'cleaned', 'cleaned_nodup' or 'cleaned_noconflict'
-    
+
     Returns
     -------
     X : np.ndarray
@@ -449,7 +449,7 @@ def get_dataset(
         Original data for reference
     """
     from vep.data.encoders import get_encoder
-    
+
     # Define dataset configurations
     configs = {
         'cross_species_alpha': {'species': ['human', 'mouse'], 'subunits': ['alpha']},
@@ -459,12 +459,12 @@ def get_dataset(
         'human_all_subunits': {'species': ['human'], 'subunits': ['alpha', 'beta', 'gamma']},
         'full_dataset': {'species': ['human', 'mouse'], 'subunits': ['alpha', 'beta', 'gamma']},
     }
-    
+
     if name not in configs:
         raise ValueError(f"Unknown dataset: {name}. Available: {list(configs.keys())}")
-    
+
     config = configs[name]
-    
+
     # Load filtered data
     df = load_mutation_data(
         source=source,
@@ -472,10 +472,10 @@ def get_dataset(
         subunits=config['subunits'],
         exclude_modification_types=['frameshift'],  # Always exclude frameshift
     )
-    
+
     # Encode data
     encoder = get_encoder(encoding)
-    
+
     if encoding == 'engineered':
         # Use engineered feature encoder
         from vep.features import EngineeredFeatureEncoder
@@ -485,7 +485,7 @@ def get_dataset(
         # Use sequence-based encoding
         wt_sequences = load_wildtype_sequences()
         X = encoder.fit_transform(df, wt_sequences)
-    
+
     # Extract labels
     if 'effect' in df.columns:
         if df['effect'].dtype == 'object':
@@ -494,7 +494,7 @@ def get_dataset(
             y = df['effect'].values
     else:
         raise ValueError("No 'effect' column found in data")
-    
+
     return X, y, df
 
 
@@ -512,15 +512,11 @@ def decode_labels(labels: np.ndarray) -> list[str]:
 
 
 # =============================================================================
-# GROUP KEYS (for StratifiedGroupKFold CV; v2 zooimprovement plumbing)
+# GROUP KEYS (for the group-aware StratifiedGroupKFold outer CV)
 # =============================================================================
-# Thin wrapper re-exports of `make_position_group_key` and
-# `make_full_group_key` from the v2 harness so the HPC
-# drivers (which do not import from `scripts.zooimprovement/`) can
-# call `from vep.data.loader import make_position_group_key` without
-# triggering a circular import.  The implementations are kept
-# duplicated for that reason; they are short, stable, and only depend
-# on ``hashlib`` (stdlib).
+# `make_position_group_key` and `make_full_group_key` live here so the
+# drivers can import them without pulling in the training package; they are
+# short, stable, and depend only on ``hashlib`` (stdlib).
 import hashlib as _hashlib
 
 
@@ -535,7 +531,7 @@ def make_position_group_key(df: pd.DataFrame) -> np.ndarray:
 
     Returned array is suitable for the ``groups=`` kwarg of
     ``StratifiedGroupKFold``.  The same recipe lives in
-    the v2 harness (the E1 V1 winning variant).
+ the harness (the E1 V1 winning variant).
     """
     keys = (
         df["species"].astype(str) + "|"

@@ -1,29 +1,19 @@
 #!/usr/bin/env python3
 """
-compute_feature_importance_perfold_v3.py — v3 post-hoc per-class summary.
+summarise_per_class.py — post-hoc per-class summary of species-transfer results.
 
-The v2 driver it replaces read the saved per-fold models and computed
-``permutation_importance`` on each.  This is a **summary** script: it reads the v3 species-transfer ``results.csv``
-and reports the per-class 3-tuple (ΔF_LoF, ΔF_NnE, ΔF_GoF) and the
-per-class paired Wilcoxon p-value, with no model re-fitting required.
-
-The v3.0.0 species-transfer run does NOT save per-fold models by
-default (the v3 driver passes ``--save-models false``).  This is a
-deliberate trade-off: saving models for 10 models × 4 encodings × 5
-folds × 10 seeds = 2000 model files would consume significant disk
-space, and the v3 priority is the per-class readout (the v2 primary
-readout per the AI's report §3.5 and the v2 E4 per-class Wilcoxon
-test).  Future v3 releases can extend this driver to true permutation
-importance once model persistence is enabled.
+Reads the species-transfer ``results.csv`` and reports the per-class 3-tuple
+(ΔF_LoF, ΔF_NnE, ΔF_GoF) with the paired Wilcoxon p-value. Nothing is
+re-fitted: the driver does not persist per-fold models, because one sweep
+would write 2000 estimator files (10 models × 4 encodings × 5 folds ×
+10 seeds) for a readout that is available from the predictions, and the
+per-class numbers are the primary result.
 
 Usage:
-    python scripts/experiments/compute_feature_importance_perfold_v3.py --help
-    python scripts/experiments/compute_feature_importance_perfold_v3.py \\
+    python scripts/experiments/summarise_per_class.py --help
+    python scripts/experiments/summarise_per_class.py \
         --output-dir results/zooimprovement_hpc_v3/species_transfer/6WTH_6BQN/v3_default
-
-Version: v3.0.0  (created 2026-06-16).
 """
-
 from __future__ import annotations
 
 import argparse
@@ -38,21 +28,21 @@ if str(_PROJECT_ROOT) not in sys.path:
 
 
 def parse_args() -> argparse.Namespace:
-    """Parse the v3 CLI arguments."""
+    """Parse the CLI arguments."""
     p = argparse.ArgumentParser(
-        description="v3 post-hoc per-class summary (no model re-fitting in v3.0.0)"
+        description="post-hoc per-class summary of species-transfer results"
     )
     p.add_argument(
         "--output-dir",
         type=Path,
         required=True,
-        help="v3 species-transfer output dir (e.g. results/zooimprovement_hpc_v3/species_transfer/6WTH_6BQN/v3_default/)",
+        help="species-transfer output dir (e.g. results/zooimprovement_hpc_v3/species_transfer/6WTH_6BQN/v3_default/)",
     )
     return p.parse_args()
 
 
-def _load_v3_results(output_dir: Path):
-    """Load the v3 species-transfer results.csv and summary.json.
+def _load_results(output_dir: Path):
+    """Load the species-transfer results.csv and summary.json.
 
     Returns ``(results_df, summary)`` or ``(None, None)`` if the
     results.csv is missing.
@@ -60,7 +50,7 @@ def _load_v3_results(output_dir: Path):
     results_path = output_dir / "results.csv"
     summary_path = output_dir / "summary.json"
     if not results_path.exists():
-        print(f"ERROR: {results_path} does not exist; run run_comparison_v3.py first.", file=sys.stderr)
+        print(f"ERROR: {results_path} does not exist; run run_comparison.py first.", file=sys.stderr)
         return None, None
     import pandas as pd
     results_df = pd.read_csv(results_path)
@@ -109,18 +99,18 @@ def _summarise_per_class(results_df) -> dict:
 
 
 def main() -> int:
-    """Run the v3 post-hoc per-class summary."""
+    """Run the post-hoc per-class summary."""
     args = parse_args()
     output_dir = Path(args.output_dir)
     if not output_dir.exists():
         print(f"ERROR: output dir {output_dir} does not exist.", file=sys.stderr)
         return 1
 
-    results_df, summary = _load_v3_results(output_dir)
+    results_df, summary = _load_results(output_dir)
     if results_df is None:
         return 1
 
-    print(f"v3 per-class summary for {output_dir}")
+    print(f" per-class summary for {output_dir}")
     print(f"  n_rows: {len(results_df)}")
     if "model" in results_df.columns and "encoding" in results_df.columns:
         print(f"  models: {sorted(results_df['model'].unique())}")

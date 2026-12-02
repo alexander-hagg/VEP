@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
 """
-Generate publication-quality v3 feature-group ablation figures for the ENaC VEP paper.
+Generate publication-quality feature-group ablation figures for the ENaC VEP paper.
 
-Reads completed v3 HPC ablation results from
+Reads completed HPC ablation results from
 ``results/zooimprovement_hpc_v3/ablation/`` and produces:
 
   1. ablation_relative_drop.pdf  — Bar chart of ΔF1 (full − drop_*) per model
   2. ablation_single_group.pdf   — Bar chart of F1 for only_* conditions per model
   3. ablation_heatmap.pdf        — Heatmap of all 7 conditions × 10 models
 
-These figures mirror the v2 ablation figures produced by
-``scripts/zooimprovement/cluster/analyze_ablation_results.py``.
+All three read the ablation summaries under
+``results/zooimprovement_hpc_v3/ablation/``.
 
 Usage
 -----
-    python scripts/paper/generate_v3_ablation_figures.py
-    python scripts/paper/generate_v3_ablation_figures.py --pdb 6BQN
-    python scripts/paper/generate_v3_ablation_figures.py --output-dir paper/figures/v3
+    python scripts/paper/generate_ablation_figures.py
+    python scripts/paper/generate_ablation_figures.py --pdb 6BQN
+    python scripts/paper/generate_ablation_figures.py --output-dir paper/figures/v3
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ import seaborn as sns
 # ── Paths ─────────────────────────────────────────────────────────────
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_RESULTS_DIR = PROJECT_ROOT / "results" / "zooimprovement_hpc_v3" / "ablation"
-DEFAULT_FIG_DIR = PROJECT_ROOT / "paper" / "figures" / "v3"
+DEFAULT_FIG_DIR = PROJECT_ROOT / "paper" / "figures" / ""
 
 # ── Style ─────────────────────────────────────────────────────────────
 sns.set_context("paper", font_scale=1.2)
@@ -131,7 +131,7 @@ CLASS_LABELS = ["LoF", "NnE", "GoF"]
 
 # ── Data loading helpers ──────────────────────────────────────────────
 
-def discover_v3_ablation_dirs(base_dir, pdbs=None, tag="v3_hpc_ablation_featuregroup"):
+def discover_ablation_dirs(base_dir, pdbs=None, tag="v3_hpc_ablation_featuregroup"):
     """Return list of (pdb, pdb_dir_path) tuples for PDBs that have per-model results.
 
     Scans for ``{tag}_*`` subdirectories under each PDB directory (the on-disk
@@ -156,8 +156,8 @@ def discover_v3_ablation_dirs(base_dir, pdbs=None, tag="v3_hpc_ablation_featureg
     return dirs
 
 
-def load_v3_ablation_results(dir_path):
-    """Load results.csv and summary.json from a v3 ablation output dir."""
+def load_ablation_results(dir_path):
+    """Load results.csv and summary.json from a ablation output dir."""
     results_csv = Path(dir_path) / "results.csv"
     summary_json = Path(dir_path) / "summary.json"
     df = pd.read_csv(results_csv) if results_csv.exists() else pd.DataFrame()
@@ -168,16 +168,16 @@ def load_v3_ablation_results(dir_path):
     return df, summary
 
 
-def _load_combined_v3_ablation_results(pdb_dir, tag, verbose=False):
+def _load_combined_ablation_results(pdb_dir, tag, verbose=False):
     """Load and combine per-model ablation results from ``{pdb_dir}/{tag}_*``.
 
     The HPC ablation jobs write results into per-model subdirectories.
     Two layouts are supported:
 
-    1. Per-model (from ``submit_all_v3_max_parallel.sh``)::
+    1. Per-model (from ``submit_all_max_parallel.sh``)::
            {tag}_{model_name}/
 
-    2. Per-(model, seed-group) (from ``submit_all_v3_medium_parallel.sh``)::
+    2. Per-(model, seed-group) (from ``submit_all_medium_parallel.sh``)::
            {tag}_{model_name}_seeds{start}_{end}/
 
     This function:
@@ -556,7 +556,7 @@ def _fig_ablation_heatmap(all_data, output_dir):
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Generate v3 ablation figures for the ENaC VEP paper."
+        description="Generate ablation figures for the ENaC VEP paper."
     )
     parser.add_argument(
         "--results-dir", type=str, default=None,
@@ -590,9 +590,9 @@ def main():
     output_dir.mkdir(parents=True, exist_ok=True)
 
     # Discover ablation directories
-    dirs = discover_v3_ablation_dirs(results_dir, pdbs=args.pdb, tag=args.tag)
+    dirs = discover_ablation_dirs(results_dir, pdbs=args.pdb, tag=args.tag)
     if not dirs:
-        print(f"ERROR: No v3 ablation results found under {results_dir}")
+        print(f"ERROR: No ablation results found under {results_dir}")
         print(f"Expected layout: {{results_dir}}/{{PDB}}/{args.tag}/")
         sys.exit(1)
 
@@ -605,7 +605,7 @@ def main():
     # Load all data (combined from per-model subdirectories)
     all_data = {}
     for pdb, pdb_dir in dirs:
-        df, summary = _load_combined_v3_ablation_results(
+        df, summary = _load_combined_ablation_results(
             pdb_dir, tag=args.tag, verbose=args.verbose,
         )
         if df.empty:

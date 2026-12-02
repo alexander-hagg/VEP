@@ -8,8 +8,8 @@
 #SBATCH --mem=64G
 #SBATCH --partition=hpc
 
-# v3 HPC species-transfer without physicochemical features.
-# Runs all 10 v3 models on the combined encoding with the
+# HPC species-transfer without physicochemical features.
+# Runs all 10 models on the combined encoding with the
 # physicochemical feature group dropped.
 #
 # Usage:
@@ -21,10 +21,10 @@
 #   PDB_ID     — PDB identifier (6BQN, 6WTH, or 6WTH_6BQN)
 #
 # Optional env vars (with defaults):
-#   V3_IMBALANCE   = cost_sensitive
-#   V3_TAG         = v3_hpc_no_physchem
-#   V3_SEEDS       = (50 random seeds generated if empty)
-#   V3_SAVE_MODELS = false
+#   IMBALANCE   = cost_sensitive
+#   RUN_TAG         = v3_hpc_no_physchem
+#   SEEDS       = (50 random seeds generated if empty)
+#   SAVE_MODELS = false
 
 set -euo pipefail
 
@@ -39,13 +39,13 @@ case "$PDB_ID" in
 esac
 
 # ---- Optional env vars with defaults ----------------------------------------
-V3_IMBALANCE=${V3_IMBALANCE:-cost_sensitive}
-V3_TAG=${V3_TAG:-v3_hpc_no_physchem}
-V3_SEEDS=${V3_SEEDS:-""}
-V3_SAVE_MODELS=${V3_SAVE_MODELS:-false}
+IMBALANCE=${IMBALANCE:-cost_sensitive}
+RUN_TAG=${RUN_TAG:-v3_hpc_no_physchem}
+SEEDS=${SEEDS:-""}
+SAVE_MODELS=${SAVE_MODELS:-false}
 
 # If no seeds provided, generate random seeds.
-if [[ -z "${V3_SEEDS}" ]]; then
+if [[ -z "${SEEDS}" ]]; then
     RANDOM_SEEDS=""
     for i in $(seq 1 50); do
         RANDOM_SEED=$(( RANDOM % 100000 + 1 ))
@@ -55,7 +55,7 @@ if [[ -z "${V3_SEEDS}" ]]; then
             RANDOM_SEEDS="${RANDOM_SEEDS} ${RANDOM_SEED}"
         fi
     done
-    V3_SEEDS="${RANDOM_SEEDS}"
+    SEEDS="${RANDOM_SEEDS}"
 fi
 
 # ---- Setup ------------------------------------------------------------------
@@ -67,26 +67,26 @@ cd "${SLURM_SUBMIT_DIR}" || exit 1
     echo "ERROR: data/2026-07-14_VEP_Revised_Data_KL.csv not found"; exit 1; }
 
 echo "=========================================="
-echo "v3 Species Transfer — No Physicochemical Features"
+echo "Species Transfer — No Physicochemical Features"
 echo "PDB:     $PDB_ID"
-echo "Output:  results/zooimprovement_hpc_v3/species_transfer/$PDB_ID/$V3_TAG/"
+echo "Output:  results/zooimprovement_hpc_v3/species_transfer/$PDB_ID/$RUN_TAG/"
 echo "Models:  logistic_regression svm_rbf svm_linear random_forest lightgbm knn mlp gaussian_nb xgboost catboost"
-echo "Imbalance: $V3_IMBALANCE  Seeds: $V3_SEEDS  Tag: $V3_TAG"
+echo "Imbalance: $IMBALANCE  Seeds: $SEEDS  Tag: $RUN_TAG"
 echo "Start:   $(date)"
 echo "=========================================="
 
 # ---- Run --------------------------------------------------------------------
 python scripts/experiments/run_species_transfer_no_physchem.py \
     --models logistic_regression svm_rbf svm_linear random_forest lightgbm knn mlp gaussian_nb xgboost catboost \
-    --seeds $V3_SEEDS \
+    --seeds $SEEDS \
     --outer-folds 5 --inner-folds 3 --n-trials 250 \
     --n-jobs 14 --verbose 1 \
     --cv-splitter position_ssp \
-    --imbalance "$V3_IMBALANCE" \
+    --imbalance "$IMBALANCE" \
     --optuna-objective macro_f1 \
     --per-class-report \
     --save-models \
-    --tag "$V3_TAG" \
+    --tag "$RUN_TAG" \
     --pdb-id "$PDB_ID"
 
 EXIT_CODE=$?

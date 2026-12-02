@@ -1,34 +1,27 @@
 """
-vep.training.v3.cross_validation — v3 nested-CV and species-transfer CV
-with the per-model class-imbalance strategy applied.
+vep.training.cross_validation — nested and species-transfer cross-validation.
 
-This module is the v3 counterpart to
-[vep/training/cross_validation.py](../../training/cross_validation.py:1)
-and :func:`vep.training.cross_validation.species_transfer_cv`.  The v3
-path mirrors the v2 inner CV loop (manual loop on
-``StratifiedKFold(inner_folds)``, ``macro_f1`` on the unresampled
-validation fold) but uses the v3 model registry for model construction
-and the v3 fit-kwargs dispatch (only XGBoost under ``xgb_inverse``
-passes a non-empty fit-kwargs dict; all other (model, strategy) pairs
-use the bare ``model.fit(X, y)``).
+Both schemes share the inner loop: a manual iteration over
+``StratifiedKFold(inner_folds)`` for the hyperparameter search, scored by
+``macro_f1`` on the unresampled validation fold. Models come from
+:func:`vep.training.model_registry.get_model` and are fitted through the
+per-model fit-kwargs dispatch — only XGBoost under ``xgb_inverse`` passes a
+non-empty fit-kwargs dict, every other model/strategy pair uses the bare
+``model.fit(X, y)``.
 
-The v3 cross-validation enforces three critical invariants from the
-AI's report §1 and §3:
+Three invariants the protocol enforces:
 
-1. **One weighting mechanism per model.**  The v3 dispatch table
-   (:data:`vep.training.v3.model_registry.V3_STRATEGY_PARTICIPATION`)
-   guarantees that no model ever receives both a constructor-level
-   ``class_weight='balanced'`` AND a ``sample_weight`` fit kwarg.
-2. **Frequencies computed per training fold only.**  XGBoost under
-   ``xgb_inverse`` calls :func:`inverse_freq_weights_v3` with the
-   *per-fold* training ``y``; the unit test
-   ``TestV3NoDoubleBalancing`` enforces this contract.
-3. **Optuna score is on the unresampled validation fold.**  The
-   ``macro_f1`` inner score uses the model's ``predict`` output on
-   ``X[inner_val_idx]`` (the validation fold is not touched by the
-   imblearn Pipeline or the cost-sensitive constructor).
-
-Version: v3.0.0  (created 2026-06-16; v1 of the v3 subpackage).
+1. **One weighting mechanism per model.**
+   :data:`vep.training.model_registry.STRATEGY_PARTICIPATION` guarantees that
+   no model ever receives both a constructor-level ``class_weight='balanced'``
+   and a ``sample_weight`` fit kwarg.
+2. **Frequencies computed on the training fold only.** XGBoost under
+   ``xgb_inverse`` calls :func:`inverse_freq_weights` with the *per-fold*
+   training ``y``; ``TestNoDoubleBalancing`` enforces this.
+3. **The Optuna score is taken on the unresampled validation fold.** The
+   ``macro_f1`` inner score is computed from the model's ``predict`` output on
+   ``X[inner_val_idx]``, which neither the imblearn Pipeline nor the
+   cost-sensitive constructor has touched.
 """
 
 from __future__ import annotations
@@ -52,45 +45,38 @@ except ImportError:  # pragma: no cover
     optuna = None  # type: ignore[assignment]
     TPESampler = None  # type: ignore[assignment]
 
-# v3 subpackage imports
-from vep.training.v3.model_registry import (
-    AVAILABLE_MODELS_V3,
-    get_model_v3,
-    get_v3_fit_kwargs_fn,
-    get_hyperparameter_space_v3,
-    V3_IMBALANCE_STRATEGIES,
+# subpackage imports
+from vep.training.model_registry import (
+    AVAILABLE_MODELS,
+    get_model,
+    get_fit_kwargs_fn,
+    get_hyperparameter_space,
+    IMBALANCE_STRATEGIES,
 )
 
 
 # =============================================================================
-# Native-thread models (v3.1.1 fork-safety guard)
+# Native-thread models (fork-safety guard)
 # =============================================================================
-# CatBoost's C++ runtime segfaults when forked by loky/joblib (the
-# multiprocessing backend Optuna uses for ``study.optimize(n_jobs=N)``).
-# The v2 path documents this at
-# [vep/training/cross_validation.py:725-734](vep/training/cross_validation.py:725)
-# with a ``_NATIVE_THREAD_MODELS = {'catboost'}`` guard that forces
-# ``n_jobs=1`` for CatBoost.  The v3 path inherited the same Optuna
-# ``n_jobs=64`` from the bash script but did NOT add the guard, which
-# caused a segfault on the HPC (job 156302, 2026-06-16).  v3.1.1 adds
-# the guard; CatBoost uses its own ``thread_count=-1`` for parallelism
-# (set in the v3 model registry at
-# [vep/training/v3/model_registry.py](vep/training/v3/model_registry.py:391)),
-# so it does not lose wall-clock.
-_NATIVE_THREAD_MODELS_V3: set = {"catboost"}
+# CatBoost's C++ runtime segfaults when it is forked by loky/joblib, the
+# multiprocessing backend Optuna uses for ``study.optimize(n_jobs=N)``.
+# ``NATIVE_THREAD_MODELS = {'catboost'}`` therefore forces ``n_jobs=1`` for
+# CatBoost. It loses no wall-clock: CatBoost parallelises internally through
+# its own ``thread_count`` (set in the model registry).
+NATIVE_THREAD_MODELS: set = {"catboost"}
 
 # =============================================================================
 # Label remap helpers (canonical {-1, 0, +1} <-> XGB {0, 1, 2})
 # =============================================================================
-# XGBoost's ``multi:softprob`` requires labels in [0, num_class).  The v3
+# XGBoost's ``multi:softprob`` requires labels in [0, num_class). The
 # path works in canonical {-1, 0, +1} form everywhere EXCEPT inside
 # XGBoost's fit/predict, where the labels are remapped to {0, 1, 2} and
-# the predictions are remapped back.  This mirrors the v2 remap in
-# the v2 harness
-# and the v2 remap call sites at
+# the predictions are remapped back. This mirrors the remap in
+# the harness
+# and the remap call sites at
 # [vep/training/cross_validation.py:626, 654, 784-785, 810](vep/training/cross_validation.py:626).
 #
-# The remap is *only* applied to XGBoost.  All other v3 models accept
+# The remap is *only* applied to XGBoost. All other models accept
 # the canonical {-1, 0, +1} form directly (sklearn classifiers accept
 # any integer labels).
 
@@ -98,7 +84,7 @@ _CANONICAL_TO_XGB: Dict[int, int] = {-1: 0, 0: 1, 1: 2}
 _XGB_TO_CANONICAL: Dict[int, int] = {0: -1, 1: 0, 2: 1}
 
 
-def _remap_labels_for_model_v3(y: np.ndarray, model_name: str) -> np.ndarray:
+def _remap_labels_for_model(y: np.ndarray, model_name: str) -> np.ndarray:
     """Remap canonical {-1, 0, +1} to the model's required label space.
 
     For XGBoost: remap to {0, 1, 2}.  For all other models: identity.
@@ -109,19 +95,19 @@ def _remap_labels_for_model_v3(y: np.ndarray, model_name: str) -> np.ndarray:
     return y
 
 
-def _unremap_labels_for_model_v3(y: np.ndarray, model_name: str) -> np.ndarray:
-    """Inverse of :func:`_remap_labels_for_model_v3`."""
+def _unremap_labels_for_model(y: np.ndarray, model_name: str) -> np.ndarray:
+    """Inverse of :func:`_remap_labels_for_model`."""
     y = np.asarray(y, dtype=np.int64)
     if model_name == "xgboost":
         return np.array([_XGB_TO_CANONICAL[int(v)] for v in y], dtype=np.int64)
     return y
 
 
-def _remap_proba_columns_v3(y_proba: Optional[np.ndarray], model_name: str) -> Optional[np.ndarray]:
+def _remap_proba_columns(y_proba: Optional[np.ndarray], model_name: str) -> Optional[np.ndarray]:
     """For XGBoost the proba column order is (0, 1, 2) in XGB space;
     remap to (loss=-1, nne=0, gof=+1) in canonical order.
 
-    The v3 XGBoost model is trained on {0, 1, 2} labels (loss=0, nne=1,
+    The XGBoost model is trained on {0, 1, 2} labels (loss=0, nne=1,
     gof=2 in XGB space).  ``predict_proba`` returns columns in
     (0, 1, 2) order, which corresponds to (loss, nne, gof) in XGB
     space.  To get the canonical (-1, 0, +1) order, we just re-label
@@ -141,7 +127,7 @@ def _remap_proba_columns_v3(y_proba: Optional[np.ndarray], model_name: str) -> O
 # Inner-CV scoring
 # =============================================================================
 
-def _compute_inner_score_v3(
+def _compute_inner_score(
     y_true_canonical: np.ndarray,
     y_pred_canonical: np.ndarray,
     y_proba: Optional[np.ndarray],
@@ -149,7 +135,6 @@ def _compute_inner_score_v3(
 ) -> float:
     """Compute a single inner-CV score in canonical {-1, 0, +1} space.
 
-    Mirrors the v2 harness's ``_compute_inner_score``.
     """
     from sklearn.metrics import (
         accuracy_score, balanced_accuracy_score, f1_score, log_loss,
@@ -165,14 +150,13 @@ def _compute_inner_score_v3(
     raise ValueError(f"Unknown inner_metric: {metric!r}")
 
 
-def compute_metrics_v3(
+def compute_metrics(
     y_true_canonical: np.ndarray,
     y_pred_canonical: np.ndarray,
     y_proba: Optional[np.ndarray] = None,
 ) -> Dict[str, Any]:
-    """Compute the v3 standard metric bundle in canonical {-1, 0, +1} space.
+    """Compute the standard metric bundle in canonical {-1, 0, +1} space.
 
-    Mirrors the v2 harness's ``compute_metrics``.
     """
     from sklearn.metrics import (
         accuracy_score, balanced_accuracy_score, confusion_matrix,
@@ -197,20 +181,20 @@ def compute_metrics_v3(
 
 
 # =============================================================================
-# nested_cv_v3 — generic nested CV with Optuna HP search
+# nested_cv — generic nested CV with Optuna HP search
 # =============================================================================
 
-def _build_v3_model(
+def _build_model(
     model_name: str,
     params: Dict[str, Any],
     seed: int,
     imbalance_strategy: str,
 ) -> Any:
-    """Build a v3 model with the per-model imbalance strategy applied.
+    """Build a model with the per-model imbalance strategy applied.
 
-    Wraps :func:`get_model_v3` for clarity at the call site.
+    Wraps :func:`get_model` for clarity at the call site.
     """
-    return get_model_v3(
+    return get_model(
         name=model_name,
         params=params,
         random_state=seed,
@@ -219,26 +203,26 @@ def _build_v3_model(
     )
 
 
-def _fit_v3_model(
+def _fit_model(
     model: Any,
     X: np.ndarray,
     y_canonical: np.ndarray,
     model_name: str,
     imbalance_strategy: str,
 ) -> Any:
-    """Fit a v3 model with the per-model label remap and fit-kwargs dispatch.
+    """Fit a model with the per-model label remap and fit-kwargs dispatch.
 
     The flow:
     1. Remap labels for XGBoost (canonical -> XGB {0, 1, 2}); for all
        other models the labels are unchanged.
-    2. Get the fit-kwargs from the v3 dispatch (only XGBoost under
+    2. Get the fit-kwargs from the dispatch (only XGBoost under
        ``xgb_inverse`` has a non-None result; it returns
        ``{"sample_weight": 1 / class_freq(training_fold)}``).
     3. Call ``model.fit(X, y_remapped, **fit_kwargs)`` and return the
        fitted model.
     """
-    y_remapped = _remap_labels_for_model_v3(y_canonical, model_name)
-    fit_fn = get_v3_fit_kwargs_fn(model_name, imbalance_strategy)
+    y_remapped = _remap_labels_for_model(y_canonical, model_name)
+    fit_fn = get_fit_kwargs_fn(model_name, imbalance_strategy)
     fit_kwargs: Dict[str, Any] = {}
     if fit_fn is not None:
         fit_kwargs = fit_fn(X, y_canonical)  # NB: frequencies on canonical y
@@ -246,20 +230,20 @@ def _fit_v3_model(
     return model
 
 
-def _predict_v3_model(
+def _predict_model(
     model: Any,
     X: np.ndarray,
     model_name: str,
 ) -> Tuple[np.ndarray, Optional[np.ndarray]]:
-    """Predict with a v3 model and return (y_pred_canonical, y_proba)."""
+    """Predict with a model and return (y_pred_canonical, y_proba)."""
     y_pred_remapped = model.predict(X)
-    y_pred_canonical = _unremap_labels_for_model_v3(y_pred_remapped, model_name)
+    y_pred_canonical = _unremap_labels_for_model(y_pred_remapped, model_name)
     y_proba = model.predict_proba(X) if hasattr(model, "predict_proba") else None
-    y_proba = _remap_proba_columns_v3(y_proba, model_name)
+    y_proba = _remap_proba_columns(y_proba, model_name)
     return y_pred_canonical, y_proba
 
 
-def nested_cv_v3(
+def nested_cv(
     X: np.ndarray,
     y_canonical: np.ndarray,
     groups: Optional[np.ndarray],
@@ -277,7 +261,7 @@ def nested_cv_v3(
     save_models: bool = False,
     model_save_dir: Optional[Path] = None,
 ) -> pd.DataFrame | Tuple[pd.DataFrame, list]:
-    """v3 nested CV with Optuna HP search and per-model imbalance strategy.
+    """ nested CV with Optuna HP search and per-model imbalance strategy.
 
     Parameters
     ----------
@@ -291,11 +275,11 @@ def nested_cv_v3(
     outer_cv : sklearn CV splitter
         Outer CV strategy. If it accepts a ``groups`` kwarg, ``groups`` is passed.
     model_name : str
-        Model name (must be in :data:`AVAILABLE_MODELS_V3`).
+        Model name (must be in :data:`AVAILABLE_MODELS`).
     encoding : str, default "combined"
         Encoding type (used to scope the HP space).
     imbalance_strategy : str, default "none"
-        One of the v3 CLI enum values (see :data:`V3_IMBALANCE_STRATEGIES`).
+        One of the CLI enum values (see :data:`IMBALANCE_STRATEGIES`).
     inner_metric : str, default "macro_f1"
         Inner Optuna objective: one of ``"mlogloss"``, ``"accuracy"``,
         ``"macro_f1"``, ``"balanced_accuracy"``.
@@ -320,20 +304,19 @@ def nested_cv_v3(
         n_train, n_test, train_class_counts, test_class_counts.
         All label values are in canonical {-1, 0, +1} form.
 
-    Version: v3.0.0
     """
-    if model_name not in AVAILABLE_MODELS_V3:
+    if model_name not in AVAILABLE_MODELS:
         raise ValueError(
-            f"Unknown v3 model: {model_name!r}. "
-            f"Available: {list(AVAILABLE_MODELS_V3.keys())}"
+            f"Unknown model: {model_name!r}. "
+            f"Available: {list(AVAILABLE_MODELS.keys())}"
         )
-    if imbalance_strategy not in V3_IMBALANCE_STRATEGIES:
+    if imbalance_strategy not in IMBALANCE_STRATEGIES:
         raise ValueError(
-            f"Unknown v3 imbalance strategy: {imbalance_strategy!r}. "
-            f"Valid: {V3_IMBALANCE_STRATEGIES}"
+            f"Unknown imbalance strategy: {imbalance_strategy!r}. "
+            f"Valid: {IMBALANCE_STRATEGIES}"
         )
     if not OPTUNA_AVAILABLE:
-        raise ImportError("Optuna is required for v3 nested CV; install with `pip install optuna`.")
+        raise ImportError("Optuna is required for nested CV; install with `pip install optuna`.")
 
     from sklearn.model_selection import StratifiedKFold
 
@@ -352,22 +335,22 @@ def nested_cv_v3(
         fold_seed = seed + fold_idx * 100
 
         def _objective(trial):
-            params = get_hyperparameter_space_v3(model_name, trial, encoding, n_features=n_feats)
+            params = get_hyperparameter_space(model_name, trial, encoding, n_features=n_feats)
             inner_cv = StratifiedKFold(n_splits=n_inner, shuffle=True, random_state=fold_seed)
             scores: List[float] = []
             for inner_tr_idx, inner_val_idx in inner_cv.split(X_tr, y_tr_canonical):
-                m = _build_v3_model(model_name, params, fold_seed, imbalance_strategy)
+                m = _build_model(model_name, params, fold_seed, imbalance_strategy)
                 with warnings.catch_warnings():
                     warnings.simplefilter("ignore")
-                    _fit_v3_model(
+                    _fit_model(
                         m,
                         X_tr[inner_tr_idx],
                         y_tr_canonical[inner_tr_idx],
                         model_name,
                         imbalance_strategy,
                     )
-                    y_pred_canonical, y_proba = _predict_v3_model(m, X_tr[inner_val_idx], model_name)
-                score = _compute_inner_score_v3(
+                    y_pred_canonical, y_proba = _predict_model(m, X_tr[inner_val_idx], model_name)
+                score = _compute_inner_score(
                     y_tr_canonical[inner_val_idx],
                     y_pred_canonical,
                     y_proba,
@@ -383,10 +366,10 @@ def nested_cv_v3(
 
         sampler = TPESampler(seed=fold_seed)
         study = optuna.create_study(direction=direction, sampler=sampler)
-        # v3.1.1: CatBoost's C++ runtime segfaults when forked by loky/joblib.
+        # CatBoost's C++ runtime segfaults when forked by loky/joblib.
         # Force n_jobs=1 for CatBoost; CatBoost uses its own thread_count=-1
-        # for parallelism (set in the v3 model registry).
-        optuna_n_jobs = 1 if model_name in _NATIVE_THREAD_MODELS_V3 else n_jobs
+        # for parallelism (set in the model registry).
+        optuna_n_jobs = 1 if model_name in NATIVE_THREAD_MODELS else n_jobs
         study.optimize(
             _objective,
             n_trials=n_trials,
@@ -396,21 +379,21 @@ def nested_cv_v3(
         n_complete = sum(1 for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE)
         if n_complete == 0:
             raise RuntimeError(
-                f"All {len(study.trials)} Optuna trials failed for v3 {model_name}/{imbalance_strategy} "
+                f"All {len(study.trials)} Optuna trials failed for {model_name}/{imbalance_strategy} "
                 f"on fold {fold_idx}; check the per-trial warnings above for the root cause."
             )
-        best_params = get_hyperparameter_space_v3(
+        best_params = get_hyperparameter_space(
             model_name, study.best_trial, encoding, n_features=n_feats
         )
 
         # Final fit on the full outer training fold with the best HPs.
-        final_model = _build_v3_model(model_name, best_params, fold_seed, imbalance_strategy)
+        final_model = _build_model(model_name, best_params, fold_seed, imbalance_strategy)
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            _fit_v3_model(final_model, X_tr, y_tr_canonical, model_name, imbalance_strategy)
-            y_pred_canonical, y_proba = _predict_v3_model(final_model, X_te, model_name)
+            _fit_model(final_model, X_tr, y_tr_canonical, model_name, imbalance_strategy)
+            y_pred_canonical, y_proba = _predict_model(final_model, X_te, model_name)
 
-        # v3.1.2: optionally save the fitted model to disk via joblib.dump.
+        # optionally save the fitted model to disk via joblib.dump.
         model_path: Optional[str] = None
         if save_models and model_save_dir is not None:
             from joblib import dump as _joblib_dump
@@ -419,7 +402,7 @@ def nested_cv_v3(
             model_path = str(model_save_dir / model_filename)
             _joblib_dump(final_model, model_path)
 
-        metrics = compute_metrics_v3(y_te_canonical, y_pred_canonical, y_proba)
+        metrics = compute_metrics(y_te_canonical, y_pred_canonical, y_proba)
 
         rows.append({
             "fold": fold_idx,
@@ -442,7 +425,7 @@ def nested_cv_v3(
         fitted_models.append(final_model)
         if verbose:
             print(
-                f"  v3 nested_cv fold {fold_idx} | {model_name}/{imbalance_strategy} | "
+                f" nested_cv fold {fold_idx} | {model_name}/{imbalance_strategy} | "
                 f"n_train={len(y_tr_canonical)} n_test={len(y_te_canonical)} | "
                 f"macro_f1={metrics['macro_f1']:.4f} acc={metrics['accuracy']:.4f} | "
                 f"per_class_f1={[f'{x:.3f}' for x in metrics['per_class_f1']]}"
@@ -465,26 +448,26 @@ def _yield_splits(cv, X, y, groups):
 
 
 # =============================================================================
-# species_transfer_cv_v3 — v3 species-transfer CV
+# species_transfer_cv — species-transfer CV
 # =============================================================================
-# The v3 species-transfer CV mirrors v2's three-condition design:
+# The species-transfer CV mirrors 's three-condition design:
 #   1. human_only  — train on human train, test on human holdout
 #   2. mouse_only  — train on ALL mouse, test on the same human holdout
 #   3. mixed       — train on (human train + ALL mouse), test on the same human holdout
 #
 # For each (seed, outer fold, condition): run Optuna HP search on the
 # training set, then fit the best model and predict on the holdout.
-# The v3 path uses :func:`get_model_v3` and :func:`_fit_v3_model` for
+# The path uses :func:`get_model` and :func:`_fit_model` for
 # model construction and the per-model imbalance strategy.
 #
 # The output is a list of per-fold records (one per (seed, fold,
 # condition)) with the same per-class F1 / confusion matrix / HP info
-# as the v2 SpeciesTransferResult, but assembled in a simpler flat
-# DataFrame for the v3 driver.
+# as the SpeciesTransferResult, but assembled in a simpler flat
+# DataFrame for the driver.
 
 @dataclass
-class V3ConditionFoldResult:
-    """v3 per-fold result for one (seed, fold, condition)."""
+class ConditionFoldResult:
+    """ per-fold result for one (seed, fold, condition)."""
     seed: int
     fold_idx: int
     condition: str  # 'human_only', 'mouse_only', 'mixed'
@@ -504,14 +487,14 @@ class V3ConditionFoldResult:
     y_true_canonical: Optional[List[int]] = None
     y_pred_canonical: Optional[List[int]] = None
     y_proba: Optional[List[List[float]]] = None
-    # v3.1.2: the fitted model object (None unless save_models=True).
+    # the fitted model object (None unless save_models=True).
     # When save_models=True, the runner calls joblib.dump on this object
     # and stores the path in model_path.
     model: Optional[Any] = None
     model_path: Optional[str] = None
 
 
-def _train_and_evaluate_condition_v3(
+def _train_and_evaluate_condition(
     X_train: np.ndarray,
     y_train_canonical: np.ndarray,
     X_test: np.ndarray,
@@ -527,13 +510,13 @@ def _train_and_evaluate_condition_v3(
     save_models: bool = False,
     model_save_dir: Optional[Path] = None,
     model_filename_prefix: str = "",
-) -> V3ConditionFoldResult:
+) -> ConditionFoldResult:
     """Run HP search + final fit for one (seed, fold, condition).
 
-    This is the v3 workhorse for the species-transfer CV.  It mirrors
-    the v2 ``_train_and_evaluate_condition`` at
+    This is the workhorse for the species-transfer CV. It mirrors
+    the ``_train_and_evaluate_condition`` at
     [vep/training/cross_validation.py:1100-1300](vep/training/cross_validation.py:1100)
-    but uses the v3 model registry and v3 fit-kwargs dispatch.
+    but uses the model registry and fit-kwargs dispatch.
     """
     from sklearn.model_selection import StratifiedKFold
 
@@ -548,19 +531,19 @@ def _train_and_evaluate_condition_v3(
     n_feats = X_train.shape[1]
 
     def _objective(trial):
-        params = get_hyperparameter_space_v3(model_name, trial, encoding, n_features=n_feats)
+        params = get_hyperparameter_space(model_name, trial, encoding, n_features=n_feats)
         inner_cv = StratifiedKFold(n_splits=n_inner, shuffle=True, random_state=fold_seed)
         scores: List[float] = []
         for inner_tr_idx, inner_val_idx in inner_cv.split(X_train, y_train_canonical):
-            m = _build_v3_model(model_name, params, fold_seed, imbalance_strategy)
+            m = _build_model(model_name, params, fold_seed, imbalance_strategy)
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
-                _fit_v3_model(
+                _fit_model(
                     m, X_train[inner_tr_idx], y_train_canonical[inner_tr_idx],
                     model_name, imbalance_strategy,
                 )
-                y_pred_canonical, y_proba = _predict_v3_model(m, X_train[inner_val_idx], model_name)
-            score = _compute_inner_score_v3(
+                y_pred_canonical, y_proba = _predict_model(m, X_train[inner_val_idx], model_name)
+            score = _compute_inner_score(
                 y_train_canonical[inner_val_idx], y_pred_canonical, y_proba, inner_metric,
             )
             if not np.isfinite(score):
@@ -568,38 +551,38 @@ def _train_and_evaluate_condition_v3(
             scores.append(float(score))
         return float(np.mean(scores)) if scores else float("nan")
 
-    # v3.1.1: CatBoost's C++ runtime segfaults when forked by loky/joblib.
+    # CatBoost's C++ runtime segfaults when forked by loky/joblib.
     # Force n_jobs=1 for CatBoost; CatBoost uses its own thread_count=-1
-    # for parallelism (set in the v3 model registry).
-    optuna_n_jobs = 1 if model_name in _NATIVE_THREAD_MODELS_V3 else n_jobs
+    # for parallelism (set in the model registry).
+    optuna_n_jobs = 1 if model_name in NATIVE_THREAD_MODELS else n_jobs
     study.optimize(_objective, n_trials=n_trials, n_jobs=optuna_n_jobs, show_progress_bar=False)
     n_complete = sum(1 for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE)
     if n_complete == 0:
         raise RuntimeError(
-            f"All {len(study.trials)} Optuna trials failed for v3 {model_name}/{imbalance_strategy} "
+            f"All {len(study.trials)} Optuna trials failed for {model_name}/{imbalance_strategy} "
             f"on condition training set (n={len(y_train_canonical)}); check per-trial warnings."
         )
-    best_params = get_hyperparameter_space_v3(
+    best_params = get_hyperparameter_space(
         model_name, study.best_trial, encoding, n_features=n_feats,
     )
     hp_search_seconds = time.time() - t_hp_start
 
     # Final fit on the full training set with the best HPs.
     t_train_start = time.time()
-    final_model = _build_v3_model(model_name, best_params, fold_seed, imbalance_strategy)
+    final_model = _build_model(model_name, best_params, fold_seed, imbalance_strategy)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        _fit_v3_model(final_model, X_train, y_train_canonical, model_name, imbalance_strategy)
+        _fit_model(final_model, X_train, y_train_canonical, model_name, imbalance_strategy)
     train_seconds = time.time() - t_train_start
 
     # Predict on the test set.
     t_predict_start = time.time()
-    y_pred_canonical, y_proba = _predict_v3_model(final_model, X_test, model_name)
+    y_pred_canonical, y_proba = _predict_model(final_model, X_test, model_name)
     predict_seconds = time.time() - t_predict_start
 
-    metrics = compute_metrics_v3(y_test_canonical, y_pred_canonical, y_proba)
+    metrics = compute_metrics(y_test_canonical, y_pred_canonical, y_proba)
 
-    # v3.1.2: optionally save the fitted model to disk via joblib.dump.
+    # optionally save the fitted model to disk via joblib.dump.
     model_path: Optional[str] = None
     if save_models and model_save_dir is not None:
         from joblib import dump as _joblib_dump
@@ -611,7 +594,7 @@ def _train_and_evaluate_condition_v3(
         model_path = str(model_save_dir / model_filename)
         _joblib_dump(final_model, model_path)
 
-    return V3ConditionFoldResult(
+    return ConditionFoldResult(
         seed=seed,
         fold_idx=-1,  # set by caller
         condition="",  # set by caller
@@ -636,7 +619,7 @@ def _train_and_evaluate_condition_v3(
     )
 
 
-def species_transfer_cv_v3(
+def species_transfer_cv(
     X: np.ndarray,
     y_canonical: np.ndarray,
     species: np.ndarray,
@@ -654,8 +637,8 @@ def species_transfer_cv_v3(
     save_models: bool = False,
     model_save_dir: Optional[Path] = None,
     verbose: bool = False,
-) -> List[V3ConditionFoldResult]:
-    """v3 species-transfer CV — three conditions, shared human test fold.
+) -> List[ConditionFoldResult]:
+    """ species-transfer CV — three conditions, shared human test fold.
 
     Parameters
     ----------
@@ -663,7 +646,7 @@ def species_transfer_cv_v3(
         Feature matrix, canonical {-1, 0, +1} labels, and per-row
         species ('human' or 'mouse').
     model_name : str
-        Model name (must be in :data:`AVAILABLE_MODELS_V3`).
+        Model name (must be in :data:`AVAILABLE_MODELS`).
     encoding : str, default "combined"
         Encoding type (used to scope the HP space).
     dataset_name : str, default "unknown"
@@ -679,7 +662,7 @@ def species_transfer_cv_v3(
     n_jobs : int, default 1
         Optuna trials in parallel.
     imbalance_strategy : str, default "none"
-        One of the v3 CLI enum values.
+        One of the CLI enum values.
     inner_metric : str, default "macro_f1"
         Inner Optuna objective.
     verbose : bool, default False
@@ -687,7 +670,7 @@ def species_transfer_cv_v3(
 
     Returns
     -------
-    list of V3ConditionFoldResult
+    list of ConditionFoldResult
         Per (seed, fold, condition) results, in the order
         [(seed=42, fold=0, cond='human_only'),
          (seed=42, fold=0, cond='mouse_only'),
@@ -695,7 +678,6 @@ def species_transfer_cv_v3(
          (seed=42, fold=1, cond='human_only'),
          ...]
 
-    Version: v3.1.0
     """
     from sklearn.model_selection import StratifiedGroupKFold
 
@@ -711,33 +693,28 @@ def species_transfer_cv_v3(
 
     if verbose:
         print(
-            f"v3 species_transfer_cv: model={model_name} encoding={encoding} "
+            f" species_transfer_cv: model={model_name} encoding={encoding} "
             f"imbalance={imbalance_strategy} | n_human={n_human} n_mouse={n_mouse} | "
             f"seeds={seeds}"
         )
 
-    # Build a position-level group key for the human rows (so the
-    # v3 path uses the same group-aware outer CV as v2).
-    # NOTE: this requires the position group key to be passed in via
-    # the runner.  In v3.0.0, if the position group key is not
-    # available, we fall back to plain StratifiedKFold.
-    # (The v3 driver is responsible for computing the group key from
-    # the curated DataFrame; see scripts/experiments/run_comparison_v3.py.)
+    # The outer CV is group-aware when the caller supplies a position-level
+    # group key; without one it falls back to plain StratifiedKFold.
+    # (The driver is responsible for computing the group key from
+    # the curated DataFrame; see scripts/experiments/run_comparison.py.)
 
-    results: List[V3ConditionFoldResult] = []
+    results: List[ConditionFoldResult] = []
 
     for seed in seeds:
         if verbose:
-            print(f"\n--- v3 seed {seed} ---")
-        # v3.1.0: choose the outer CV splitter based on whether the
-        # runner passed a groups= array.
-        #   - groups is None (v3.0.0 default): plain StratifiedKFold on
-        #     the human rows (matches the v2 v-actual per the AI's
-        #     report §3.5).
-        #   - groups is provided (v3.1.0+): StratifiedGroupKFold with
+            print(f"\n--- seed {seed} ---")
+        # Choose the outer CV splitter from whether the runner passed a
+        # groups= array.
+        #   - groups is None: plain StratifiedKFold on the human rows.
+        #   - groups is provided: StratifiedGroupKFold with
         #     groups=groups[human_mask] (the human-row subset of the
         #     group key).  This prevents position-level leakage between
-        #     train and test folds (the v2 ablation E1 finding: -4.68
+        # train and test folds (the ablation E1 finding: -4.68
         #     pp on XGBoost/combined/curated).
         from sklearn.model_selection import StratifiedKFold, StratifiedGroupKFold
         if groups is not None:
@@ -754,7 +731,7 @@ def species_transfer_cv_v3(
             y_human_te = y_human[human_te_idx]
 
             # Condition 1: human_only — train on human train, test on human holdout.
-            res_h = _train_and_evaluate_condition_v3(
+            res_h = _train_and_evaluate_condition(
                 X_train=X_human_tr, y_train_canonical=y_human_tr,
                 X_test=X_human_te, y_test_canonical=y_human_te,
                 model_name=model_name, encoding=encoding,
@@ -770,7 +747,7 @@ def species_transfer_cv_v3(
             results.append(res_h)
 
             # Condition 2: mouse_only — train on ALL mouse, test on the same human holdout.
-            res_m = _train_and_evaluate_condition_v3(
+            res_m = _train_and_evaluate_condition(
                 X_train=X_mouse, y_train_canonical=y_mouse,
                 X_test=X_human_te, y_test_canonical=y_human_te,
                 model_name=model_name, encoding=encoding,
@@ -788,7 +765,7 @@ def species_transfer_cv_v3(
             # Condition 3: mixed — train on (human train + ALL mouse), test on the same human holdout.
             X_mixed = np.vstack([X_human_tr, X_mouse])
             y_mixed = np.concatenate([y_human_tr, y_mouse])
-            res_x = _train_and_evaluate_condition_v3(
+            res_x = _train_and_evaluate_condition(
                 X_train=X_mixed, y_train_canonical=y_mixed,
                 X_test=X_human_te, y_test_canonical=y_human_te,
                 model_name=model_name, encoding=encoding,

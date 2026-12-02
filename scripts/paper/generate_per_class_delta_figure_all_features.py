@@ -28,7 +28,7 @@ import numpy as np
 
 # ── Paths ─────────────────────────────────────────────────────────────
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
-OUTPUT_DIR = PROJECT_ROOT / "paper" / "figures" / "v3"
+OUTPUT_DIR = PROJECT_ROOT / "paper" / "figures" / ""
 
 # ── PDB selection (set via --pdb or default) ──────────────────────────
 PDB_ID = "6BQN"  # default, overridden by argparse

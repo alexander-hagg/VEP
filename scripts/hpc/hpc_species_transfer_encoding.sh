@@ -1,31 +1,31 @@
 #!/bin/bash
 #SBATCH --job-name=VEP-species-encoding-v3
-#SBATCH --output=logs/vep_species_encoding_v3_%j.out
-#SBATCH --error=logs/vep_species_encoding_v3_%j.err
+#SBATCH --output=logs/vep_species_encoding_%j.out
+#SBATCH --error=logs/vep_species_encoding_%j.err
 #SBATCH --nodes=1
 #SBATCH --ntasks-per-node=16
 #SBATCH --time=72:00:00
 #SBATCH --mem=64G
 #SBATCH --partition=hpc
 
-# v3 HPC species-transfer per-encoding wrapper.
+# HPC species-transfer per-encoding wrapper.
 # Runs 1 encoding for a given PDB — enables fine-grained parallelism
 # across the 4 encodings instead of running them all in one job.
 #
 # Usage:
-#   sbatch --export=PDB_ID=6BQN,ENCODING=ordinal   scripts/hpc/hpc_species_transfer_v3_encoding.sh
-#   sbatch --export=PDB_ID=6WTH,ENCODING=onehot    scripts/hpc/hpc_species_transfer_v3_encoding.sh
-#   sbatch --export=PDB_ID=6WTH_6BQN,ENCODING=fullseq scripts/hpc/hpc_species_transfer_v3_encoding.sh
+#   sbatch --export=PDB_ID=6BQN,ENCODING=ordinal   scripts/hpc/hpc_species_transfer_encoding.sh
+#   sbatch --export=PDB_ID=6WTH,ENCODING=onehot    scripts/hpc/hpc_species_transfer_encoding.sh
+#   sbatch --export=PDB_ID=6WTH_6BQN,ENCODING=fullseq scripts/hpc/hpc_species_transfer_encoding.sh
 #
 # Required env vars:
 #   PDB_ID     — PDB identifier (6BQN, 6WTH, or 6WTH_6BQN)
 #   ENCODING   — single encoding (ordinal, onehot, fullseq, or combined)
 #
 # Optional env vars (with defaults):
-#   V3_IMBALANCE   = cost_sensitive
-#   V3_TAG         = v3_hpc_species_ssp_${ENCODING}
-#   V3_SEEDS       = "42 43 44 45 46 123 456 789 1011 2024"
-#   V3_SAVE_MODELS = false
+#   IMBALANCE   = cost_sensitive
+#   RUN_TAG         = v3_hpc_species_ssp_${ENCODING}
+#   SEEDS       = "42 43 44 45 46 123 456 789 1011 2024"
+#   SAVE_MODELS = false
 
 set -euo pipefail
 
@@ -50,13 +50,13 @@ case "$ENCODING" in
 esac
 
 # ---- Optional env vars with defaults ----------------------------------------
-V3_IMBALANCE=${V3_IMBALANCE:-cost_sensitive}
-V3_TAG=${V3_TAG:-v3_hpc_species_ssp_${ENCODING}}
-V3_SEEDS=${V3_SEEDS:-""}
-V3_SAVE_MODELS=${V3_SAVE_MODELS:-false}
+IMBALANCE=${IMBALANCE:-cost_sensitive}
+RUN_TAG=${RUN_TAG:-v3_hpc_species_ssp_${ENCODING}}
+SEEDS=${SEEDS:-""}
+SAVE_MODELS=${SAVE_MODELS:-false}
 
 # If no seeds provided, generate random seeds.
-if [[ -z "${V3_SEEDS}" ]]; then
+if [[ -z "${SEEDS}" ]]; then
     RANDOM_SEEDS=""
     for i in $(seq 1 50); do
         RANDOM_SEED=$(( RANDOM % 100000 + 1 ))
@@ -66,7 +66,7 @@ if [[ -z "${V3_SEEDS}" ]]; then
             RANDOM_SEEDS="${RANDOM_SEEDS} ${RANDOM_SEED}"
         fi
     done
-    V3_SEEDS="${RANDOM_SEEDS}"
+    SEEDS="${RANDOM_SEEDS}"
 fi
 
 # ---- Setup ------------------------------------------------------------------
@@ -78,34 +78,34 @@ cd "${SLURM_SUBMIT_DIR}" || exit 1
     echo "ERROR: data/2026-07-14_VEP_Revised_Data_KL.csv not found"; exit 1; }
 
 echo "=========================================="
-echo "v3 Species Transfer per-encoding — $PDB_ID / $ENCODING"
-echo "Output: results/zooimprovement_hpc_v3/species_transfer/$PDB_ID/$V3_TAG/"
-echo "Imbalance: $V3_IMBALANCE  Seeds: $V3_SEEDS  Tag: $V3_TAG"
+echo "Species Transfer per-encoding — $PDB_ID / $ENCODING"
+echo "Output: results/zooimprovement_hpc_v3/species_transfer/$PDB_ID/$RUN_TAG/"
+echo "Imbalance: $IMBALANCE  Seeds: $SEEDS  Tag: $RUN_TAG"
 echo "Encoding: $ENCODING"
 echo "Start:  $(date)"
 echo "=========================================="
 
 # ---- Run --------------------------------------------------------------------
-python scripts/experiments/run_comparison_v3.py \
+python scripts/experiments/run_comparison.py \
     --models logistic_regression svm_rbf svm_linear random_forest lightgbm knn mlp gaussian_nb xgboost catboost \
     --encodings "$ENCODING" \
     --data-sources curated \
     --outer-folds 5 --inner-folds 3 --n-trials 250 \
     --n-jobs 14 --verbose 1 \
     --cv-splitter position_ssp \
-    --imbalance "$V3_IMBALANCE" \
+    --imbalance "$IMBALANCE" \
     --optuna-objective macro_f1 \
     --per-class-report \
-    --seeds $V3_SEEDS \
+    --seeds $SEEDS \
     --save-models \
-    --tag "$V3_TAG"
+    --tag "$RUN_TAG"
 
 EXIT_CODE=$?
 
 # ---- Post-run: feature importance -------------------------------------------
 if [ $EXIT_CODE -eq 0 ]; then
-    python scripts/experiments/compute_feature_importance_perfold_v3.py \
-        --output-dir "results/zooimprovement_hpc_v3/species_transfer/$PDB_ID/$V3_TAG"
+    python scripts/experiments/summarise_per_class.py \
+        --output-dir "results/zooimprovement_hpc_v3/species_transfer/$PDB_ID/$RUN_TAG"
 fi
 
 echo "End: $(date) — exit=$EXIT_CODE"

@@ -1,18 +1,11 @@
 """
-vep.training.v3.model_registry — v3 model registry with the per-model
-class-imbalance strategy applied.
+vep.training.model_registry — the model zoo and its class-imbalance strategies.
 
-This module is the v3 counterpart to
-[vep/models/registry.py](../../models/registry.py:1).  The v3 registry
-inherits the v2 model zoo and HP spaces (the v3 fix is in the
-*constructor*, not the HPs), but applies the v3 per-model weighting
-strategy on top via the :func:`get_model_v3` dispatch.
-
-The v3 per-model strategy table (verbatim from ``plans/v3_class_imbalance.md``
-§2 — the AI's report §2):
+Ten classifiers, each paired with the imbalance strategy its ``fit`` interface
+can actually apply:
 
 ============== ===================== ================== ===================
-Model class    v3 Strategy            Constructor        Fit kwargs
+Model class    Strategy              Constructor        Fit kwargs
 ============== ===================== ================== ===================
 LR             Cost-Sensitive         class_weight=...  none
 SVM-RBF        Cost-Sensitive         class_weight=...  none
@@ -26,25 +19,25 @@ XGBoost        Pipeline Weighting     bare constructor  sample_weight=1/cf
 CatBoost       Cost-Sensitive         auto_class_wts... none
 ============== ===================== ================== ===================
 
-The ``--imbalance`` CLI flag (one of ``none``, ``cost_sensitive``, ``ros``,
-``brfc``, ``xgb_inverse``) controls which v3 strategy is applied on top
-of the bare model:
+The ``--imbalance`` flag (one of ``none``, ``cost_sensitive``, ``ros``,
+``brfc``, ``xgb_inverse``) selects which strategy is applied on top of the
+bare estimator:
 
-* ``none``           — all 10 models unweighted (v1 baseline).
-* ``cost_sensitive`` — apply constructor-level class_weight to the
-                       models that support it (LR, SVM-RBF, SVM-Linear,
-                       LightGBM, CatBoost).  The other 5 models stay
+* ``none``           — no model is weighted.
+* ``cost_sensitive`` — constructor-level class_weight for the five models
+                       that support it; the other five stay unweighted.
+* ``ros``            — KNN, MLP and GaussianNB wrapped in an imblearn
+                       Pipeline with RandomOverSampler; the other seven stay
                        unweighted.
-* ``ros``            — wrap KNN, MLP, GNB in an imblearn Pipeline with
-                       RandomOverSampler.  The other 7 models stay
+* ``brfc``           — RandomForestClassifier replaced by
+                       BalancedRandomForestClassifier; the other nine stay
                        unweighted.
-* ``brfc``           — swap RandomForestClassifier for
-                       BalancedRandomForestClassifier.  The other 9
-                       models stay unweighted.
-* ``xgb_inverse``    — pass sample_weight=1/class_freq to XGBoost's fit.
-                       The other 9 models stay unweighted.
+* ``xgb_inverse``    — ``sample_weight=1/class_freq`` passed to XGBoost's
+                       ``fit``; the other nine stay unweighted.
 
-Version: v3.0.0  (created 2026-06-16; v1 of the v3 subpackage).
+No model receives two mechanisms at once: :data:`STRATEGY_PARTICIPATION`
+records which strategies each model takes part in, and the tests assert that
+the constructor override and the fit kwargs never both act.
 """
 
 from __future__ import annotations
@@ -63,7 +56,7 @@ from sklearn.neural_network import MLPClassifier
 from sklearn.naive_bayes import GaussianNB
 import lightgbm as lgb
 
-# ── optional: imblearn for the v3 resampling / ensemble strategies ─────────
+# ── optional: imblearn for the resampling / ensemble strategies ─────────
 try:
     from imblearn.ensemble import BalancedRandomForestClassifier
     IMBLEARN_AVAILABLE = True
@@ -79,39 +72,40 @@ except ImportError:  # pragma: no cover
     XGBOOST_AVAILABLE = False
     xgb = None  # type: ignore[assignment]
 
-# ── optional: catboost (uses the v2 wrapper for sklearn 1.6+ compat) ──────
+# ── optional: catboost (wrapped below for sklearn 1.6+ compatibility) ───
 try:
-    from catboost import CatBoostClassifier as _CatBoostClassifier
+    from catboost import CatBoostClassifier as _CatBoostBase
     CATBOOST_AVAILABLE = True
 except ImportError:  # pragma: no cover
     CATBOOST_AVAILABLE = False
-    _CatBoostClassifier = None  # type: ignore[assignment]
+    _CatBoostBase = None  # type: ignore[assignment]
 
-# ── v3 subpackage imports ──────────────────────────────────────────────────
-from vep.training.v3.pipelines import (
-    IMBLEARN_AVAILABLE as _V3_IMBLEARN_AVAILABLE,
-    get_gnb_v3_pipeline,
-    get_knn_v3_pipeline,
-    get_mlp_v3_pipeline,
+# ── subpackage imports ──────────────────────────────────────────────────
+from vep.training.pipelines import (
+    IMBLEARN_AVAILABLE as IMBLEARN_AVAILABLE,
+    get_gnb_pipeline,
+    get_knn_pipeline,
+    get_mlp_pipeline,
 )
 
 
 # =============================================================================
-# CatBoost sklearn-1.6+ wrapper (mirrors vep.models.registry.CatBoostClassifier)
+# CatBoost sklearn-1.6+ wrapper
 # =============================================================================
-# We re-implement the wrapper here (instead of importing the v2 one) to keep
-# the v3 subpackage 100% self-contained — the v3 path never imports from
-# ``vep.models.registry``.  The wrapper is byte-for-byte identical to the
-# v2 wrapper at [vep/models/registry.py:48-164](vep/models/registry.py:48).
+# CatBoost's own sklearn interface does not accept ``random_state`` in the
+# versions used here; this wrapper maps the scikit-learn conventions onto the
+# native ``random_seed`` argument and exposes ``classes_``/``predict_proba``
+# like any other classifier in the registry.
 
 if CATBOOST_AVAILABLE:
     from sklearn.base import BaseEstimator, ClassifierMixin
 
-    class _V3CatBoostClassifier(BaseEstimator, ClassifierMixin):
-        """v3 CatBoost wrapper — mirror of vep.models.registry.CatBoostClassifier.
+    class _CatBoostClassifier(BaseEstimator, ClassifierMixin):
+        """Scikit-learn compatible CatBoost classifier.
 
-        Same sklearn-1.6+ compat fix; same ``auto_class_weights`` support
-        (the v3 ``cost_sensitive`` strategy passes ``auto_class_weights='Balanced'``).
+        Adapts the constructor arguments (``random_state`` → ``random_seed``)
+        and supports ``auto_class_weights='Balanced'`` for the
+        ``cost_sensitive`` strategy.
         """
 
         def __init__(
@@ -171,7 +165,7 @@ if CATBOOST_AVAILABLE:
             return params
 
         def fit(self, X, y, **kwargs):
-            self._model = _CatBoostClassifier(**self._get_catboost_params())
+            self._model = _CatBoostBase(**self._get_catboost_params())
             self._model.fit(X, y, **kwargs)
             return self
 
@@ -214,25 +208,25 @@ if CATBOOST_AVAILABLE:
 
 
 # =============================================================================
-# ModelConfigV3
+# ModelConfig
 # =============================================================================
 
 @dataclass
-class ModelConfigV3:
-    """v3 model configuration.
+class ModelConfig:
+    """One model's configuration.
 
-    Mirrors the v2 :class:`vep.models.registry.ModelConfig` (see
-    [vep/models/registry.py:224-238](vep/models/registry.py:224)) with
-    two v3-specific extensions:
+    :class:`ModelConfig` pairs a scikit-learn compatible estimator with the
+    class-imbalance strategy it participates in and, where the strategy needs
+    it, a constructor factory:
 
-    * ``v3_strategies``: a list of v3 imbalance strategies this model
-      participates in (one of the v3 CLI enum values).  See
-      :data:`V3_STRATEGY_PARTICIPATION` for the full mapping.
-    * ``factory_v3``: an optional factory callable that takes
-      ``(**params, imbalance_strategy)`` and returns the v3-configured
-      model.  When set, :func:`get_model_v3` calls this factory instead
-      of the default ``model_class(**params)`` constructor.  Used by
-      KNN / MLP / GNB (imblearn Pipeline) and RF (BRFC under
+    * ``strategies``: the imbalance strategies this model participates in
+      (values from ``--imbalance``). See :data:`STRATEGY_PARTICIPATION` for the
+      full mapping.
+    * ``factory``: an optional callable taking
+      ``(**params, imbalance_strategy)`` and returning the configured model.
+      When set, :func:`get_model` calls it instead of the default
+      ``model_class(**params)`` constructor. Used by KNN, MLP and GaussianNB
+      (imblearn Pipeline) and by RandomForest (BRFC under
       ``--imbalance brfc``).
     """
     name: str
@@ -241,22 +235,22 @@ class ModelConfigV3:
     default_params: dict = field(default_factory=dict)
     requires_scaling: bool = True
     n_jobs_param: Optional[str] = "n_jobs"
-    # v3-specific fields
-    v3_strategies: tuple = ()  # tuple of v3 strategy names this model participates in
-    factory_v3: Optional[Callable[..., Any]] = None  # v3 factory: (**params, imbalance_strategy) -> model
+    # imbalance wiring
+    strategies: tuple = ()  # strategy names this model participates in
+    factory: Optional[Callable[..., Any]] = None  # (**params, imbalance_strategy) -> model
 
 
 # =============================================================================
-# v3 strategy participation map
+# strategy participation map
 # =============================================================================
-# For each v3 CLI imbalance strategy, which models are "active" (i.e.
-# receive the v3 weighting treatment).  Inactive models stay unweighted
+# For each CLI imbalance strategy, which models are "active" (i.e.
+# receive the weighting treatment). Inactive models stay unweighted
 # under that strategy.
 #
-# This mirrors the v3 dispatch table in ``plans/v3_class_imbalance.md`` §4.1.
+# This mirrors the dispatch table in the model registry above.
 
-V3_STRATEGY_PARTICIPATION: Dict[str, Dict[str, Any]] = {
-    # ── none: no model receives v3 weighting ──
+STRATEGY_PARTICIPATION: Dict[str, Dict[str, Any]] = {
+    # ── none: no model receives weighting ──
     "none": {},
 
     # ── cost_sensitive: constructor-level class_weight for the 5 models
@@ -295,8 +289,8 @@ V3_STRATEGY_PARTICIPATION: Dict[str, Dict[str, Any]] = {
     },
 }
 
-# The set of all valid v3 CLI imbalance strategies.
-V3_IMBALANCE_STRATEGIES: tuple = (
+# The set of all valid CLI imbalance strategies.
+IMBALANCE_STRATEGIES: tuple = (
     "none",
     "cost_sensitive",
     "ros",
@@ -305,8 +299,8 @@ V3_IMBALANCE_STRATEGIES: tuple = (
 )
 
 
-def get_v3_param_override(imbalance_strategy: str, model_name: str) -> Optional[Dict[str, Any]]:
-    """Return the per-model v3 constructor param override for a given strategy.
+def get_param_override(imbalance_strategy: str, model_name: str) -> Optional[Dict[str, Any]]:
+    """Return the per-model constructor param override for a given strategy.
 
     Returns
     -------
@@ -317,28 +311,28 @@ def get_v3_param_override(imbalance_strategy: str, model_name: str) -> Optional[
           (the dict is merged into ``default_params`` before
           constructing the model).  For ``ros`` and ``brfc``, the
           return value is a *signal string* (e.g. ``"use_pipeline"``,
-          ``"use_brfc"``) that :func:`get_model_v3` interprets by
+          ``"use_brfc"``) that :func:`get_model` interprets by
           switching the factory.
     """
-    if imbalance_strategy not in V3_STRATEGY_PARTICIPATION:
+    if imbalance_strategy not in STRATEGY_PARTICIPATION:
         raise ValueError(
-            f"Unknown v3 imbalance strategy: {imbalance_strategy!r}. "
-            f"Valid: {V3_IMBALANCE_STRATEGIES}"
+            f"Unknown imbalance strategy: {imbalance_strategy!r}. "
+            f"Valid: {IMBALANCE_STRATEGIES}"
         )
-    return V3_STRATEGY_PARTICIPATION[imbalance_strategy].get(model_name, None)
+    return STRATEGY_PARTICIPATION[imbalance_strategy].get(model_name, None)
 
 
 # =============================================================================
-# Per-model v3 factory overrides
+# Per-model factory overrides
 # =============================================================================
-# Some v3 strategies require a different *factory* (not just a param
+# Some strategies require a different *factory* (not just a param
 # override): KNN/MLP/GNB need an imblearn Pipeline under ``--imbalance
 # ros``; RF needs BalancedRandomForestClassifier under ``--imbalance
-# brfc``.  These factories are the bridge between the v3 strategy
-# dispatch and the v3 model registry.
+# brfc``. These factories are the bridge between the strategy
+# dispatch and the model registry.
 
-def _knn_factory_v3(**params) -> Any:
-    """v3 KNN factory: bare KNeighborsClassifier (cost_sensitive) or imblearn Pipeline (ros)."""
+def _knn_factory(**params) -> Any:
+    """ KNN factory: bare KNeighborsClassifier (cost_sensitive) or imblearn Pipeline (ros)."""
     imbalance_strategy = params.pop("imbalance_strategy", "none")
     knn_params = {
         "n_neighbors": params.get("n_neighbors", 5),
@@ -348,7 +342,7 @@ def _knn_factory_v3(**params) -> Any:
     }
     if imbalance_strategy == "ros":
         # KNN/MLP/GNB get the imblearn Pipeline under ``ros``.
-        return get_knn_v3_pipeline(
+        return get_knn_pipeline(
             seed=params.get("random_state", 42),
             n_neighbors=knn_params["n_neighbors"],
             weights=knn_params["weights"],
@@ -358,8 +352,8 @@ def _knn_factory_v3(**params) -> Any:
     return KNeighborsClassifier(**knn_params)
 
 
-def _mlp_factory_v3(**params) -> Any:
-    """v3 MLP factory: bare MLPClassifier (cost_sensitive) or imblearn Pipeline (ros)."""
+def _mlp_factory(**params) -> Any:
+    """ MLP factory: bare MLPClassifier (cost_sensitive) or imblearn Pipeline (ros)."""
     imbalance_strategy = params.pop("imbalance_strategy", "none")
     mlp_params = {
         "hidden_layer_sizes": params.get("hidden_layer_sizes", (16,)),
@@ -374,7 +368,7 @@ def _mlp_factory_v3(**params) -> Any:
         "random_state": params.get("random_state", 42),
     }
     if imbalance_strategy == "ros":
-        return get_mlp_v3_pipeline(
+        return get_mlp_pipeline(
             seed=mlp_params["random_state"],
             hidden_layer_sizes=mlp_params["hidden_layer_sizes"],
             activation=mlp_params["activation"],
@@ -387,20 +381,20 @@ def _mlp_factory_v3(**params) -> Any:
     return MLPClassifier(**mlp_params)
 
 
-def _gnb_factory_v3(**params) -> Any:
-    """v3 GNB factory: bare GaussianNB (cost_sensitive) or imblearn Pipeline (ros)."""
+def _gnb_factory(**params) -> Any:
+    """ GNB factory: bare GaussianNB (cost_sensitive) or imblearn Pipeline (ros)."""
     imbalance_strategy = params.pop("imbalance_strategy", "none")
     gnb_params = {"var_smoothing": params.get("var_smoothing", 1e-9)}
     if imbalance_strategy == "ros":
-        return get_gnb_v3_pipeline(
+        return get_gnb_pipeline(
             seed=params.get("random_state", 42),
             var_smoothing=gnb_params["var_smoothing"],
         )
     return GaussianNB(**gnb_params)
 
 
-def _rf_factory_v3(**params) -> Any:
-    """v3 RF factory: bare RandomForestClassifier (cost_sensitive) or BRFC (brfc)."""
+def _rf_factory(**params) -> Any:
+    """ RF factory: bare RandomForestClassifier (cost_sensitive) or BRFC (brfc)."""
     imbalance_strategy = params.pop("imbalance_strategy", "none")
     rf_params = {
         "n_estimators": params.get("n_estimators", 100),
@@ -410,7 +404,7 @@ def _rf_factory_v3(**params) -> Any:
     if imbalance_strategy == "brfc":
         if not IMBLEARN_AVAILABLE:
             raise ImportError(
-                "imblearn is not installed; the v3 'brfc' strategy requires it. "
+                "imblearn is not installed; the 'brfc' strategy requires it. "
                 "Install with:  pip install imbalanced-learn"
             )
         return BalancedRandomForestClassifier(
@@ -422,16 +416,16 @@ def _rf_factory_v3(**params) -> Any:
 
 
 # =============================================================================
-# AVAILABLE_MODELS_V3
+# AVAILABLE_MODELS
 # =============================================================================
-# The 10-model v3 zoo, mirroring v2's AVAILABLE_MODELS but with v3 defaults
-# (unweighted, no class_weight) so the v3 path is unweighted by default
+# The 10-model zoo, mirroring 's AVAILABLE_MODELS but with defaults
+# (unweighted, no class_weight) so the path is unweighted by default
 # and the CLI ``--imbalance`` flag applies the right weighting on top.
 
-AVAILABLE_MODELS_V3: Dict[str, ModelConfigV3] = {
-    "logistic_regression": ModelConfigV3(
+AVAILABLE_MODELS: Dict[str, ModelConfig] = {
+    "logistic_regression": ModelConfig(
         name="logistic_regression",
-        display_name="Logistic Regression (v3)",
+        display_name="Logistic Regression ()",
         model_class=LogisticRegression,
         default_params={
             "max_iter": 1000,
@@ -440,12 +434,12 @@ AVAILABLE_MODELS_V3: Dict[str, ModelConfigV3] = {
         },
         requires_scaling=True,
         n_jobs_param="n_jobs",
-        # v3: participates in ``cost_sensitive`` (the CLI flag adds class_weight).
-        v3_strategies=("cost_sensitive", "none"),
+        # : participates in ``cost_sensitive`` (the CLI flag adds class_weight).
+        strategies=("cost_sensitive", "none"),
     ),
-    "svm_rbf": ModelConfigV3(
+    "svm_rbf": ModelConfig(
         name="svm_rbf",
-        display_name="SVM (RBF) (v3)",
+        display_name="SVM (RBF) ()",
         model_class=SVC,
         default_params={
             "kernel": "rbf",
@@ -455,11 +449,11 @@ AVAILABLE_MODELS_V3: Dict[str, ModelConfigV3] = {
         },
         requires_scaling=True,
         n_jobs_param=None,  # SVC has no n_jobs
-        v3_strategies=("cost_sensitive", "none"),
+        strategies=("cost_sensitive", "none"),
     ),
-    "svm_linear": ModelConfigV3(
+    "svm_linear": ModelConfig(
         name="svm_linear",
-        display_name="SVM (Linear) (v3)",
+        display_name="SVM (Linear) ()",
         model_class=SVC,
         default_params={
             "kernel": "linear",
@@ -469,11 +463,11 @@ AVAILABLE_MODELS_V3: Dict[str, ModelConfigV3] = {
         },
         requires_scaling=True,
         n_jobs_param=None,
-        v3_strategies=("cost_sensitive", "none"),
+        strategies=("cost_sensitive", "none"),
     ),
-    "random_forest": ModelConfigV3(
+    "random_forest": ModelConfig(
         name="random_forest",
-        display_name="Random Forest (v3)",
+        display_name="Random Forest ()",
         model_class=RandomForestClassifier,
         default_params={
             "n_estimators": 100,
@@ -482,13 +476,13 @@ AVAILABLE_MODELS_V3: Dict[str, ModelConfigV3] = {
         },
         requires_scaling=False,
         n_jobs_param="n_jobs",
-        # v3: participates in ``brfc`` (swaps in BalancedRandomForestClassifier).
-        v3_strategies=("brfc", "none"),
-        factory_v3=_rf_factory_v3,
+        # : participates in ``brfc`` (swaps in BalancedRandomForestClassifier).
+        strategies=("brfc", "none"),
+        factory=_rf_factory,
     ),
-    "lightgbm": ModelConfigV3(
+    "lightgbm": ModelConfig(
         name="lightgbm",
-        display_name="LightGBM (v3)",
+        display_name="LightGBM ()",
         model_class=lgb.LGBMClassifier,
         default_params={
             "n_estimators": 100,
@@ -498,11 +492,11 @@ AVAILABLE_MODELS_V3: Dict[str, ModelConfigV3] = {
         },
         requires_scaling=False,
         n_jobs_param="n_jobs",
-        v3_strategies=("cost_sensitive", "none"),
+        strategies=("cost_sensitive", "none"),
     ),
-    "knn": ModelConfigV3(
+    "knn": ModelConfig(
         name="knn",
-        display_name="KNN (v3)",
+        display_name="KNN ()",
         model_class=KNeighborsClassifier,
         default_params={
             "n_neighbors": 5,
@@ -511,15 +505,15 @@ AVAILABLE_MODELS_V3: Dict[str, ModelConfigV3] = {
         },
         requires_scaling=True,
         n_jobs_param="n_jobs",
-        # v3: KNN's factory returns the imblearn Pipeline under ``ros``
+        # : KNN's factory returns the imblearn Pipeline under ``ros``
         # and the bare classifier under all other strategies.  The bare
-        # classifier is the v3 default (KNN has no class_weight).
-        v3_strategies=("ros", "none"),
-        factory_v3=_knn_factory_v3,
+        # classifier is the default (KNN has no class_weight).
+        strategies=("ros", "none"),
+        factory=_knn_factory,
     ),
-    "mlp": ModelConfigV3(
+    "mlp": ModelConfig(
         name="mlp",
-        display_name="MLP (v3)",
+        display_name="MLP ()",
         model_class=MLPClassifier,
         default_params={
             "hidden_layer_sizes": (16,),
@@ -535,32 +529,32 @@ AVAILABLE_MODELS_V3: Dict[str, ModelConfigV3] = {
         },
         requires_scaling=True,
         n_jobs_param=None,  # MLPClassifier has no n_jobs
-        # v3: MLP's factory returns the imblearn Pipeline under ``ros``
+        # : MLP's factory returns the imblearn Pipeline under ``ros``
         # and the bare classifier under all other strategies.  The bare
-        # classifier is the v3 default (MLP has no class_weight in the
-        # v3 constructor; the v3 ROS path is the explicit weighting).
-        v3_strategies=("ros", "none"),
-        factory_v3=_mlp_factory_v3,
+        # classifier is the default (MLP has no class_weight in the
+        # constructor; the ROS path is the explicit weighting).
+        strategies=("ros", "none"),
+        factory=_mlp_factory,
     ),
-    "gaussian_nb": ModelConfigV3(
+    "gaussian_nb": ModelConfig(
         name="gaussian_nb",
-        display_name="GaussianNB (v3)",
+        display_name="GaussianNB ()",
         model_class=GaussianNB,
         default_params={"var_smoothing": 1e-9},
         requires_scaling=False,
         n_jobs_param=None,
-        # v3: GNB's factory returns the imblearn Pipeline under ``ros``
+        # : GNB's factory returns the imblearn Pipeline under ``ros``
         # and the bare classifier under all other strategies.
-        v3_strategies=("ros", "none"),
-        factory_v3=_gnb_factory_v3,
+        strategies=("ros", "none"),
+        factory=_gnb_factory,
     ),
 }
 
 # Conditionally add XGBoost
 if XGBOOST_AVAILABLE:
-    AVAILABLE_MODELS_V3["xgboost"] = ModelConfigV3(
+    AVAILABLE_MODELS["xgboost"] = ModelConfig(
         name="xgboost",
-        display_name="XGBoost (v3)",
+        display_name="XGBoost ()",
         model_class=xgb.XGBClassifier,
         default_params={
             "n_estimators": 100,
@@ -571,18 +565,18 @@ if XGBOOST_AVAILABLE:
         },
         requires_scaling=False,
         n_jobs_param="n_jobs",
-        # v3: XGBoost participates in ``xgb_inverse`` (sample_weight=1/cf
+        # : XGBoost participates in ``xgb_inverse`` (sample_weight=1/cf
         # passed to fit) and ``none``.  The constructor is unweighted
-        # under both strategies; the v3 dispatch is at the fit-kwarg level.
-        v3_strategies=("xgb_inverse", "none"),
+        # under both strategies; the dispatch is at the fit-kwarg level.
+        strategies=("xgb_inverse", "none"),
     )
 
 # Conditionally add CatBoost
 if CATBOOST_AVAILABLE:
-    AVAILABLE_MODELS_V3["catboost"] = ModelConfigV3(
+    AVAILABLE_MODELS["catboost"] = ModelConfig(
         name="catboost",
-        display_name="CatBoost (v3)",
-        model_class=_V3CatBoostClassifier,
+        display_name="CatBoost ()",
+        model_class=_CatBoostClassifier,
         default_params={
             "iterations": 100,
             "random_state": 42,
@@ -591,26 +585,26 @@ if CATBOOST_AVAILABLE:
         },
         requires_scaling=False,
         n_jobs_param="thread_count",
-        # v3: CatBoost participates in ``cost_sensitive`` (the CLI flag
+        # : CatBoost participates in ``cost_sensitive`` (the CLI flag
         # adds auto_class_weights='Balanced').  Note: under ``none`` the
-        # v3 default is auto_class_weights=None (unweighted), which is
-        # different from the v2 default (auto_class_weights='Balanced').
-        v3_strategies=("cost_sensitive", "none"),
+        # default is auto_class_weights=None (unweighted), which is
+        # different from the default (auto_class_weights='Balanced').
+        strategies=("cost_sensitive", "none"),
     )
 
 
 # =============================================================================
-# get_model_v3
+# get_model
 # =============================================================================
 
-def get_model_v3(
+def get_model(
     name: str,
     params: Optional[dict] = None,
     random_state: Optional[int] = None,
     n_jobs: int = -1,
     imbalance_strategy: str = "none",
 ) -> Any:
-    """Get a v3 model instance with the v3 imbalance strategy applied.
+    """Get a model instance with the imbalance strategy applied.
 
     Parameters
     ----------
@@ -618,51 +612,51 @@ def get_model_v3(
         Model name (e.g. ``"logistic_regression"``).
     params : dict, optional
         Override default HPs (the Optuna-suggested HPs from
-        :func:`get_hyperparameter_space_v3`).
+        :func:`get_hyperparameter_space`).
     random_state : int, optional
         Random seed (overrides default).
     n_jobs : int, default -1
         Number of parallel jobs (used by the inner model, not the
         cross-validation loop).
     imbalance_strategy : str, default "none"
-        One of the v3 CLI enum values: ``"none"``, ``"cost_sensitive"``,
+        One of the CLI enum values: ``"none"``, ``"cost_sensitive"``,
         ``"ros"``, ``"brfc"``, ``"xgb_inverse"``.
 
     Returns
     -------
     model
-        A fresh (unfit) estimator with the v3 imbalance strategy applied
+        A fresh (unfit) estimator with the imbalance strategy applied
         (via constructor params, factory swap, or fit-kwarg signal —
-        see :data:`V3_STRATEGY_PARTICIPATION`).
+        see :data:`STRATEGY_PARTICIPATION`).
 
     Raises
     ------
     ValueError
-        If ``name`` is not in :data:`AVAILABLE_MODELS_V3`, or if
-        ``imbalance_strategy`` is not a valid v3 strategy.
+        If ``name`` is not in :data:`AVAILABLE_MODELS`, or if
+        ``imbalance_strategy`` is not a valid strategy.
     """
-    if name not in AVAILABLE_MODELS_V3:
+    if name not in AVAILABLE_MODELS:
         raise ValueError(
-            f"Unknown v3 model: {name!r}. "
-            f"Available: {list(AVAILABLE_MODELS_V3.keys())}"
+            f"Unknown model: {name!r}. "
+            f"Available: {list(AVAILABLE_MODELS.keys())}"
         )
-    if imbalance_strategy not in V3_IMBALANCE_STRATEGIES:
+    if imbalance_strategy not in IMBALANCE_STRATEGIES:
         raise ValueError(
-            f"Unknown v3 imbalance strategy: {imbalance_strategy!r}. "
-            f"Valid: {V3_IMBALANCE_STRATEGIES}"
+            f"Unknown imbalance strategy: {imbalance_strategy!r}. "
+            f"Valid: {IMBALANCE_STRATEGIES}"
         )
 
-    config = AVAILABLE_MODELS_V3[name]
+    config = AVAILABLE_MODELS[name]
 
-    # Start with the v3 default constructor params.
+    # Start with the default constructor params.
     model_params: dict = dict(config.default_params)
 
     # Apply the user-provided HP overrides.
     if params:
         model_params.update(params)
 
-    # Apply the v3 imbalance strategy.
-    override = get_v3_param_override(imbalance_strategy, name)
+    # Apply the imbalance strategy.
+    override = get_param_override(imbalance_strategy, name)
     if override is not None and not isinstance(override, str):
         # It's a dict of constructor param overrides.
         model_params.update(override)
@@ -673,19 +667,19 @@ def get_model_v3(
     if config.n_jobs_param and config.n_jobs_param in model_params:
         model_params[config.n_jobs_param] = n_jobs
 
-    # The v3 factory path is used for KNN, MLP, GNB (all use ``ros``)
+    # The factory path is used for KNN, MLP, GNB (all use ``ros``)
     # and RF (uses ``brfc``).  The factory takes the imbalance_strategy
     # signal and returns either the imblearn Pipeline or the bare
     # classifier.
-    if config.factory_v3 is not None:
-        return config.factory_v3(imbalance_strategy=imbalance_strategy, **model_params)
+    if config.factory is not None:
+        return config.factory(imbalance_strategy=imbalance_strategy, **model_params)
 
     # The default path: bare constructor.
     return config.model_class(**model_params)
 
 
-def get_v3_fit_kwargs_fn(name: str, imbalance_strategy: str) -> Optional[Callable]:
-    """Return the v3 fit-kwargs function for a given (model, strategy) pair.
+def get_fit_kwargs_fn(name: str, imbalance_strategy: str) -> Optional[Callable]:
+    """Return the fit-kwargs function for a given (model, strategy) pair.
 
     Only the ``xgb_inverse`` strategy on XGBoost has a non-None return
     value: the returned function builds ``sample_weight=1/class_freq``
@@ -701,17 +695,17 @@ def get_v3_fit_kwargs_fn(name: str, imbalance_strategy: str) -> Optional[Callabl
         ``(X, y) -> dict`` callable that returns the fit-kwargs dict.
     """
     if name == "xgboost" and imbalance_strategy == "xgb_inverse":
-        from vep.training.v3.sample_weights import make_xgb_fit_kwargs_v3
-        return lambda X, y: make_xgb_fit_kwargs_v3(y)
+        from vep.training.sample_weights import make_xgb_fit_kwargs
+        return lambda X, y: make_xgb_fit_kwargs(y)
     return None
 
 
 # =============================================================================
 # Hyperparameter spaces
 # =============================================================================
-# The v3 HP spaces are *identical* to the v2 HP spaces (the v3 fix is
+# The HP spaces are *identical* to the HP spaces (the fix is
 # in the *constructor*, not the HPs).  We re-implement them here (instead
-# of importing from ``vep.models.registry``) to keep the v3 subpackage
+# of importing from ``vep.models.registry``) to keep the subpackage
 # 100% self-contained.
 
 def _classify_dim(encoding: str, n_features: Optional[int] = None) -> str:
@@ -729,9 +723,8 @@ def _classify_dim(encoding: str, n_features: Optional[int] = None) -> str:
     return "low"
 
 
-def _hp_logistic_regression_v3(trial, dim: str) -> dict:
-    """v3 LR HP space — identical to v2's at
-    [vep/models/registry.py:546-568](vep/models/registry.py:546)."""
+def _hp_logistic_regression(trial, dim: str) -> dict:
+    """Logistic-regression search space."""
     c_max = 1.0 if dim == "high" else 100.0
     return {
         "C": trial.suggest_float("C", 1e-4, c_max, log=True),
@@ -741,8 +734,8 @@ def _hp_logistic_regression_v3(trial, dim: str) -> dict:
     }
 
 
-def _hp_svm_rbf_v3(trial, dim: str) -> dict:
-    """v3 SVM-RBF HP space — identical to v2's."""
+def _hp_svm_rbf(trial, dim: str) -> dict:
+    """ SVM-RBF HP space — identical to 's."""
     gamma_type = trial.suggest_categorical("gamma_type", ["scale", "auto", "float"])
     c_max = 10.0 if dim == "high" else 5e3
     params = {
@@ -757,8 +750,8 @@ def _hp_svm_rbf_v3(trial, dim: str) -> dict:
     return params
 
 
-def _hp_svm_linear_v3(trial, dim: str) -> dict:
-    """v3 SVM-Linear HP space — identical to v2's."""
+def _hp_svm_linear(trial, dim: str) -> dict:
+    """ SVM-Linear HP space — identical to 's."""
     c_max = 1.0 if dim == "high" else 1e3
     return {
         "C": trial.suggest_float("C", 1e-4, c_max, log=True),
@@ -767,13 +760,13 @@ def _hp_svm_linear_v3(trial, dim: str) -> dict:
     }
 
 
-def _hp_random_forest_v3(trial, dim: str) -> dict:
-    """v3 RF HP space — identical to v2's.
+def _hp_random_forest(trial, dim: str) -> dict:
+    """ RF HP space — identical to 's.
 
-    NOTE: under ``--imbalance brfc``, the v3 factory swaps in
+    NOTE: under ``--imbalance brfc``, the factory swaps in
     BalancedRandomForestClassifier; BalancedRandomForestClassifier
     accepts the same ``n_estimators`` and (most of) the other RF HPs.
-    The v3 RF HP space is identical regardless of the v3 imbalance
+    The RF HP space is identical regardless of the imbalance
     strategy.
     """
     depth_max = 4 if dim == "high" else 5
@@ -787,8 +780,8 @@ def _hp_random_forest_v3(trial, dim: str) -> dict:
     }
 
 
-def _hp_lightgbm_v3(trial, dim: str) -> dict:
-    """v3 LightGBM HP space — identical to v2's (with class_weight dropped)."""
+def _hp_lightgbm(trial, dim: str) -> dict:
+    """ LightGBM HP space — identical to 's (with class_weight dropped)."""
     leaves_max = 10 if dim == "high" else 15
     child_max = 10 if dim == "high" else 20
     return {
@@ -804,8 +797,8 @@ def _hp_lightgbm_v3(trial, dim: str) -> dict:
     }
 
 
-def _hp_knn_v3(trial, dim: str) -> dict:
-    """v3 KNN HP space — identical to v2's."""
+def _hp_knn(trial, dim: str) -> dict:
+    """ KNN HP space — identical to 's."""
     n_max = 9 if dim == "high" else 11
     return {
         "n_neighbors": trial.suggest_int("n_neighbors", 3, n_max),
@@ -814,8 +807,8 @@ def _hp_knn_v3(trial, dim: str) -> dict:
     }
 
 
-def _hp_xgboost_v3(trial, dim: str) -> dict:
-    """v3 XGBoost HP space — identical to v2's (without class_weight)."""
+def _hp_xgboost(trial, dim: str) -> dict:
+    """ XGBoost HP space — identical to 's (without class_weight)."""
     depth_max = 5 if dim == "high" else 5
     return {
         "n_estimators": trial.suggest_int("n_estimators", 50, 300),
@@ -832,8 +825,8 @@ def _hp_xgboost_v3(trial, dim: str) -> dict:
     }
 
 
-def _hp_catboost_v3(trial, dim: str) -> dict:
-    """v3 CatBoost HP space — identical to v2's (without auto_class_weights)."""
+def _hp_catboost(trial, dim: str) -> dict:
+    """ CatBoost HP space — identical to 's (without auto_class_weights)."""
     max_depth = 4 if dim == "high" else 6
     max_border = 64 if dim == "high" else 128
     return {
@@ -847,8 +840,8 @@ def _hp_catboost_v3(trial, dim: str) -> dict:
     }
 
 
-def _hp_mlp_v3(trial, dim: str) -> dict:
-    """v3 MLP HP space — identical to v2's."""
+def _hp_mlp(trial, dim: str) -> dict:
+    """ MLP HP space — identical to 's."""
     n_units_max = 10 if dim == "high" else 16
     alpha_max = 10.0 if dim == "high" else 1.0
     return {
@@ -864,57 +857,56 @@ def _hp_mlp_v3(trial, dim: str) -> dict:
     }
 
 
-def _hp_gaussian_nb_v3(trial, dim: str) -> dict:
-    """v3 GNB HP space — identical to v2's."""
+def _hp_gaussian_nb(trial, dim: str) -> dict:
+    """ GNB HP space — identical to 's."""
     return {
         "var_smoothing": trial.suggest_float("var_smoothing", 1e-12, 1e-4, log=True),
     }
 
 
-_V3_HP_DISPATCH = {
-    "logistic_regression":  _hp_logistic_regression_v3,
-    "svm_rbf":              _hp_svm_rbf_v3,
-    "svm_linear":           _hp_svm_linear_v3,
-    "random_forest":        _hp_random_forest_v3,
-    "lightgbm":             _hp_lightgbm_v3,
-    "knn":                  _hp_knn_v3,
-    "xgboost":              _hp_xgboost_v3,
-    "catboost":             _hp_catboost_v3,
-    "mlp":                  _hp_mlp_v3,
-    "gaussian_nb":          _hp_gaussian_nb_v3,
+HP_DISPATCH = {
+    "logistic_regression": _hp_logistic_regression,
+    "svm_rbf": _hp_svm_rbf,
+    "svm_linear": _hp_svm_linear,
+    "random_forest": _hp_random_forest,
+    "lightgbm": _hp_lightgbm,
+    "knn": _hp_knn,
+    "xgboost": _hp_xgboost,
+    "catboost": _hp_catboost,
+    "mlp": _hp_mlp,
+    "gaussian_nb": _hp_gaussian_nb,
 }
 
 
-def get_hyperparameter_space_v3(
+def get_hyperparameter_space(
     name: str,
     trial,
     encoding: str = "ordinal",
     n_features: Optional[int] = None,
 ) -> dict:
-    """Get hyperparameter suggestions for the v3 Optuna optimisation.
+    """Suggest one hyperparameter configuration from an Optuna trial.
 
-    The v3 HP space is *identical* to the v2 HP space
-    (see [vep/models/registry.py:491-543](vep/models/registry.py:491))
-    — the v3 fix is in the *constructor*, not the HPs.  We re-implement
-    the HP spaces here to keep the v3 subpackage 100% self-contained.
+    The search space belongs to the estimator, not to the imbalance strategy:
+    strategies change the constructor or the fit kwargs, never the ranges
+    searched here.
 
     Parameters
     ----------
     name : str
-        Model name (must be in :data:`AVAILABLE_MODELS_V3`).
+        Model name (must be in :data:`AVAILABLE_MODELS`).
     trial : optuna.Trial
         Optuna trial object.
     encoding : str, default "ordinal"
-        Encoding type (affects HP ranges — same as v2).
+        Encoding type; some ranges depend on it.
     n_features : int, optional
-        Number of features (affects some HP ranges — same as v2).
+        Number of features; some ranges are scaled to it.
 
     Returns
     -------
     dict
         Suggested HPs for the model.
     """
-    if name not in _V3_HP_DISPATCH:
-        raise ValueError(f"No v3 hyperparameter space defined for: {name!r}")
+    if name not in HP_DISPATCH:
+        raise ValueError(f"No hyperparameter space defined for: {name!r}")
     dim = _classify_dim(encoding, n_features)
-    return _V3_HP_DISPATCH[name](trial, dim)
+    return HP_DISPATCH[name](trial, dim)

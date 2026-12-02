@@ -1,45 +1,27 @@
 """
-vep.training.v3.pipelines — ``imblearn.pipeline.Pipeline`` factories for the
-v3 class-imbalance strategy.
+vep.training.pipelines — ``imblearn.pipeline.Pipeline`` factories.
 
-The v3 per-model strategy table (see ``plans/v3_class_imbalance.md`` §2)
-specifies that KNN / MLP / GaussianNB are wrapped in an
-``imblearn.pipeline.Pipeline`` with ``RandomOverSampler`` placed BEFORE
-the classifier.  This is the v3 fix for the v2 silent-non-weighting bug
-(``KNeighborsClassifier.fit`` does not accept ``sample_weight`` in any
-released sklearn version, and the AI's report §1 says
-``MLPClassifier.fit`` in sklearn 1.8.0 also does not accept it).
+KNN, MLP and GaussianNB are wrapped in a pipeline with ``RandomOverSampler``
+placed before the classifier. These three need it because their ``fit`` does
+not accept ``sample_weight`` in the scikit-learn versions used here, so a
+cost-sensitive constructor is not an option.
 
-Critical invariants these pipelines enforce:
+Invariants these pipelines enforce:
 
-* **Resampling happens inside the CV loop only.**  The
-  ``imblearn.pipeline.Pipeline`` is fit on the *training* fold of every
-  outer and inner CV split; the ``RandomOverSampler`` step duplicates
-  minority-class rows in the *training* fold.  The validation fold is
-  never touched by the resampler.
-* **One-hot / categorical feature integrity is preserved.**  The
-  ``RandomOverSampler`` is a *random* oversampler — it duplicates real
-  rows, it does NOT synthesise new ones.  One-hot features stay
-  one-hot (no fractional values, no impossible ``0.35
-  substitution + 0.65 stop_codon`` rows).
-* **Imputer + NaN-safety for KNN.**  The KNN v3 pipeline inherits the
-  v2 fix for the "all-NaN column at the inner fold" edge case: a
-  median ``SimpleImputer`` followed by a ``FunctionTransformer`` that
-  ``nan_to_num``s any leftover NaN to 0.  This is the literal code from
-  the v2 ``_knn_with_imputer_factory`` at
-  [vep/models/registry.py:178-221](vep/models/registry.py:178).
-* **RobustScaler for MLP.**  The MLP v3 pipeline scales features with
-  a ``RobustScaler`` (median + IQR), which is robust to the
-  out-of-range RSMD / ΔΔG feature columns and is the v2 default for
-  scale-required models (see
-  [vep/training/cross_validation.py:957-963](vep/training/cross_validation.py:957)).
-* **No ``class_weight`` constructor on the inner classifier.**  The
-  ``RandomOverSampler`` is the v3 weighting mechanism for these
-  models; the inner classifier stays at its default (unweighted)
-  setting.  This is the v3 "one weighting mechanism per model"
-  invariant (see the AI's report §1).
-
-Version: v3.0.0  (created 2026-06-16; v1 of the v3 subpackage).
+* **Resampling happens inside the CV loop only.** The pipeline is fit on the
+  *training* fold of every outer and inner split; the oversampler duplicates
+  minority-class rows there and never touches a validation fold.
+* **Feature integrity is preserved.** ``RandomOverSampler`` duplicates real
+  rows instead of synthesising new ones, so one-hot features stay one-hot —
+  no fractional or impossible combinations.
+* **Imputer and NaN safety for KNN.** A median ``SimpleImputer`` followed by a
+  ``nan_to_num`` transform covers the all-NaN-column case that can appear when
+  an inner fold misses a rare category.
+* **RobustScaler for MLP.** Median and IQR scaling, which tolerates the
+  out-of-range RSMD and ΔΔG feature columns.
+* **No ``class_weight`` on the inner classifier.** The oversampler is the
+  balancing mechanism for these models; the estimator inside the pipeline
+  stays at its default.
 """
 
 from __future__ import annotations
@@ -48,9 +30,9 @@ from typing import Optional, Sequence, Tuple
 
 import numpy as np
 
-# imblearn is the v3 strategic choice (see the AI's report §2 and §3);
+# imblearn is the strategic choice (see the strategy table);
 # we import it lazily so a missing imblearn install produces a clear
-# error from the v3 cross-validation path, not a confusing ImportError
+# error from the cross-validation path, not a confusing ImportError
 # from this module's top-level.
 try:
     from imblearn.pipeline import Pipeline as ImbPipeline
@@ -72,17 +54,17 @@ def _require_imblearn() -> None:
     """Raise a clear ImportError if imblearn is not installed."""
     if not IMBLEARN_AVAILABLE:
         raise ImportError(
-            "imbalanced-learn is not installed; the v3 path requires it for "
+            "imbalanced-learn is not installed; the path requires it for "
             "KNN/MLP/GNB resampling.  Install with:  pip install imbalanced-learn"
         )
 
 
 def _nan_to_num_safe(X):
-    """Replace NaN/Inf with 0 — the v2 NaN-safety hook for KNN."""
+    """Replace NaN/Inf with 0 — the NaN-safety hook for KNN."""
     return np.nan_to_num(X, nan=0.0, posinf=0.0, neginf=0.0)
 
 
-def get_knn_v3_pipeline(
+def get_knn_pipeline(
     seed: int,
     n_neighbors: int = 5,
     weights: str = "distance",
@@ -90,11 +72,11 @@ def get_knn_v3_pipeline(
     oversampler: str = "RandomOverSampler",
     sampling_strategy: str = "auto",
 ) -> "ImbPipeline":
-    """Build the v3 KNN pipeline.
+    """Build the KNN pipeline.
 
-    This is the literal code from the AI's report §3, with the v2 NaN-safety
-    hooks (imputer + nan_to_num) carried over from
-    [vep/models/registry.py:178-221](vep/models/registry.py:178).
+    ``k-NN`` cannot take ``sample_weight``, so the training fold is
+    rebalanced by oversampling, and a median imputer plus a ``nan_to_num``
+    step keep it working when an inner fold has an all-NaN column.
 
     Parameters
     ----------
@@ -108,14 +90,14 @@ def get_knn_v3_pipeline(
         ``weights`` for the inner ``KNeighborsClassifier``
         (``"uniform"`` or ``"distance"``).  Note: this is the
         *prediction-time* distance weighting, not the *training-time*
-        sample weighting — the v3 resampling via ``RandomOverSampler``
+        sample weighting — the resampling via ``RandomOverSampler``
         is the training-time weighting mechanism.
     metric : str, default "minkowski"
         Distance metric for the inner ``KNeighborsClassifier``
         (``"euclidean"``, ``"manhattan"``, or ``"minkowski"``).
     oversampler : str, default "RandomOverSampler"
         Reserved for future expansion (e.g. "SMOTENC"); only
-        ``"RandomOverSampler"`` is implemented in v3.0.0.
+        ``"RandomOverSampler"`` is implemented.
     sampling_strategy : str, default "auto"
         ``sampling_strategy`` for the ``RandomOverSampler``.
         ``"auto"`` balances all classes to the majority class count.
@@ -128,7 +110,7 @@ def get_knn_v3_pipeline(
     _require_imblearn()
     if oversampler != "RandomOverSampler":
         raise NotImplementedError(
-            f"oversampler={oversampler!r} is not implemented in v3.0.0; "
+            f"oversampler={oversampler!r} is not implemented; "
             f"only 'RandomOverSampler' is supported."
         )
     return ImbPipeline([
@@ -144,7 +126,7 @@ def get_knn_v3_pipeline(
     ])
 
 
-def get_mlp_v3_pipeline(
+def get_mlp_pipeline(
     seed: int,
     hidden_layer_sizes: Tuple[int, ...] = (16,),
     activation: str = "relu",
@@ -156,27 +138,23 @@ def get_mlp_v3_pipeline(
     oversampler: str = "RandomOverSampler",
     sampling_strategy: str = "auto",
 ) -> "ImbPipeline":
-    """Build the v3 MLP pipeline.
+    """Build the MLP pipeline.
 
-    The v3 MLP pipeline uses ``RobustScaler`` (median + IQR) for the
-    same reason v2 uses it for scale-required models
+    The MLP pipeline uses ``RobustScaler`` (median + IQR) for the
+    same reason uses it for scale-required models
     ([vep/training/cross_validation.py:957-963](vep/training/cross_validation.py:957)):
     the RSMD / ΔΔG feature columns have heavy tails and ``StandardScaler``
     would let a few outliers distort the per-feature mean.
 
-    The ``early_stopping=True`` + ``validation_fraction=0.1`` settings
-    are the v2 default for MLP
-    ([vep/models/registry.py:344-359](vep/models/registry.py:344)); the
-    10% holdout comes from *inside* the training fold (so the outer
-    CV validation fold is still untouched), and the resampler runs
-    *before* the train/val split inside the Pipeline.
+    The MLP uses ``early_stopping=True`` with ``validation_fraction=0.1``.
+    That 10% holdout is carved from *inside* the training fold, so the outer
+    CV validation fold is still untouched, and the resampler runs *before*
+    the train/validation split inside the pipeline.
 
     Parameters
     ----------
     seed : int
-        Random seed for ``RandomOverSampler`` AND ``MLPClassifier`` —
-        the same seed is used for both (matches the v2 convention in
-        [vep/models/registry.py:354](vep/models/registry.py:354)).
+        Random seed for both ``RandomOverSampler`` and ``MLPClassifier``.
     hidden_layer_sizes : tuple, default (16,)
         Hidden layer sizes for the inner ``MLPClassifier``.
     activation : str, default "relu"
@@ -194,7 +172,7 @@ def get_mlp_v3_pipeline(
         early stopping.
     oversampler : str, default "RandomOverSampler"
         Reserved for future expansion; only ``"RandomOverSampler"`` is
-        implemented in v3.0.0.
+        implemented.
     sampling_strategy : str, default "auto"
         ``sampling_strategy`` for the ``RandomOverSampler``.
 
@@ -206,7 +184,7 @@ def get_mlp_v3_pipeline(
     _require_imblearn()
     if oversampler != "RandomOverSampler":
         raise NotImplementedError(
-            f"oversampler={oversampler!r} is not implemented in v3.0.0; "
+            f"oversampler={oversampler!r} is not implemented; "
             f"only 'RandomOverSampler' is supported."
         )
     return ImbPipeline([
@@ -227,22 +205,22 @@ def get_mlp_v3_pipeline(
     ])
 
 
-def get_gnb_v3_pipeline(
+def get_gnb_pipeline(
     seed: int,
     var_smoothing: float = 1e-9,
     oversampler: str = "RandomOverSampler",
     sampling_strategy: str = "auto",
 ) -> "ImbPipeline":
-    """Build the v3 Gaussian Naive Bayes pipeline.
+    """Build the Gaussian Naive Bayes pipeline.
 
-    The v3 GNB pipeline is a 2-step Pipeline: oversampler -> GNB.  No
+    The GNB pipeline is a 2-step Pipeline: oversampler -> GNB. No
     scaler (NB is scale-invariant) and no imputer (NB requires no NaN
     in the input — if the curated 306-row dataset has NaN features,
-    the v2 ``_route_fit_kwargs_to_pipeline`` path silently drops the
-    ``sample_weight``, but the v3 resampling path inherits the v2
+    the ``_route_fit_kwargs_to_pipeline`` path silently drops the
+    ``sample_weight``, but the resampling path inherits the
     pre-resampling NaN handling: any NaN in the input becomes a
-    post-resampling NaN, and ``GaussianNB`` will raise.  In v3 we
-    expect no NaN at the input (the v2 E6 NaN regression test passes
+    post-resampling NaN, and ``GaussianNB`` will raise. In we
+    expect no NaN at the input (the E6 NaN regression test passes
     for the ``combined`` encoder — see the README §3.E6 note).
 
     Parameters
@@ -251,13 +229,11 @@ def get_gnb_v3_pipeline(
         Random seed for the ``RandomOverSampler``.  GaussianNB has no
         ``random_state`` (it's deterministic up to numerical precision).
     var_smoothing : float, default 1e-9
-        ``var_smoothing`` for the inner ``GaussianNB``.  v3 default
-        matches the v2 default (1e-9); the v2 HP space at
-        [vep/models/registry.py:739-743](vep/models/registry.py:739)
-        tunes ``var_smoothing`` in [1e-12, 1e-6] for Optuna.
+        ``var_smoothing`` for the inner ``GaussianNB``; scikit-learn's
+        default is 1e-9 and the Optuna space tunes it in [1e-12, 1e-6].
     oversampler : str, default "RandomOverSampler"
         Reserved for future expansion; only ``"RandomOverSampler"`` is
-        implemented in v3.0.0.
+        implemented.
     sampling_strategy : str, default "auto"
         ``sampling_strategy`` for the ``RandomOverSampler``.
 
@@ -269,7 +245,7 @@ def get_gnb_v3_pipeline(
     _require_imblearn()
     if oversampler != "RandomOverSampler":
         raise NotImplementedError(
-            f"oversampler={oversampler!r} is not implemented in v3.0.0; "
+            f"oversampler={oversampler!r} is not implemented; "
             f"only 'RandomOverSampler' is supported."
         )
     return ImbPipeline([

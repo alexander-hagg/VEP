@@ -1,6 +1,6 @@
 """Helper library for the NnE species-transfer hypothesis notebook.
 
-This module deliberately reuses the *existing* v3 artifacts:
+This module deliberately reuses the *existing* artifacts:
 
 * ``results.csv`` — per-(model, condition, seed, fold) metrics, including
   per-class F1/precision/recall and the 3x3 confusion matrix.
@@ -39,12 +39,12 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from vep.data.loader import load_mutation_data
-from vep.training.v3.runner import _encode_features_v3, _select_groups_v3
-from vep.training.v3.cross_validation import (
-    _build_v3_model,
-    _fit_v3_model,
-    _predict_v3_model,
-    compute_metrics_v3,
+from vep.training.runner import _encode_features, _select_groups
+from vep.training.cross_validation import (
+    _build_model,
+    _fit_model,
+    _predict_model,
+    compute_metrics,
 )
 
 # ---------------------------------------------------------------------------
@@ -62,7 +62,7 @@ NNE_IDX = 1  # index of NnE in the canonical label order
 # Cheap models used for the causal retraining tests (H1, H7).
 CHEAP_MODELS = ["logistic_regression", "gaussian_nb", "knn", "random_forest"]
 
-# Condition seed offsets used by species_transfer_cv_v3.
+# Condition seed offsets used by species_transfer_cv.
 CONDITION_OFFSET = {"human_only": 0, "mouse_only": 100, "mixed": 200}
 
 # Canonical palettes (shared with the main notebook).
@@ -114,11 +114,11 @@ def load_no_physchem_data(pdb_id: str = PDB_ID) -> Dict[str, Any]:
     os.environ["PDB_ID"] = pdb_id
     df = load_mutation_data(source="curated", use_flag_filter=True)
 
-    X_full, y, feature_names_full = _encode_features_v3(df, encoding="combined")
+    X_full, y, feature_names_full = _encode_features(df, encoding="combined")
     X, feature_names = drop_physicochemical(X_full, feature_names_full)
 
     species = df["species"].astype(str).values
-    groups_full = _select_groups_v3(df, "position_ssp")
+    groups_full = _select_groups(df, "position_ssp")
 
     valid = y != -99
     X = X[valid]
@@ -432,7 +432,7 @@ def predict_saved_models(
             continue
         try:
             model = joblib.load(mf)
-            y_pred, y_proba = _predict_v3_model(model, X_h[te], r["model"])
+            y_pred, y_proba = _predict_model(model, X_h[te], r["model"])
         except Exception as exc:  # pragma: no cover - version mismatch fallback
             warnings.warn(
                 f"Could not load/predict {mf} ({type(exc).__name__}: {exc}); "
@@ -523,12 +523,12 @@ def train_fixed_hp(
     imbalance: str = "cost_sensitive",
 ) -> Dict[str, Any]:
     """Fit one model with fixed HPs and return its metric bundle."""
-    model = _build_v3_model(model_name, params, seed, imbalance)
+    model = _build_model(model_name, params, seed, imbalance)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        _fit_v3_model(model, X_train, y_train, model_name, imbalance)
-        y_pred, y_proba = _predict_v3_model(model, X_test, model_name)
-    metrics = compute_metrics_v3(y_test, y_pred, y_proba)
+        _fit_model(model, X_train, y_train, model_name, imbalance)
+        y_pred, y_proba = _predict_model(model, X_test, model_name)
+    metrics = compute_metrics(y_test, y_pred, y_proba)
     metrics["y_pred"] = y_pred
     metrics["y_proba"] = y_proba
     return metrics

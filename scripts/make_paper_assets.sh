@@ -4,7 +4,7 @@
 #   bash scripts/make_paper_assets.sh              # all three structure templates
 #   bash scripts/make_paper_assets.sh 6BQN         # single template
 #
-# Requires the `vep` conda environment (see README) and the v3 results in
+# Requires the `vep` conda environment (see README) and the results in
 # results/zooimprovement_hpc_v3/. Inkscape is needed for the PDF backend of the
 # precision/recall figure.
 #
@@ -29,18 +29,18 @@ mkdir -p paper/figures/v3 paper/tables
 
 step "Species-transfer figures (heatmaps, deltas, encoding comparison)"
 for pdb in "${PDBS[@]}"; do
-    "$PY" scripts/paper/generate_v3_paper_figures.py --pdb "$pdb"
+    "$PY" scripts/paper/generate_figures.py --pdb "$pdb"
 done
 
 step "Feature-group ablation figures"
 for pdb in "${PDBS[@]}"; do
-    "$PY" scripts/paper/generate_v3_ablation_figures.py --pdb "$pdb"
+    "$PY" scripts/paper/generate_ablation_figures.py --pdb "$pdb"
 done
 
 step "LaTeX tables and stats.tex macros (6BQN — the paper's primary template)"
 # The manuscript contains one version of each table, generated from the 6BQN
 # template; per-template numbers appear in the figures and in the text.
-"$PY" scripts/paper/generate_v3_stats_tables.py --pdb 6BQN
+"$PY" scripts/paper/generate_stats_tables.py --pdb 6BQN
 
 step "Per-class delta bars (NoPhysChem and full feature set)"
 for pdb in "${PDBS[@]}"; do
@@ -49,7 +49,7 @@ for pdb in "${PDBS[@]}"; do
 done
 
 step "Structural coverage figures (always all templates)"
-"$PY" scripts/paper/generate_structure_coverage_v3.py
+"$PY" scripts/paper/generate_structure_coverage.py
 "$PY" scripts/paper/generate_structure_variant_coverage.py
 
 step "Encoding demonstration figure"

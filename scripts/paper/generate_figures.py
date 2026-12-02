@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-Generate publication-quality v3 species-transfer figures for the ENaC VEP paper.
+Generate publication-quality species-transfer figures for the ENaC VEP paper.
 
-Reads completed v3 HPC species-transfer results from
+Reads completed HPC species-transfer results from
 ``results/zooimprovement_hpc_v3/species_transfer/`` and produces:
 
   1. delta_f1_heatmap.pdf            — Per-class ΔF1 heatmap (rows=10 models, cols=4 encodings)
@@ -16,10 +16,10 @@ Reads completed v3 HPC species-transfer results from
 
 Usage
 -----
-    python scripts/paper/generate_v3_paper_figures.py
-    python scripts/paper/generate_v3_paper_figures.py --pdb 6WTH
-    python scripts/paper/generate_v3_paper_figures.py --encoding combined
-    python scripts/paper/generate_v3_paper_figures.py --output-dir paper/figures/v3
+    python scripts/paper/generate_figures.py
+    python scripts/paper/generate_figures.py --pdb 6WTH
+    python scripts/paper/generate_figures.py --encoding combined
+    python scripts/paper/generate_figures.py --output-dir paper/figures/v3
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ from scipy import stats
 # ── Paths ─────────────────────────────────────────────────────────────
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 DEFAULT_RESULTS_DIR = PROJECT_ROOT / "results" / "zooimprovement_hpc_v3" / "species_transfer"
-DEFAULT_FIG_DIR = PROJECT_ROOT / "paper" / "figures" / "v3"
+DEFAULT_FIG_DIR = PROJECT_ROOT / "paper" / "figures" / ""
 
 # ── Style ─────────────────────────────────────────────────────────────
 sns.set_context("paper", font_scale=1.2)
@@ -116,11 +116,11 @@ ENCODING_COLORS = {
 
 # ── Data loading helpers ──────────────────────────────────────────────
 
-def discover_v3_species_dirs(base_dir, pdbs=None, tag="v3_hpc_species_ssp"):
+def discover_species_dirs(base_dir, pdbs=None, tag="v3_hpc_species_ssp"):
     """Return list of (pdb, dir_path) tuples for per-encoding directories.
 
-    The v3 species-transfer output layout when using the per-encoding
-    submit script (``submit_all_v3_max_parallel.sh``) produces::
+    The species-transfer output layout when using the per-encoding
+    submit script (``submit_all_max_parallel.sh``) produces::
 
         {base_dir}/{PDB}/{tag}_{encoding}/
 
@@ -173,11 +173,11 @@ def discover_v3_species_dirs(base_dir, pdbs=None, tag="v3_hpc_species_ssp"):
     return dirs
 
 
-def discover_v3_species_model_dirs(base_dir, pdbs=None, tag="v3_hpc_species_ssp"):
+def discover_species_model_dirs(base_dir, pdbs=None, tag="v3_hpc_species_ssp"):
     """Return list of (pdb, dir_path) tuples for per-(model, encoding) directories.
 
-    The v3 species-transfer output layout when using the per-(model, encoding)
-    submit script (``submit_all_v3_medium_parallel.sh``) produces::
+    The species-transfer output layout when using the per-(model, encoding)
+    submit script (``submit_all_medium_parallel.sh``) produces::
 
         {base_dir}/{PDB}/{tag}_{encoding}_{model}/
 
@@ -229,8 +229,8 @@ def discover_v3_species_model_dirs(base_dir, pdbs=None, tag="v3_hpc_species_ssp"
     return dirs
 
 
-def load_v3_species_results(dir_path):
-    """Load results.csv from a v3 output dir and parse per-class F1 JSON."""
+def load_species_results(dir_path):
+    """Load results.csv from a output dir and parse per-class F1 JSON."""
     results_csv = Path(dir_path) / "results.csv"
     df = pd.read_csv(results_csv) if results_csv.exists() else pd.DataFrame()
 
@@ -246,8 +246,8 @@ def load_v3_species_results(dir_path):
     return df
 
 
-def load_v3_species_summary(dir_path):
-    """Load summary.json from a v3 output dir."""
+def load_species_summary(dir_path):
+    """Load summary.json from a output dir."""
     p = Path(dir_path) / "summary.json"
     if p.exists():
         with open(p) as f:
@@ -255,7 +255,7 @@ def load_v3_species_summary(dir_path):
     return {}
 
 
-def _load_combined_v3_species_results(pdb_dir, tag="v3_hpc_species_ssp"):
+def _load_combined_species_results(pdb_dir, tag="v3_hpc_species_ssp"):
     """Load and concatenate results.csv from per-encoding subdirectories.
 
     Scans ``{pdb_dir}/{tag}_{encoding}/results.csv`` for each encoding
@@ -336,13 +336,13 @@ def _load_combined_v3_species_results(pdb_dir, tag="v3_hpc_species_ssp"):
     return combined
 
 
-def _load_combined_v3_species_model_results(pdb_dir, tag="v3_hpc_species_ssp"):
+def _load_combined_species_model_results(pdb_dir, tag="v3_hpc_species_ssp"):
     """Load and concatenate results.csv from per-(model, encoding, seed-group) subdirectories.
 
     Supports two layouts:
-    1. Per-(model, encoding) (``submit_all_v3_max_parallel.sh``)::
+    1. Per-(model, encoding) (``submit_all_max_parallel.sh``)::
            {pdb_dir}/{tag}_{encoding}_{model}/results.csv
-    2. Per-(model, encoding, seed-group) (``submit_all_v3_medium_parallel.sh``)::
+    2. Per-(model, encoding, seed-group) (``submit_all_medium_parallel.sh``)::
            {pdb_dir}/{tag}_{encoding}_{model}_seeds{start}_{end}/results.csv
 
     For layout 2, directories are grouped by model name (stripping ``_seeds*``
@@ -1895,7 +1895,7 @@ def _fig_structure_pdb_comparison_strip(all_data, output_dir):
 
 def parse_args():
     parser = argparse.ArgumentParser(
-        description="Generate v3 species-transfer figures for the ENaC VEP paper."
+        description="Generate species-transfer figures for the ENaC VEP paper."
     )
     parser.add_argument(
         "--results-dir", type=str, default=None,
@@ -1931,20 +1931,20 @@ def main():
     pdbs = args.pdb
 
     # Discover data directories — try per-encoding layout first, then per-model layout
-    dirs = discover_v3_species_dirs(results_dir, pdbs=pdbs, tag=args.tag)
+    dirs = discover_species_dirs(results_dir, pdbs=pdbs, tag=args.tag)
     use_model_layout = False
     if not dirs:
-        dirs = discover_v3_species_model_dirs(results_dir, pdbs=pdbs, tag=args.tag)
+        dirs = discover_species_model_dirs(results_dir, pdbs=pdbs, tag=args.tag)
         use_model_layout = True
 
     if not dirs:
-        print(f"ERROR: No v3 species-transfer results found under {results_dir}")
+        print(f"ERROR: No species-transfer results found under {results_dir}")
         print(f"Expected layout: {{results_dir}}/{{PDB}}/{args.tag}_* or {args.tag}_*_*")
         sys.exit(1)
 
     if args.verbose:
         layout_name = "per-(model, encoding)" if use_model_layout else "per-encoding"
-        print(f"Found {len(dirs)} v3 species-transfer result directories ({layout_name} layout):")
+        print(f"Found {len(dirs)} species-transfer result directories ({layout_name} layout):")
         for pdb, d in dirs:
             print(f"  PDB={pdb}: {d}")
 
@@ -1952,9 +1952,9 @@ def main():
     all_data = {}
     for pdb, d in dirs:
         if use_model_layout:
-            df = _load_combined_v3_species_model_results(d, tag=args.tag)
+            df = _load_combined_species_model_results(d, tag=args.tag)
         else:
-            df = _load_combined_v3_species_results(d, tag=args.tag)
+            df = _load_combined_species_results(d, tag=args.tag)
         if df.empty:
             print(f"  WARNING: No valid results for {pdb}, skipping")
             continue

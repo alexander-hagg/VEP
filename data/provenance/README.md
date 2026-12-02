@@ -27,5 +27,5 @@ it carries the clinical labels of the earlier review round.
 
 Note: the assay counts (`\nNaSelf`, `\nElectrophys`) and the unique-position count
 (`\nUniqPos`) are counted on the 362-entry cleaned set, not on the final 296.
-`scripts/paper/generate_v3_stats_tables.py` re-derives the assay counts on the
+`scripts/paper/generate_stats_tables.py` re-derives the assay counts on the
 final set — see the note in that function.

@@ -233,7 +233,7 @@ print(f"    - removed_conflict: {int(conflicts_full['removed_conflict_dup'].sum(
 NOCONFLICT_OUT_FILE = DATA_DIR / "processed" / "cleaned_mutations_noconflict.csv"
 
 # cleaned_mutations_nodup.csv is not shipped with the repository (it is a legacy
-# v2 input, regenerable from the provenance file). Rebuild it if it is absent.
+# input, regenerable from the provenance file). Rebuild it if it is absent.
 _nodup_path = DATA_DIR / "processed" / "cleaned_mutations_nodup.csv"
 if _nodup_path.exists():
     nodup = pd.read_csv(_nodup_path, sep=";")

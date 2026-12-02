@@ -1,6 +1,6 @@
 #!/bin/bash
 # =============================================================================
-# submit_all_v3_medium_parallel.sh — Submit 750 v3 HPC jobs for max parallelism
+# submit_all_medium_parallel.sh — Submit 750 HPC jobs for max parallelism
 # =============================================================================
 #
 # Submits 750 fine-grained jobs:
@@ -12,27 +12,27 @@
 # Skips jobs where results.csv already exists (resume-friendly).
 #
 # Usage:
-#   bash scripts/hpc/submit_all_v3_medium_parallel.sh
+#   bash scripts/hpc/submit_all_medium_parallel.sh
 #
 # Optional env vars (defaults shown):
-#   V3_SEEDS       = (50 random seeds generated if empty)
-#   V3_IMBALANCE   = cost_sensitive
-#   V3_SAVE_MODELS = true
+#   SEEDS       = (50 random seeds generated if empty)
+#   IMBALANCE   = cost_sensitive
+#   SAVE_MODELS = true
 #
 # =============================================================================
 
 set -euo pipefail
 
 # ---- Defaults ---------------------------------------------------------------
-V3_SEEDS=${V3_SEEDS:-""}
-V3_IMBALANCE=${V3_IMBALANCE:-cost_sensitive}
-V3_SAVE_MODELS=${V3_SAVE_MODELS:-true}
+SEEDS=${SEEDS:-""}
+IMBALANCE=${IMBALANCE:-cost_sensitive}
+SAVE_MODELS=${SAVE_MODELS:-true}
 
 # ---- Configuration ----------------------------------------------------------
 PDBS=("6BQN" "6WTH" "6WTH_6BQN")
 
-ABLATION_SCRIPT="scripts/hpc/hpc_ablation_v3_model_seeds.sh"
-SPECIES_SCRIPT="scripts/hpc/hpc_species_transfer_v3_model_encoding_seeds.sh"
+ABLATION_SCRIPT="scripts/hpc/hpc_ablation_model_seeds.sh"
+SPECIES_SCRIPT="scripts/hpc/hpc_species_transfer_model_encoding_seeds.sh"
 
 ALL_MODELS=(
     logistic_regression
@@ -67,7 +67,7 @@ SEED_GROUPS=(
 )
 
 # ---- Random seed generation --------------------------------------------------
-if [[ -z "${V3_SEEDS}" ]]; then
+if [[ -z "${SEEDS}" ]]; then
     RANDOM_SEEDS=""
     for i in $(seq 1 50); do
         RANDOM_SEED=$(( RANDOM % 100000 + 1 ))
@@ -77,11 +77,11 @@ if [[ -z "${V3_SEEDS}" ]]; then
             RANDOM_SEEDS="${RANDOM_SEEDS} ${RANDOM_SEED}"
         fi
     done
-    V3_SEEDS="${RANDOM_SEEDS}"
+    SEEDS="${RANDOM_SEEDS}"
 fi
 
 # Convert space-separated seeds into a bash array for splitting.
-IFS=' ' read -ra SEEDS_ARRAY <<< "${V3_SEEDS}"
+IFS=' ' read -ra SEEDS_ARRAY <<< "${SEEDS}"
 
 # ---- Helper: check if a model is in the slow list ---------------------------
 _is_slow_model() {
@@ -103,9 +103,9 @@ _is_complete() {
     return 1  # not found → incomplete
 }
 
-# ---- Validate V3_SAVE_MODELS -------------------------------------------------
-if [[ "${V3_SAVE_MODELS}" != "true" && "${V3_SAVE_MODELS}" != "false" ]]; then
-    echo "ERROR: V3_SAVE_MODELS must be 'true' or 'false'; got '${V3_SAVE_MODELS}'" >&2
+# ---- Validate SAVE_MODELS -------------------------------------------------
+if [[ "${SAVE_MODELS}" != "true" && "${SAVE_MODELS}" != "false" ]]; then
+    echo "ERROR: SAVE_MODELS must be 'true' or 'false'; got '${SAVE_MODELS}'" >&2
     exit 1
 fi
 
@@ -125,18 +125,18 @@ N_TOTAL_JOBS=$(( N_ABLATION_JOBS + N_SPECIES_JOBS ))
 
 # ---- Header -----------------------------------------------------------------
 echo "=========================================="
-echo "v3 HPC max-parallel campaign — ${N_TOTAL_JOBS} jobs"
+echo "HPC max-parallel campaign — ${N_TOTAL_JOBS} jobs"
 echo "=========================================="
 echo "PDBs:           ${PDBS[*]}"
 echo "Ablation:       ${#ALL_MODELS[@]} models × ${#PDBS[@]} PDBs × ${N_SEED_GROUPS} seed-groups = ${N_ABLATION_JOBS} jobs"
 echo "Species-trans:  ${#ALL_ENCODINGS[@]} encodings × ${#ALL_MODELS[@]} models × ${#PDBS[@]} PDBs × ${N_SEED_GROUPS} seed-groups = ${N_SPECIES_JOBS} jobs"
 echo "Total:          ${N_TOTAL_JOBS} jobs"
-echo "Seeds:          ${V3_SEEDS}"
+echo "Seeds:          ${SEEDS}"
 echo "Seed groups:    ${SEED_GROUPS[*]}"
 echo "Slow models:    ${SLOW_MODELS[*]} (n_trials=100)"
 echo "Other models:   n_trials=250"
-echo "Imbalance:      ${V3_IMBALANCE}"
-echo "Save models:    ${V3_SAVE_MODELS}"
+echo "Imbalance:      ${IMBALANCE}"
+echo "Save models:    ${SAVE_MODELS}"
 echo "Start:          $(date)"
 echo "=========================================="
 echo ""
@@ -207,7 +207,7 @@ for pdb in "${PDBS[@]}"; do
             JOB_COUNTER=$((JOB_COUNTER + 1))
             echo "  [$JOB_COUNTER] PDB=${pdb}  model=${model}  seeds=${sg_label}  n_trials=${n_trials}"
             job_id=$(sbatch \
-                --export=PDB_ID="${pdb}",MODEL="${model}",V3_TAG="${tag}",V3_SEEDS="${sg_seeds}",V3_SEED_START="${sg_start}",V3_SEED_END="${sg_end}",V3_N_TRIALS="${n_trials}",V3_IMBALANCE="${V3_IMBALANCE}",V3_SAVE_MODELS="${V3_SAVE_MODELS}" \
+                --export=PDB_ID="${pdb}",MODEL="${model}",RUN_TAG="${tag}",SEEDS="${sg_seeds}",SEED_START="${sg_start}",SEED_END="${sg_end}",N_TRIALS="${n_trials}",IMBALANCE="${IMBALANCE}",SAVE_MODELS="${SAVE_MODELS}" \
                 "${ABLATION_SCRIPT}" | awk '{print $NF}')
             echo "          -> Job ID: ${job_id}"
             JOB_ENTRIES+=("${JOB_COUNTER} | ${pdb} | ablation | ${model} (seeds${sg_label}) | ${job_id}")
@@ -261,7 +261,7 @@ for pdb in "${PDBS[@]}"; do
                 JOB_COUNTER=$((JOB_COUNTER + 1))
                 echo "  [$JOB_COUNTER] PDB=${pdb}  encoding=${encoding}  model=${model}  seeds=${sg_label}  n_trials=${n_trials}"
                 job_id=$(sbatch \
-                    --export=PDB_ID="${pdb}",ENCODING="${encoding}",MODEL="${model}",V3_TAG="${tag}",V3_SEEDS="${sg_seeds}",V3_SEED_START="${sg_start}",V3_SEED_END="${sg_end}",V3_N_TRIALS="${n_trials}",V3_IMBALANCE="${V3_IMBALANCE}",V3_SAVE_MODELS="${V3_SAVE_MODELS}" \
+                    --export=PDB_ID="${pdb}",ENCODING="${encoding}",MODEL="${model}",RUN_TAG="${tag}",SEEDS="${sg_seeds}",SEED_START="${sg_start}",SEED_END="${sg_end}",N_TRIALS="${n_trials}",IMBALANCE="${IMBALANCE}",SAVE_MODELS="${SAVE_MODELS}" \
                     "${SPECIES_SCRIPT}" | awk '{print $NF}')
                 echo "          -> Job ID: ${job_id}"
                 JOB_ENTRIES+=("${JOB_COUNTER} | ${pdb} | species | ${encoding}_${model} (seeds${sg_label}) | ${job_id}")

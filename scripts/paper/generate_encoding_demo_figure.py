@@ -38,7 +38,7 @@ from matplotlib.colors import ListedColormap
 
 # ── Paths ─────────────────────────────────────────────────────────────
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
-DEFAULT_FIG_DIR = PROJECT_ROOT / "paper" / "figures" / "v3"
+DEFAULT_FIG_DIR = PROJECT_ROOT / "paper" / "figures" / ""
 
 sys.path.insert(0, str(PROJECT_ROOT))
 

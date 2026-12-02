@@ -47,26 +47,26 @@ _PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(_PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(_PROJECT_ROOT))
 
-# v3 subpackage imports
-from vep.training.v3.runner import (
-    _encode_features_v3,
-    _save_run_v3,
-    _select_groups_v3,
+# subpackage imports
+from vep.training.runner import (
+    _encode_features,
+    _save_run,
+    _select_groups,
     RESULTS_DIR,
 )
-from vep.training.v3.cross_validation import species_transfer_cv_v3
-from vep.training.v3.model_registry import (
-    AVAILABLE_MODELS_V3,
-    V3_IMBALANCE_STRATEGIES,
+from vep.training.cross_validation import species_transfer_cv
+from vep.training.model_registry import (
+    AVAILABLE_MODELS,
+    IMBALANCE_STRATEGIES,
 )
 from vep.data.loader import load_mutation_data
 
 
 # =============================================================================
-# Feature-group helpers (mirrors vep.training.v3.runner._build_v3_feature_groups)
+# Feature-group helpers (mirrors vep.training.runner._build_feature_groups)
 # =============================================================================
 
-V3_ABLATION_GROUP_NAMES = ["physicochemical", "structural", "sequential_evolutionary"]
+ABLATION_GROUP_NAMES = ["physicochemical", "structural", "sequential_evolutionary"]
 
 _PHYSIO_PATTERNS = [
     "hydrophob", "polarity", "volume", "molecular_weight",
@@ -86,12 +86,12 @@ _SEQ_PATTERNS = [
 ]
 
 
-def build_v3_feature_groups(feature_names: list[str]) -> dict[str, list[int]]:
+def build_feature_groups(feature_names: list[str]) -> dict[str, list[int]]:
     """Map ablation group names to column indices for the ``combined`` encoding.
 
     Uses keyword patterns to assign each feature name to one of three groups:
     ``physicochemical``, ``structural``, or ``sequential_evolutionary``.
-    Identical logic to ``vep.training.v3.runner._build_v3_feature_groups``.
+    Identical logic to ``vep.training.runner._build_feature_groups``.
     """
     groups: dict[str, list[int]] = {}
 
@@ -146,7 +146,7 @@ def drop_feature_group(
     names_dropped : list of str
         Feature names with the group columns removed.
     """
-    groups = build_v3_feature_groups(feature_names)
+    groups = build_feature_groups(feature_names)
     if group_to_drop not in groups:
         raise ValueError(
             f"Unknown group: {group_to_drop!r}. "
@@ -171,8 +171,8 @@ def parse_args() -> argparse.Namespace:
         "--models",
         nargs="+",
         default=["knn", "random_forest"],
-        choices=list(AVAILABLE_MODELS_V3.keys()),
-        help="v3 model names (default: knn random_forest)",
+        choices=list(AVAILABLE_MODELS.keys()),
+        help=" model names (default: knn random_forest)",
     )
     p.add_argument(
         "--data-source",
@@ -200,8 +200,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument(
         "--imbalance",
         default="cost_sensitive",
-        choices=list(V3_IMBALANCE_STRATEGIES),
-        help="v3 imbalance strategy (default: cost_sensitive)",
+        choices=list(IMBALANCE_STRATEGIES),
+        help=" imbalance strategy (default: cost_sensitive)",
     )
     p.add_argument(
         "--optuna-objective",
@@ -271,7 +271,7 @@ def main() -> int:
     # Load data.
     df = load_mutation_data(source=args.data_source, use_flag_filter=True)
     log_lines: List[str] = [
-        f"v3 no-physichem species-transfer | tag={args.tag} | pdb={pdb_id} | "
+        f" no-physichem species-transfer | tag={args.tag} | pdb={pdb_id} | "
         f"imbalance={args.imbalance} | cv_splitter={args.cv_splitter} | "
         f"optuna_objective={args.optuna_objective} | data={args.data_source} (n={len(df)})",
         f"models: {list(args.models)}",
@@ -283,7 +283,7 @@ def main() -> int:
 
     # Encode with combined encoding.
     print("Encoding features with 'combined' encoder...")
-    X_full, y_canonical, feature_names_full = _encode_features_v3(df, encoding="combined")
+    X_full, y_canonical, feature_names_full = _encode_features(df, encoding="combined")
 
     # Drop physicochemical features.
     print(f"Full feature matrix: {X_full.shape[1]} features")
@@ -300,7 +300,7 @@ def main() -> int:
 
     # Build species array.
     species = df["species"].astype(str).values
-    # Drop rows with unmapped labels (same as v3 runner).
+    # Drop rows with unmapped labels (same as runner).
     valid_mask = y_canonical != -99
     if not valid_mask.all():
         n_dropped_rows = int((~valid_mask).sum())
@@ -315,7 +315,7 @@ def main() -> int:
     log_lines.append("")
 
     # Build group key for CV.
-    groups = _select_groups_v3(df, args.cv_splitter)
+    groups = _select_groups(df, args.cv_splitter)
     # If groups were computed from the full df, subset to valid_mask.
     if groups is not None:
         groups = groups[valid_mask]
@@ -325,14 +325,14 @@ def main() -> int:
 
     for model_name in args.models:
         cell_log = (
-            f"\n=== v3 no-physichem species-transfer | model={model_name} | "
+            f"\n=== no-physichem species-transfer | model={model_name} | "
             f"encoding=combined | imbalance={args.imbalance} ==="
         )
         print(cell_log)
         log_lines.append(cell_log)
 
         t0 = time.time()
-        cell_results = species_transfer_cv_v3(
+        cell_results = species_transfer_cv(
             X, y_canonical, species,
             model_name=model_name,
             encoding="combined",
@@ -459,12 +459,12 @@ def main() -> int:
         "n_features_after_drop": int(X.shape[1]),
         "n_physicochemical_dropped": int(n_dropped),
         "per_class_report": args.per_class_report,
-        "v3_version": "v1.0.0",
+        "version": "v1.0.0",
         "cell_summaries": cell_summaries,
     }
     log_text = "\n".join(log_lines) + "\n"
-    _save_run_v3(output_dir, results_df, summary, predictions_df, hps_df, log_text)
-    print(f"\nSaved v3 no-physichem species-transfer to {output_dir}")
+    _save_run(output_dir, results_df, summary, predictions_df, hps_df, log_text)
+    print(f"\nSaved no-physichem species-transfer to {output_dir}")
     return 0
 
 

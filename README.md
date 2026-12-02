@@ -75,19 +75,19 @@ non-zero on any mismatch.
 
 ```python
 from vep.data.loader import load_mutation_data
-from vep.training.v3 import run_species_transfer_comparison_v3
+from vep.training import run_species_transfer_comparison
 
 # 296 curated variants (71 human / 225 mouse), use_flag_filter=True by default
 df = load_mutation_data(source="curated")
 
-results = run_species_transfer_comparison_v3(
+results = run_species_transfer_comparison(
     models=["random_forest"],
     encodings=["combined"],          # ordinal | onehot | fullseq | combined
     n_outer_folds=5,
     n_inner_folds=3,
     n_trials=30,                     # Optuna trials per inner fold
     seeds=[42],
-    imbalance="cost_sensitive",      # v3 per-model class-imbalance strategy
+    imbalance="cost_sensitive",      # per-model class-imbalance strategy
     cv_splitter="position_ssp",      # group folds by (species, subunit, position)
     output_dir="results/my_run",
 )
@@ -95,21 +95,21 @@ print(results.head())
 ```
 
 For a single nested-CV run on your own feature matrix, use
-`vep.training.v3.nested_cv_v3(X, y, groups, outer_cv, model_name=...)`.
+`vep.training.nested_cv(X, y, groups, outer_cv, model_name=...)`.
 
 ### As a command
 
 ```bash
 # Small end-to-end check (~minutes, no files written unless you pass --output-dir)
-python scripts/experiments/run_comparison_v3.py --quick --seeds 42
+python scripts/experiments/run_comparison.py --quick --seeds 42
 
 # One model across all four encodings, three seeds
-python scripts/experiments/run_comparison_v3.py \
+python scripts/experiments/run_comparison.py \
     --models random_forest --encodings ordinal onehot fullseq combined \
     --seeds 42 43 44 --n-trials 50 --output-dir results/my_run
 ```
 
-`--help` lists every option. `scripts/experiments/run_ablation_v3.py` runs the
+`--help` lists every option. `scripts/experiments/run_ablation.py` runs the
 feature-group ablation (physicochemical / structural / sequential-evolutionary);
 `scripts/experiments/run_species_transfer_no_physchem.py` runs the NoPhysChem
 condition.
@@ -125,13 +125,15 @@ sets × 3 templates × 5 outer folds × 50 seeds, with 250 Optuna trials per inn
 fold. On an HPC cluster with SLURM, submit from the repository root:
 
 ```bash
-bash scripts/hpc/submit_all_v3_max_parallel.sh    # 42 jobs, ~2 h, 8-16 cores each
+bash scripts/hpc/submit_all_max_parallel.sh    # 42 jobs, ~2 h, 8-16 cores each
 bash scripts/hpc/submit_no_physchem_all.sh        # NoPhysChem condition
 ```
 
 Three parallelisation tiers exist (6 / 42 / 180 jobs) — see the table in
 [`scripts/hpc/`](scripts/hpc/) and the comments at the top of each submit script.
-Every job is independent; results land in `results/zooimprovement_hpc_v3/`.
+Every job is independent; results land in `results/zooimprovement_hpc_v3/` — the
+directory name of the campaign that produced the reported numbers, kept so the
+code and its results stay addressable.
 
 Locally, the same grid is reproducible (slowly) by looping the driver over
 `--models` and `--encodings`; a 10-seed subset takes on the order of a day on a
@@ -151,7 +153,8 @@ bash scripts/make_paper_assets.sh
 ```
 
 Regenerates every figure and every LaTeX table/macro the manuscript uses from
-`results/`, writing into `paper/figures/`, `paper/figures/v3/` and `paper/tables/`.
+`results/`, writing into `paper/figures/`, `paper/figures/v3/` and `paper/tables/` — the `v3` subfolder
+keeps the path the manuscript expects.
 That directory is generated output and is not tracked; each file names the script
 that produced it in its header comment.
 
@@ -191,7 +194,7 @@ needs a TeX Live installation with the ACS `achemso` class
 |---|---|---|
 | data | `python scripts/verify_data.py --features` | `all checks passed` |
 | unit tests | `pytest` | 37 passed |
-| driver smoke test | `run_comparison_v3.py --quick` | one summary row per condition |
+| driver smoke test | `run_comparison.py --quick` | one summary row per condition |
 | assets | `bash scripts/make_paper_assets.sh` | all figures/tables rewritten |
 
 ---
@@ -215,26 +218,20 @@ vep/                    Python package
 ├── config.py           paths, seeds, label mapping, PDB selection
 ├── data/               curated loader + ordinal/one-hot/full-sequence encoders
 ├── features/           engineered (50-feature) and structural feature extraction
-└── training/v3/        the protocol the study reports: grouped nested CV,
+└── training/           the protocol the study reports: grouped nested CV,
                         per-model class-imbalance dispatch, model registry
 scripts/
-├── experiments/        drivers: run_comparison_v3, run_ablation_v3, no_physchem
+├── experiments/        drivers: run_comparison, run_ablation, no_physchem
 ├── hpc/                SLURM submission scripts and per-job wrappers
 ├── paper/              figure and table generation (one script per artifact)
 ├── analysis/           hypothesis tests and per-class precision/recall figure
 ├── data/               duplicate audit
 ├── verify_data.py      data gate
 └── export_dataset_deposit.py
-tests/                  v3 protocol invariants (pytest)
+tests/                  protocol invariants (pytest)
 data/                   dataset, provenance chain, structures, wildtype sequences
 paper/                  generated figures and tables (not tracked, created by make assets)
 ```
-
-## Design documents
-
-The v3 design notes (class-imbalance strategy, CV-splitter review) are working
-documents kept outside the repository, under `plans/`. The code refers to them by
-that path; they are not shipped here.
 
 ## Tests
 
@@ -242,10 +239,10 @@ that path; they are not shipped here.
 pytest            # 37 tests, ~30 s
 ```
 
-`tests/test_v3.py` covers the invariants the protocol depends on: every v3 model
-is constructible, none applies two balancing mechanisms at once (the v2 bug),
-the inner CV produces a finite macro F1 and a non-degenerate per-class F1, and
-the splitter groups by `(species, subunit, position)`.
+`tests/test_protocol.py` covers the invariants the protocol depends on: every model
+is constructible, none applies two balancing mechanisms at once, the inner CV
+produces a finite macro F1 and a non-degenerate per-class F1, and the splitter
+groups by `(species, subunit, position)`.
 
 ## Licence and citation
 

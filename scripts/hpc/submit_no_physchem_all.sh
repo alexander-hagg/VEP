@@ -2,14 +2,14 @@
 # =============================================================================
 # submit_no_physchem_all.sh
 #
-# Re-runs the v3 no-physicochem species-transfer experiment for ALL 10 models
+# Re-runs the no-physicochem species-transfer experiment for ALL 10 models
 # per PDB x seed-group, writing into the EXISTING seed-group tags so that each
 # results.csv ends up complete (all 10 models).
 #
 # Background: the original no-physchem run only produced knn + random_forest
 # results.  This script re-runs every model (including knn/rf) into the same
 # seed-group directories, overwriting results.csv with the full 10-model set.
-# Because _save_run_v3() overwrites results.csv, no merge step is needed.
+# Because _save_run() overwrites results.csv, no merge step is needed.
 #
 # Usage (run on the HPC login node):
 #     bash scripts/hpc/submit_no_physchem_all.sh
@@ -46,7 +46,7 @@ declare -A SEEDS_6WTH_6BQN=(
 )
 
 # Optional: override the tag prefix (default matches existing dirs).
-TAG_PREFIX="${V3_TAG_PREFIX:-v3_hpc_no_physchem}"
+TAG_PREFIX="${TAG_PREFIX:-v3_hpc_no_physchem}"
 
 submit_pdb() {
     local pdb="$1"
@@ -56,7 +56,7 @@ submit_pdb() {
         local seeds="${seeds_map[$group]}"
         echo "Submitting: PDB=${pdb} TAG=${tag}"
         echo "  seeds: ${seeds}"
-        sbatch --export=PDB_ID="${pdb}",V3_TAG="${tag}",V3_SEEDS="${seeds}" \
+        sbatch --export=PDB_ID="${pdb}",RUN_TAG="${tag}",SEEDS="${seeds}" \
             "${HPC_SCRIPT}"
     done
 }

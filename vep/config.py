@@ -43,7 +43,7 @@ STRUCTURE_DIR = RAW_DATA_DIR / "structure_files"
 WILDTYPE_FASTA_DIR = RAW_DATA_DIR / "wildtype_fastas"
 
 # Create directories if they don't exist
-for dir_path in [DATA_DIR, RAW_DATA_DIR, PROCESSED_DATA_DIR, EXTERNAL_DATA_DIR, 
+for dir_path in [DATA_DIR, RAW_DATA_DIR, PROCESSED_DATA_DIR, EXTERNAL_DATA_DIR,
                  RESULTS_DIR, STRUCTURE_DIR, WILDTYPE_FASTA_DIR]:
     dir_path.mkdir(parents=True, exist_ok=True)
 
@@ -202,7 +202,7 @@ class CVConfig:
     seeds: list[int] = field(default_factory=lambda: DEFAULT_SEEDS.copy())
     stratified: bool = True
     shuffle: bool = True
-    
+
     @property
     def n_seeds(self) -> int:
         return len(self.seeds)
@@ -225,42 +225,42 @@ class HyperoptConfig:
 @dataclass
 class Config:
     """Main configuration class for VEP experiments."""
-    
+
     # Experiment identification
     experiment_name: str = "default"
     approach: str = "both"  # 'domain_driven', 'data_driven', 'both'
-    
+
     # Data configuration
     species: list[str] = field(default_factory=lambda: ['human', 'mouse'])
     subunits: list[str] = field(default_factory=lambda: ['alpha'])
-    
+
     # Model configuration
     models: list[str] = field(default_factory=lambda: CORE_MODELS.copy())
     encodings: list[str] = field(default_factory=lambda: ['ordinal', 'onehot', 'fullseq'])
-    
+
     # CV configuration
     cv: CVConfig = field(default_factory=CVConfig)
-    
+
     # Hyperparameter optimization
     hyperopt: HyperoptConfig = field(default_factory=HyperoptConfig)
-    
+
     # Execution environment
     use_hpc: bool = False
     n_jobs: int = -1  # -1 for all cores
     verbose: int = 1
-    
+
     # Output configuration
     results_dir: Path = field(default_factory=lambda: RESULTS_DIR)
     save_predictions: bool = True
     save_models: bool = False
     compute_feature_importance: bool = False
-    
+
     @classmethod
     def from_yaml(cls, path: str | Path) -> 'Config':
         """Load configuration from YAML file."""
         with open(path, 'r') as f:
             data = yaml.safe_load(f)
-        
+
         # Handle nested configs
         if 'cv' in data:
             data['cv'] = CVConfig(**data['cv'])
@@ -268,15 +268,15 @@ class Config:
             data['hyperopt'] = HyperoptConfig(**data['hyperopt'])
         if 'results_dir' in data:
             data['results_dir'] = Path(data['results_dir'])
-            
+
         return cls(**data)
-    
+
     def to_yaml(self, path: str | Path) -> None:
         """Save configuration to YAML file."""
         data = self._to_dict()
         with open(path, 'w') as f:
             yaml.dump(data, f, default_flow_style=False, sort_keys=False)
-    
+
     def _to_dict(self) -> dict:
         """Convert config to dictionary."""
         return {
